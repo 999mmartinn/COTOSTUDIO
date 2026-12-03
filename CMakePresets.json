@@ -19,12 +19,26 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
+        },
+        {
+            "name": "linux-desktop",
+            "displayName": "Linux Desktop (experimental)",
+            "inherits": "linux-debug",
+            "binaryDir": "${sourceDir}/build/linux-desktop",
+            "cacheVariables": {
+                "COTOSTUDIO_LINUX_DESKTOP": "ON",
+                "SYNCTEST_BUILD_TEST_PLUGIN": "OFF"
+            }
         }
     ],
     "buildPresets": [
         {
             "name": "linux-debug",
             "configurePreset": "linux-debug"
+        },
+        {
+            "name": "linux-desktop",
+            "configurePreset": "linux-desktop"
         }
     ]
 }

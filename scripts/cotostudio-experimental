@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+fail() {
+    printf 'COTOSTUDIO Experimental: %s\n' "$*" >&2
+    exit 1
+}
+
+case "${1:-}" in
+    ''|--check) ;;
+    *) fail 'Usage: cotostudio-experimental [--check]' ;;
+esac
+(( $# <= 1 )) || fail 'Usage: cotostudio-experimental [--check]'
+
+command -v bwrap >/dev/null || fail 'Bubblewrap is required.'
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+binary="$source_dir/build/linux-desktop/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"
+[[ ${1:-} == --check || -x $binary ]] || fail 'Build the linux-desktop preset first.'
+
+[[ ${DISPLAY:-} =~ ^:([0-9]+)(\.[0-9]+)?$ ]] || fail 'A local X11 display (XWayland on Hyprland) is required.'
+display_socket="/tmp/.X11-unix/X${BASH_REMATCH[1]}"
+runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$UID}
+pipewire_socket="$runtime_dir/pipewire-0"
+[[ -S $display_socket ]] || fail 'The X11 display socket is unavailable.'
+[[ -S $pipewire_socket ]] || fail 'The PipeWire socket is unavailable.'
+
+profile="$HOME/.local/share/cotostudio-experimental"
+for dir in "$profile" "$profile/home" "$profile/data" "$profile/logs"; do
+    [[ ! -L $dir ]] || fail "Refusing a symbolic link in the profile: $dir"
+    mkdir -p -- "$dir"
+    [[ -O $dir && $(stat -c '%a' -- "$dir") == 700 ]] || fail "Profile directory must be owned by you and private: $dir"
+done
+
+sandbox_runtime="/run/user/$UID"
+args=(
+    --unshare-all --new-session --clearenv
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64
+    --dev /dev --proc /proc --tmpfs /tmp
+    --ro-bind-try /etc/fonts /etc/fonts
+    --ro-bind /usr/share/alsa/alsa.conf.d/50-pipewire.conf /etc/alsa/conf.d/50-pipewire.conf
+    --ro-bind "$source_dir/scripts/cotostudio-pipewire.conf" /etc/alsa/conf.d/99-cotostudio-pipewire.conf
+    --ro-bind "$display_socket" "$display_socket"
+    --ro-bind "$pipewire_socket" "$sandbox_runtime/pipewire-0"
+    --bind "$profile" /profile
+    --setenv DISPLAY "$DISPLAY" --setenv PATH /usr/bin --setenv LANG "${LANG:-C.UTF-8}"
+    --setenv HOME /profile/home --setenv TMPDIR /tmp --setenv XDG_RUNTIME_DIR "$sandbox_runtime"
+    --setenv XDG_CONFIG_HOME /profile/home/.config --setenv XDG_DATA_HOME /profile/home/.local/share
+    --setenv XDG_CACHE_HOME /profile/home/.cache --setenv XDG_STATE_HOME /profile/home/.local/state
+    --setenv ALSA_CONFIG_PATH /usr/share/alsa/alsa.conf
+    --chdir /profile/data
+)
+
+# Only the ALSA sequencer is exposed. PCM audio goes through the PipeWire socket.
+if [[ -c /dev/snd/seq ]]; then
+    args+=(--dev-bind /dev/snd/seq /dev/snd/seq)
+fi
+
+authority=${XAUTHORITY:-$HOME/.Xauthority}
+if [[ -r $authority ]]; then
+    args+=(--ro-bind "$authority" /xauthority --setenv XAUTHORITY /xauthority)
+fi
+
+if [[ ${1:-} == --check ]]; then
+    exec bwrap --die-with-parent "${args[@]}" -- /bin/bash -eu -c '
+        for p in /mnt /media /run/media /home; do test ! -e "$p"; done
+        test ! -e "$1"
+        if compgen -G "/dev/snd/pcm*" >/dev/null; then exit 1; fi
+        test -w "$HOME"
+        test -w /profile/data
+        test -S "$XDG_RUNTIME_DIR/pipewire-0"
+        xprop -root _NET_SUPPORTING_WM_CHECK
+        printf "Isolated home and project directory verified. ALSA PCMs:\n"
+        aplay -L
+        printf "\nALSA MIDI ports:\n"
+        if [[ -c /dev/snd/seq ]]; then aconnect -l; fi
+    ' bash "$HOME"
+fi
+
+# No --die-with-parent here: desktop launchers exit right after starting us,
+# and that must not kill the application before it can save its settings.
+log=$(mktemp "$profile/logs/session.XXXXXXXX.log")
+ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
+printf 'COTOSTUDIO Experimental log: %s\n' "$log"
+printf 'Started %s\n' "$(date -Is)" >"$log"
+exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
+    -- /app/COTOSTUDIO --data-folder=/profile/data >>"$log" 2>&1
