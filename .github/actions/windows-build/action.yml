@@ -1,8 +1,8 @@
 name: Build and verify COTOSTUDIO on Windows
 description: Shared MSVC build and synthetic self-test for verification and releases
 inputs:
-  require-asio:
-    description: Fail if the pinned GPL ASIO SDK is unavailable
+  verify-build75:
+    description: Require pinned ASIO and the build75 self-test baseline
     default: 'false'
 runs:
   using: composite
@@ -18,7 +18,7 @@ runs:
     - name: Prepare the build75 GPL ASIO SDK
       shell: pwsh
       env:
-        REQUIRE_ASIO: ${{ inputs.require-asio }}
+        VERIFY_BUILD75: ${{ inputs.verify-build75 }}
       run: |
         $ErrorActionPreference = 'Stop'
         try {
@@ -35,7 +35,7 @@ runs:
           "ASIO_SDK=$($header.Directory.Parent.FullName.Replace('\', '/'))" |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         } catch {
-          if ($env:REQUIRE_ASIO -eq 'true') { throw }
+          if ($env:VERIFY_BUILD75 -eq 'true') { throw }
           'ASIO_SDK=' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Warning "ASIO preparation failed. Building with WASAPI only. $($_.Exception.Message)"
         }
@@ -43,12 +43,12 @@ runs:
     - name: Configure with MSVC
       shell: pwsh
       env:
-        REQUIRE_ASIO: ${{ inputs.require-asio }}
+        VERIFY_BUILD75: ${{ inputs.verify-build75 }}
       run: |
         cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" 2>&1 |
           Tee-Object -FilePath configure.log
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if ($env:REQUIRE_ASIO -eq 'true' -and -not (Select-String -Quiet -Path configure.log -Pattern '^-- ASIO support: ON')) {
+        if ($env:VERIFY_BUILD75 -eq 'true' -and -not (Select-String -Quiet -Path configure.log -Pattern '^-- ASIO support: ON')) {
           throw 'CMake did not enable the pinned ASIO SDK.'
         }
 
@@ -60,6 +60,8 @@ runs:
 
     - name: Run the Windows three-peer self-test
       shell: pwsh
+      env:
+        VERIFY_BUILD75: ${{ inputs.verify-build75 }}
       run: |
         $ErrorActionPreference = 'Stop'
         $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
@@ -73,14 +75,20 @@ runs:
         $arguments = @('--selftest', ('--plugin="{0}"' -f $vst3.FullName), ('--plugin2="{0}"' -f $vst2.FullName))
         $process = Start-Process -FilePath $exe.FullName -ArgumentList $arguments -NoNewWindow -PassThru `
           -RedirectStandardOutput selftest.txt -RedirectStandardError selftest-stderr.txt
+        # Retain the handle before the redirected process can exit.
+        $null = $process.Handle
         if (-not $process.WaitForExit(900000)) {
           Stop-Process -InputObject $process -Force
           throw 'The Windows self-test exceeded its 15 minute limit. See selftest.txt for partial results.'
         }
         $process.WaitForExit()
         Get-Content selftest.txt -Tail 30
-        if ($process.ExitCode -ne 0) { exit $process.ExitCode }
-        $summary = Select-String -Path selftest.txt -Pattern '^(\d+) passed, 0 failed, 0 skipped$' | Select-Object -Last 1
-        if (-not $summary -or [int]$summary.Matches[0].Groups[1].Value -lt 205) {
+        $exitCode = $process.ExitCode
+        if ($null -eq $exitCode) { throw 'The Windows self-test exit code is unavailable.' }
+        if ($exitCode -ne 0) { exit $exitCode }
+        $summary = Select-String -Path selftest.txt -Pattern '^(\d+) passed, 0 failed, (\d+) skipped$' | Select-Object -Last 1
+        if (-not $summary) { throw 'The Windows self-test did not report a passing summary.' }
+        if ($env:VERIFY_BUILD75 -eq 'true' -and
+            ([int]$summary.Matches[0].Groups[1].Value -lt 205 -or [int]$summary.Matches[0].Groups[2].Value -ne 0)) {
           throw 'Expected at least the 205 passing build75 cases with zero failures and zero skips.'
         }

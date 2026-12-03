@@ -3,9 +3,6 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -13,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 120
 
     steps:
@@ -80,7 +77,7 @@ jobs:
       # A public download link (no GitHub login needed) for every build of main.
       - name: Publish release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ steps.version.outputs.version }}-build${{ github.run_number }}
           name: COTOSTUDIO ${{ steps.version.outputs.version }} (build ${{ github.run_number }})

@@ -33,6 +33,7 @@ jobs:
             libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev libxi-dev
           cmake --version
           ninja --version
+          pkg-config --version
           c++ --version
 
       - name: Fetch pinned submodules
@@ -85,7 +86,7 @@ jobs:
 
   windows:
     name: Windows Release (MSVC, ASIO and WASAPI)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -94,7 +95,7 @@ jobs:
 
       - uses: ./.github/actions/windows-build
         with:
-          require-asio: 'true'
+          verify-build75: 'true'
 
       - name: Preserve Windows failure logs
         if: failure()

@@ -1107,6 +1107,7 @@ timeout 45 bwrap --unshare-all --new-session --die-with-parent --clearenv \
 
 `Verify Windows and Linux` runs on pull requests that touch build inputs and
 can also be dispatched manually once the workflow is on the default branch.
+Pushes to development branches use these checks through an open pull request.
 Both jobs build the same revision and pin Tracktion and JUCE through gitlinks.
 The verification workflow has read-only repository access. Failed jobs retain
 their configure, build and test logs for seven days.
@@ -1115,7 +1116,7 @@ their configure, build and test logs for seven days.
   SDK from build75, verified by SHA-256. It runs the full synthetic three-peer
   suite with VST3 and VST2. Verification requires at least the 205 passing
   build75 cases with zero failures and zero skips. The existing main-branch
-  release workflow shares the Windows build action.
+  release workflow shares the Windows build action and reports optional skips.
 - **Ubuntu 24.04 Debug** uses `linux-debug`, builds both test plugins and
   runs the synthetic VST2 render and state reload case. The full collaboration
   suite is deferred on Linux. Long FLAC, reconnect, collaborative reopen,
