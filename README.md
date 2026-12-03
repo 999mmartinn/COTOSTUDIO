@@ -1103,6 +1103,26 @@ timeout 45 bwrap --unshare-all --new-session --die-with-parent --clearenv \
   --plugin2=/build/SyncTestGain_artefacts/Debug/VST/libSyncTestGain.so
 ```
 
+### Continuous verification
+
+`Verify Windows and Linux` runs on pull requests that touch build inputs and
+can also be dispatched manually once the workflow is on the default branch.
+Both jobs build the same revision and pin Tracktion and JUCE through gitlinks.
+The verification workflow has read-only repository access. Failed jobs retain
+their configure, build and test logs for seven days.
+
+- **Windows Release** uses the existing MSVC build with WASAPI and the GPL ASIO
+  SDK from build75, verified by SHA-256. It runs the full synthetic three-peer
+  suite with VST3 and VST2. Verification requires at least the 205 passing
+  build75 cases with zero failures and zero skips. The existing main-branch
+  release workflow shares the Windows build action.
+- **Ubuntu 24.04 Debug** uses `linux-debug`, builds both test plugins and
+  runs the synthetic VST2 render and state reload case. The full collaboration
+  suite is deferred on Linux. Long FLAC, reconnect, collaborative reopen,
+  Tracktion Debug assertions and the global test timeout remain open. The
+  MP3 export case still depends on the Windows encoder. Physical audio, the
+  CachyOS desktop and Windows–Linux sessions need separate validation.
+
 ## Licences
 
 * COTOSTUDIO: GNU AGPLv3 (`LICENSE`). Tracktion Engine: GPLv3. JUCE: AGPLv3.

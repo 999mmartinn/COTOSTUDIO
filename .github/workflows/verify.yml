@@ -1,0 +1,109 @@
+name: Verify Windows and Linux
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux Debug (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare Linux build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfreetype-dev libfontconfig1-dev libgl-dev libegl-dev \
+            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev libxi-dev
+          cmake --version
+          ninja --version
+          c++ --version
+
+      - name: Fetch pinned submodules
+        shell: bash
+        run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --checkout --depth 1
+          git submodule status --recursive
+
+      - name: Configure
+        shell: bash
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 cmake --preset linux-debug 2>&1 | tee configure.log
+
+      - name: Build and link the application and test plugins
+        shell: bash
+        run: cmake --build --preset linux-debug --parallel 2 2>&1 | tee build.log
+
+      - name: Run the Linux VST2 smoke test
+        shell: bash
+        run: |
+          {
+            echo '### Ubuntu Linux test scope'
+            echo 'VST2 synthetic render and state reload are tested. The full collaboration suite is deferred on Linux.'
+            echo 'Long FLAC, reconnect, collaborative reopen, Debug assertions and the global timeout remain open.'
+            echo 'The MP3 export case needs the Windows encoder. VST3 is built here. Runtime VST3 is covered by the Windows suite.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          artefacts="$PWD/build/linux-debug"
+          exe="$artefacts/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"
+          vst2="$artefacts/SyncTestGain_artefacts/Debug/VST/libSyncTestGain.so"
+          vst3="$artefacts/SyncTestGain_artefacts/Debug/VST3/SyncTestGain.vst3/Contents/x86_64-linux/SyncTestGain.so"
+          test -x "$exe"
+          test -s "$vst2"
+          test -s "$vst3"
+          fixture_root=$(mktemp -d "$RUNNER_TEMP/cotostudio.XXXXXXXX")
+          mkdir "$fixture_root/home" "$fixture_root/tmp"
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            timeout 90 "$exe" --selftest '--only=1.11 VST2' "--plugin2=$vst2" 2>&1 | tee selftest.txt
+          grep -Fxq '1 passed, 0 failed, 0 skipped' selftest.txt
+          echo 'VST2 smoke result: 1 passed, 0 failed, 0 skipped.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve Linux failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verify-linux-logs
+          path: |
+            configure.log
+            build.log
+            selftest.txt
+          retention-days: 7
+
+  windows:
+    name: Windows Release (MSVC, ASIO and WASAPI)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/windows-build
+        with:
+          require-asio: 'true'
+
+      - name: Preserve Windows failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verify-windows-logs
+          path: |
+            configure.log
+            build.log
+            selftest.txt
+            selftest-stderr.txt
+          retention-days: 7

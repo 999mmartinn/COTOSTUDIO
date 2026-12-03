@@ -2,7 +2,10 @@ name: Windows build
 
 on:
   push:
-  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -14,79 +17,23 @@ jobs:
     timeout-minutes: 120
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          submodules: recursive
+          persist-credentials: false
 
-      # ASIO (the low-latency driver of audio interfaces such as the Behringer UMC):
-      # Steinberg's ASIO SDK is dual-licensed GPLv3 / proprietary since October 2025.
-      # It is downloaded from Steinberg and used only if its licence file says GPL;
-      # otherwise the app is built without ASIO (Windows Audio only), as before.
-      - name: Get the ASIO SDK
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Invoke-WebRequest -Uri "https://www.steinberg.net/asiosdk" -OutFile asiosdk.zip
-          Expand-Archive asiosdk.zip -DestinationPath asiosdk -Force
-          $header = Get-ChildItem -Recurse asiosdk -Filter iasiodrv.h | Select-Object -First 1
-          $gpl = $false
-          foreach ($f in Get-ChildItem -Recurse asiosdk -File | Where-Object { $_.Name -match 'licen|copying|readme' }) {
-            $hit = Select-String -Path $f.FullName -Pattern 'GNU General Public License' -SimpleMatch | Select-Object -First 1
-            if ($hit) { $gpl = $true; Write-Output "::notice::ASIO SDK: $($f.Name): $($hit.Line.Trim())" }
-          }
-          if ($header -and $gpl) {
-            "ASIO_SDK=$($header.Directory.Parent.FullName.Replace('\', '/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            Write-Output "::notice::ASIO SDK used: $((Get-Item asiosdk.zip).Length) bytes, headers in $($header.Directory.FullName)"
-          } else {
-            Write-Output "::warning::ASIO SDK not used (header found: $([bool]$header), GPL licence found: $gpl)"
-          }
+      - uses: ./.github/actions/windows-build
 
-      # CMake picks the newest Visual Studio installed on the runner.
-      - name: Configure
-        shell: pwsh
-        run: |
-          cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" 2>&1 | Tee-Object -FilePath configure.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Content configure.log | Select-String -Pattern "ASIO support" | ForEach-Object { Write-Output "::notice::$($_.Line.Trim())" }
-
-      - name: Build
-        shell: pwsh
-        run: |
-          cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Self-test (3 peers over TCP on this Windows machine)
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem -Recurse build -Filter COTOSTUDIO.exe | Select-Object -First 1
-          $vst = Get-ChildItem -Recurse build -Directory -Filter SyncTestGain.vst3 | Select-Object -First 1
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--selftest","--plugin=$($vst.FullName)" `
-                 -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.txt
-          Get-Content selftest.txt
-          # The key lines also go to the run's public annotations (GitHub shows only
-          # about 10 per step, so just failures, totals and measurements).
-          Get-Content selftest.txt | Select-String -Pattern "FAIL|passed,|resyncs|step arrived|the take starts|mp3: |mix: |error: " |
-            ForEach-Object { Write-Output "::notice::$($_.Line.Trim())" }
-          # If it failed (or stopped early), its last lines as one readable note.
-          if ($p.ExitCode -ne 0) {
-            $tail = (Get-Content selftest.txt -Tail 40 | ForEach-Object { $_.Replace('%', '%25') }) -join '%0A'
-            Write-Output "::error title=selftest.txt (last 40 lines, exit code $($p.ExitCode))::$tail"
-          }
-          exit $p.ExitCode
-
-      # Makes the important error lines readable without downloading logs.
-      - name: Report errors
+      - name: Preserve Windows failure logs
         if: failure()
-        shell: pwsh
-        run: |
-          foreach ($f in "configure.log", "build.log", "selftest.txt") {
-            if (Test-Path $f) {
-              $lines = Get-Content $f | Select-String -Pattern "error|Error|FAIL|CMake Warning|not found" |
-                       Select-Object -First 25
-              foreach ($l in $lines) { Write-Output "::error title=$f::$($l.Line.Trim())" }
-              Get-Content $f -Tail 8 | ForEach-Object { Write-Output "::warning title=$f (end)::$_" }
-            }
-          }
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-build-logs
+          path: |
+            configure.log
+            build.log
+            selftest.txt
+            selftest-stderr.txt
+          retention-days: 7
 
       - name: Read version
         id: version
@@ -125,7 +72,7 @@ jobs:
           }
           Compress-Archive -Path pkg/* -DestinationPath "dist/COTOSTUDIO-${{ steps.version.outputs.version }}-windows.zip" -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: COTOSTUDIO-windows
           path: dist/
