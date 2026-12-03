@@ -1147,7 +1147,11 @@ COTOSTUDIO_EXP_SOUNDS="$HOME/path/to/your/samples" ./scripts/cotostudio-experime
 ```
 
 The folder appears as `/sounds` inside the sandbox: add it with **+ Folder**
-in **Sounds**.
+in **Sounds**. To have it every time, including from the desktop entry, put
+its path on one line of `~/.config/cotostudio-experimental/sounds` (lines
+starting with `#` are ignored; the variable above takes precedence). That
+file stays on your computer. If the configured folder is missing, for example
+an unmounted disk, COTOSTUDIO starts without `/sounds` and the log says why.
 
 Run `./scripts/cotostudio-experimental --check` to verify the profile mounts,
 X11 connection and ALSA/MIDI enumeration. From the gear menu, use **Sound

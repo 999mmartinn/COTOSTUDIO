@@ -70,15 +70,44 @@ for exe in /usr/bin/zenity /usr/bin/kdialog; do
 done
 
 # Optional: one sound library, read-only, at /sounds. Nothing is shared by default.
-sounds=''
-if [[ -n ${COTOSTUDIO_EXP_SOUNDS:-} ]]; then
-    sounds=$(realpath -e -- "$COTOSTUDIO_EXP_SOUNDS" 2>/dev/null) || fail "COTOSTUDIO_EXP_SOUNDS does not exist: $COTOSTUDIO_EXP_SOUNDS"
-    [[ -d $sounds && -r $sounds ]] || fail "COTOSTUDIO_EXP_SOUNDS must be a readable folder: $sounds"
-    [[ $sounds != / && $sounds != "$HOME" ]] || fail 'COTOSTUDIO_EXP_SOUNDS must be a sound folder, not / or your home.'
+# COTOSTUDIO_EXP_SOUNDS wins; otherwise the first line (not empty, not #) of
+# ~/.config/cotostudio-experimental/sounds, which stays on this PC (read as text).
+sounds_config="${XDG_CONFIG_HOME:-$HOME/.config}/cotostudio-experimental/sounds"
+requested=${COTOSTUDIO_EXP_SOUNDS:-}
+if [[ -z $requested && -f $sounds_config ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
+        requested=$line
+        break
+    done <"$sounds_config"
+fi
+
+# Why a folder can't be shared, or nothing when it can.
+sound_folder_problem() {
+    local real profile_real
+    real=$(realpath -e -- "$1" 2>/dev/null) || { printf 'does not exist: %s' "$1"; return; }
+    [[ -d $real && -r $real ]] || { printf 'is not a readable folder: %s' "$real"; return; }
+    [[ $real != / && $real != "$HOME" ]] || { printf 'must be a sound folder, not / or your home'; return; }
     profile_real=$(realpath -e -- "$profile")
-    [[ $sounds != "$profile_real" && $sounds != "$profile_real"/* && $profile_real != "$sounds"/* ]] \
-        || fail 'COTOSTUDIO_EXP_SOUNDS must be outside the experimental profile.'
-    args+=(--ro-bind "$sounds" /sounds)
+    [[ $real != "$profile_real" && $real != "$profile_real"/* && $profile_real != "$real"/* ]] \
+        || printf 'must be outside the experimental profile'
+}
+
+sounds=''
+sounds_warning=''
+if [[ -n $requested ]]; then
+    problem=$(sound_folder_problem "$requested")
+    if [[ -z $problem ]]; then
+        sounds=$(realpath -e -- "$requested")
+        args+=(--ro-bind "$sounds" /sounds)
+    elif [[ -n ${COTOSTUDIO_EXP_SOUNDS:-} ]]; then
+        fail "COTOSTUDIO_EXP_SOUNDS $problem"
+    else
+        # From the menu nobody sees an error: start without the library, say why in the log.
+        sounds_warning="Sound folder in $sounds_config $problem; starting without /sounds."
+        printf 'COTOSTUDIO Experimental: %s\n' "$sounds_warning" >&2
+    fi
 fi
 
 if [[ ${1:-} == --check ]]; then
@@ -115,6 +144,9 @@ printf 'COTOSTUDIO Experimental log: %s\n' "$log"
 printf 'Started %s\n' "$(date -Is)" >"$log"
 if [[ -n $sounds ]]; then
     printf 'Read-only sound library: %s at /sounds\n' "$sounds" | tee -a "$log"
+fi
+if [[ -n $sounds_warning ]]; then
+    printf 'Warning: %s\n' "$sounds_warning" >>"$log"
 fi
 exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
     -- /app/COTOSTUDIO --data-folder=/profile/data >>"$log" 2>&1
