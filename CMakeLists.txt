@@ -19,6 +19,22 @@ endif()
 set(COTOSTUDIO_VST2_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/external/fst")
 
 set(TRACKTION_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/tracktion_engine" CACHE PATH "Tracktion Engine checkout")
+foreach (required_file IN ITEMS
+        modules/CMakeLists.txt
+        modules/tracktion_engine/tracktion_engine.h
+        modules/juce/CMakeLists.txt
+        modules/juce/modules/CMakeLists.txt
+        modules/juce/modules/juce_core/juce_core.h)
+    if (NOT EXISTS "${TRACKTION_DIR}/${required_file}")
+        message(FATAL_ERROR
+            "Tracktion Engine or its JUCE submodule is incomplete.\n"
+            "Missing: ${TRACKTION_DIR}/${required_file}\n"
+            "For the bundled checkout, run from the repository root:\n"
+            "  git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --checkout\n"
+            "If you set TRACKTION_DIR, point it to a complete Tracktion Engine checkout with JUCE initialized.")
+    endif()
+endforeach()
+
 add_subdirectory("${TRACKTION_DIR}/modules/juce" juce)
 juce_set_vst2_sdk_path("${COTOSTUDIO_VST2_HEADERS}")
 add_subdirectory("${TRACKTION_DIR}/modules" tracktion)
