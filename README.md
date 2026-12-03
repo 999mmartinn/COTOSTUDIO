@@ -1046,6 +1046,8 @@ the text in a file (on Windows the app has no console window of its own).
 
 ## Building
 
+### Windows
+
 Needs CMake ≥ 3.22 and Visual Studio 2022 (Desktop C++ workload).
 
 ```
@@ -1059,6 +1061,68 @@ For ASIO, download Steinberg's ASIO SDK (https://www.steinberg.net/asiosdk,
 GPLv3 or proprietary licence) and add `-DSYNCTEST_ASIO_SDK=<its folder>`.
 Each release also carries the exact SDK used, as `ASIO-SDK-source-GPLv3.zip`.
 VST2 hosting needs nothing extra: the free FST headers are in `external/fst`.
+
+### Native Linux diagnostic build
+
+Use a checkout on a case-sensitive filesystem and leave production data outside
+the test environment. The build uses a C++20 compiler, CMake 3.22 or later,
+Ninja, and pkg-config. JUCE's build probes use ALSA, FreeType, Fontconfig, and
+OpenGL/EGL development files. The GUI target needs X11 and Xext development
+files. These were available on the CachyOS system used to verify this preset.
+
+Initialize the pinned dependencies and build from the root of a clean checkout
+of the desired revision.
+
+```sh
+git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --checkout
+git submodule status --recursive
+cmake --preset linux-debug
+cmake --build --preset linux-debug --parallel 3
+```
+
+The Git command checks out the pinned Tracktion and JUCE commits and uses
+HTTPS for JUCE's upstream SSH URL for that invocation. In the status output,
+a leading `-` indicates an uninitialized submodule and `+` indicates a commit
+different from the revision recorded by its parent.
+
+The executable is `build/linux-debug/COTOSTUDIO_artefacts/Debug/COTOSTUDIO`.
+The preset uses the existing Linux configuration with ALSA and JACK disabled
+in the application. It builds the diagnostic app and the SyncTestGain VST3
+and VST2 test plugins.
+
+On CachyOS, the following smoke test uses Bubblewrap to give the process a
+disposable home and temporary directory, read-only build artifacts, and an
+isolated network. It runs the synthetic VST2 test, including state reload.
+
+```sh
+timeout 45 bwrap --unshare-all --new-session --die-with-parent --clearenv \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind /etc/fonts /etc/fonts --ro-bind "$PWD/build/linux-debug" /build --dev /dev --proc /proc \
+  --tmpfs /tmp --dir /home/test --setenv HOME /home/test --setenv TMPDIR /tmp --setenv PATH /usr/bin \
+  --chdir /home/test -- /build/COTOSTUDIO_artefacts/Debug/COTOSTUDIO --selftest '--only=1.11 VST2' \
+  --plugin2=/build/SyncTestGain_artefacts/Debug/VST/libSyncTestGain.so
+```
+
+### Continuous verification
+
+`Verify Windows and Linux` runs on pull requests that touch build inputs and
+can also be dispatched manually once the workflow is on the default branch.
+Pushes to development branches use these checks through an open pull request.
+Both jobs build the same revision and pin Tracktion and JUCE through gitlinks.
+The verification workflow has read-only repository access. Failed jobs retain
+their configure, build and test logs for seven days.
+
+- **Windows Release** uses the existing MSVC build with WASAPI and the GPL ASIO
+  SDK from build75, verified by SHA-256. It runs the full synthetic three-peer
+  suite with VST3 and VST2. Verification requires at least the 205 passing
+  build75 cases with zero failures and zero skips. The existing main-branch
+  release workflow shares the Windows build action and reports optional skips.
+- **Ubuntu 24.04 Debug** uses `linux-debug`, builds both test plugins and
+  runs the synthetic VST2 render and state reload case. The full collaboration
+  suite is deferred on Linux. Long FLAC, reconnect, collaborative reopen,
+  Tracktion Debug assertions and the global test timeout remain open. The
+  MP3 export case still depends on the Windows encoder. Physical audio, the
+  CachyOS desktop and Windows–Linux sessions need separate validation.
 
 ## Licences
 
