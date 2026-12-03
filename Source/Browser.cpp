@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "FileDialogs.h"
 
 using namespace song;
 
@@ -13,7 +14,7 @@ static juce::Colour patternColourOf (const juce::ValueTree& pattern)
 /** Asks for a line of text (rename dialogs). */
 static void askForText (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> onOK)
 {
-    auto* w = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon);
+    auto* w = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon, filedialogs::owner ());
     w->addTextEditor ("text", initial);
     w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));

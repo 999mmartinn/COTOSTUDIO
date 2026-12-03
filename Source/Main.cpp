@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "FileDialogs.h"
 #include "PluginWindow.h"
 #include "SelfTest.h"
 #include "DrumSynthPlugin.h"
@@ -234,7 +235,7 @@ public:
 
                     if (! r.problems.isEmpty())
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Some files stayed where they were"),
-                                                                r.problems.joinIntoString ("\n").substring (0, 2000));
+                                                                r.problems.joinIntoString ("\n").substring (0, 2000), {}, filedialogs::owner ());
                 });
             });
             return;
@@ -255,6 +256,7 @@ public:
         for (auto& folder : appdata::cacheFolder().findChildFiles (juce::File::findDirectories, false, "Audio*"))
             AssetStore::retryPendingDeletes (folder);
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        theme::look().releaseCachedImages();
         juce::LocalisedStrings::setCurrentMappings (nullptr);
     }
 
@@ -312,7 +314,22 @@ private:
         void remember()
         {
             if (ready && settings != nullptr && ! isMinimised())
-                settings->setValue ("mainWindow", getWindowStateAsString());
+            {
+                auto state = getWindowStateAsString();
+
+               #if JUCE_LINUX
+                // Tiling compositors (Hyprland) maximise a window without telling X11 apps,
+                // so JUCE can't see it. A window filling its screen is remembered as maximised
+                // and comes back that way instead of as a tile.
+                if (! state.startsWith ("fs "))
+                    if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+                        if (getWidth() >= display->userArea.getWidth() * 95 / 100
+                             && getHeight() >= display->userArea.getHeight() * 90 / 100)
+                            state = "fs " + state;
+               #endif
+
+                settings->setValue ("mainWindow", state);
+            }
         }
     };
 

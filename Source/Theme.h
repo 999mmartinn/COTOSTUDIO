@@ -160,8 +160,35 @@ namespace theme
         void drawProgressBar (juce::Graphics&, juce::ProgressBar&, int w, int h, double progress, const juce::String& text) override;
         void drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics&, const juce::Path&, juce::Image&) override;
 
+       #if JUCE_LINUX
+        // The file browser's icons (Linux can show JUCE's built-in file chooser). They are
+        // kept here and let go at shutdown, before JUCE checks for leaked objects: this look
+        // itself lives until the very end of the program.
+        const juce::Drawable* getDefaultFolderImage() override          { return icon (folderIcon, true); }
+        const juce::Drawable* getDefaultDocumentFileImage() override    { return icon (documentIcon, false); }
+        void releaseCachedImages()                                      { folderIcon.reset(); documentIcon.reset(); }
+       #else
+        void releaseCachedImages()                                      {}
+       #endif
+
     private:
         juce::Typeface::Ptr inter[4], monoRegular, monoBold;
+
+       #if JUCE_LINUX
+        std::unique_ptr<juce::Drawable> folderIcon, documentIcon;
+
+        static const juce::Drawable* icon (std::unique_ptr<juce::Drawable>& slot, bool folder)
+        {
+            if (slot == nullptr)
+            {
+                juce::LookAndFeel_V2 plain;   // (JUCE's own icons, copied before it goes)
+                const auto* d = folder ? plain.getDefaultFolderImage() : plain.getDefaultDocumentFileImage();
+                slot = d != nullptr ? d->createCopy() : nullptr;
+            }
+
+            return slot.get();
+        }
+       #endif
     };
 
     /** The one shared look (set as the default for the whole app). */

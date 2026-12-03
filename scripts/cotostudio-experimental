@@ -37,7 +37,7 @@ args=(
     --unshare-all --new-session --clearenv
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64
     --dev /dev --proc /proc --tmpfs /tmp
-    --ro-bind-try /etc/fonts /etc/fonts
+    --ro-bind-try /etc/fonts /etc/fonts --ro-bind-try /etc/localtime /etc/localtime
     --ro-bind /usr/share/alsa/alsa.conf.d/50-pipewire.conf /etc/alsa/conf.d/50-pipewire.conf
     --ro-bind "$source_dir/scripts/cotostudio-pipewire.conf" /etc/alsa/conf.d/99-cotostudio-pipewire.conf
     --ro-bind "$display_socket" "$display_socket"
@@ -61,9 +61,34 @@ if [[ -r $authority ]]; then
     args+=(--ro-bind "$authority" /xauthority --setenv XAUTHORITY /xauthority)
 fi
 
+# zenity and kdialog cannot show their windows here (no D-Bus, no shared X11
+# memory), so they are hidden and COTOSTUDIO draws JUCE's own file chooser.
+for exe in /usr/bin/zenity /usr/bin/kdialog; do
+    if [[ -e $exe ]]; then
+        args+=(--ro-bind /dev/null "$exe")
+    fi
+done
+
+# Optional: one sound library, read-only, at /sounds. Nothing is shared by default.
+sounds=''
+if [[ -n ${COTOSTUDIO_EXP_SOUNDS:-} ]]; then
+    sounds=$(realpath -e -- "$COTOSTUDIO_EXP_SOUNDS" 2>/dev/null) || fail "COTOSTUDIO_EXP_SOUNDS does not exist: $COTOSTUDIO_EXP_SOUNDS"
+    [[ -d $sounds && -r $sounds ]] || fail "COTOSTUDIO_EXP_SOUNDS must be a readable folder: $sounds"
+    [[ $sounds != / && $sounds != "$HOME" ]] || fail 'COTOSTUDIO_EXP_SOUNDS must be a sound folder, not / or your home.'
+    profile_real=$(realpath -e -- "$profile")
+    [[ $sounds != "$profile_real" && $sounds != "$profile_real"/* && $profile_real != "$sounds"/* ]] \
+        || fail 'COTOSTUDIO_EXP_SOUNDS must be outside the experimental profile.'
+    args+=(--ro-bind "$sounds" /sounds)
+fi
+
 if [[ ${1:-} == --check ]]; then
     exec bwrap --die-with-parent "${args[@]}" -- /bin/bash -eu -c '
         for p in /mnt /media /run/media /home; do test ! -e "$p"; done
+        if which zenity >/dev/null 2>&1 || which kdialog >/dev/null 2>&1; then exit 1; fi  # (how JUCE looks)
+        if [[ -e /sounds ]]; then
+            if touch /sounds/.cotostudio-write-test 2>/dev/null; then exit 1; fi
+            printf "Read-only sound library at /sounds.\n"
+        fi
         test ! -e "$1"
         if compgen -G "/dev/snd/pcm*" >/dev/null; then exit 1; fi
         test -w "$HOME"
@@ -77,11 +102,19 @@ if [[ ${1:-} == --check ]]; then
     ' bash "$HOME"
 fi
 
+# One COTOSTUDIO per profile: a second one would write the same settings and songs.
+# The lock is held by the application (descriptor 9) until it closes.
+exec 9>"$profile/.lock"
+flock -n 9 || fail 'COTOSTUDIO Experimental is already running with this profile.'
+
 # No --die-with-parent here: desktop launchers exit right after starting us,
 # and that must not kill the application before it can save its settings.
 log=$(mktemp "$profile/logs/session.XXXXXXXX.log")
 ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
 printf 'COTOSTUDIO Experimental log: %s\n' "$log"
 printf 'Started %s\n' "$(date -Is)" >"$log"
+if [[ -n $sounds ]]; then
+    printf 'Read-only sound library: %s at /sounds\n' "$sounds" | tee -a "$log"
+fi
 exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
     -- /app/COTOSTUDIO --data-folder=/profile/data >>"$log" 2>&1

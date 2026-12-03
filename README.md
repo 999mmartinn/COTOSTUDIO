@@ -1128,7 +1128,26 @@ intended for local desktop and device tests.
 The window keeps its 1240 x 700 minimum size. A tiling compositor such as
 Hyprland can give it a smaller tile and crop the interface, so maximise it
 or make it float. A desktop entry may run the launcher directly: the
-application keeps running after the process that started it exits.
+application keeps running after the process that started it exits. Only one
+COTOSTUDIO runs per profile; a second launch reports that it is already open.
+
+File dialogs: on Linux JUCE asks `zenity` or `kdialog`, which hand the request
+to the desktop's file chooser over D-Bus. The sandbox has no D-Bus, so the
+launcher hides both and COTOSTUDIO draws JUCE's own chooser inside its window.
+Outside the sandbox the desktop's chooser is used when a session bus is
+present. `COTOSTUDIO_FILE_DIALOGS=builtin` or `=system` forces either one.
+Dialogs and alerts are linked to the window they come from, so a tiling
+compositor keeps them floating above it.
+
+To try your own sounds, share one folder read-only. Nothing is shared by
+default, and COTOSTUDIO cannot change the files in it:
+
+```sh
+COTOSTUDIO_EXP_SOUNDS="$HOME/path/to/your/samples" ./scripts/cotostudio-experimental
+```
+
+The folder appears as `/sounds` inside the sandbox: add it with **+ Folder**
+in **Sounds**.
 
 Run `./scripts/cotostudio-experimental --check` to verify the profile mounts,
 X11 connection and ALSA/MIDI enumeration. From the gear menu, use **Sound

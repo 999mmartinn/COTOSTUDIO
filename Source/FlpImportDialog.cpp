@@ -1,4 +1,5 @@
 #include "FlpImportDialog.h"
+#include "FileDialogs.h"
 #include "Theme.h"
 
 namespace col = theme::colours;
@@ -135,7 +136,7 @@ FlpImportDialog::FlpImportDialog (const flimport::Project& p, const juce::File& 
     findSoundsButton.setTooltip (TRANS ("Choose a folder with the beat's sounds (e.g. the project's Samples folder, or your sample packs): they're looked for in it and in its folders"));
     findSoundsButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> (TRANS ("Where are the beat's sounds?"), flpFile.getParentDirectory());
+        chooser = filedialogs::makeChooser (TRANS ("Where are the beat's sounds?"), flpFile.getParentDirectory(), {}, this);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                               [safe = juce::Component::SafePointer<FlpImportDialog> (this)] (const juce::FileChooser& fc)
         {
@@ -218,6 +219,7 @@ FlpImportDialog::~FlpImportDialog() = default;
 void FlpImportDialog::show (const flimport::Project& p, const juce::File& flpFile, Callback onImport)
 {
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner();
     o.content.setOwned (new FlpImportDialog (p, flpFile, std::move (onImport)));
     o.dialogTitle = TRANS ("Import an FL Studio project");
     o.dialogBackgroundColour = col::panel;
@@ -242,6 +244,7 @@ void FlpImportDialog::showText (const juce::String& title, const juce::String& t
     editor->setSize (640, 460);
 
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner();
     o.content.setOwned (editor);
     o.dialogTitle = title;
     o.dialogBackgroundColour = col::panel;

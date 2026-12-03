@@ -1,4 +1,5 @@
 #include "ChannelRack.h"
+#include "FileDialogs.h"
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
 #include "FileImport.h"
@@ -782,8 +783,8 @@ void ChannelRack::showAddChannelMenu()
 
         if (result == 6)
         {
-            chooser = std::make_unique<juce::FileChooser> (TRANS ("Sound for the new channel"), juce::File(),
-                                                           "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+            chooser = filedialogs::makeChooser (TRANS ("Sound for the new channel"), juce::File(),
+                                                           "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg", this);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this] (const juce::FileChooser& fc)
             {
@@ -908,7 +909,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         }
         else if (result == 2)
         {
-            auto* w = new juce::AlertWindow (TRANS ("Rename channel"), {}, juce::MessageBoxIconType::NoIcon);
+            auto* w = new juce::AlertWindow (TRANS ("Rename channel"), {}, juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
             w->addTextEditor ("name", t->getName());
             w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
             w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -947,8 +948,8 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         }
         else if (result == 5)
         {
-            chooser = std::make_unique<juce::FileChooser> (TRANS ("New sound for") + " " + t->getName(), juce::File(),
-                                                           "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+            chooser = filedialogs::makeChooser (TRANS ("New sound for") + " " + t->getName(), juce::File(),
+                                                           "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg", this);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this, channelID] (const juce::FileChooser& fc)
             {

@@ -1,4 +1,5 @@
 #include "SoundBrowser.h"
+#include "FileDialogs.h"
 #include "AudioTools.h"
 
 static const juce::Colour selectColour = theme::colours::accent, folderColour = theme::colours::amber,
@@ -456,8 +457,8 @@ void SoundBrowser::foldersChanged()
 
 void SoundBrowser::chooseFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> (TRANS ("Choose a folder of sounds (your Beats folder, a pack...)"),
-                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+    chooser = filedialogs::makeChooser (TRANS ("Choose a folder of sounds (your Beats folder, a pack...)"),
+                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory), {}, this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                           [this] (const juce::FileChooser& fc)
     {

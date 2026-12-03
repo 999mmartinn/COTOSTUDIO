@@ -1,4 +1,5 @@
 #include "Playlist.h"
+#include "FileDialogs.h"
 #include "AudioTools.h"
 #include "FileImport.h"
 #include "RemoteCursors.h"
@@ -188,7 +189,7 @@ static void stripSilence (EditorState& state, juce::ValueTree clip)
 static void askForText (const juce::String& title, const juce::String& message, const juce::String& initial,
                         std::function<void (juce::String)> onOK)
 {
-    auto* w = new juce::AlertWindow (title, message, juce::MessageBoxIconType::NoIcon);
+    auto* w = new juce::AlertWindow (title, message, juce::MessageBoxIconType::NoIcon, filedialogs::owner ());
     w->addTextEditor ("text", initial);
     w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -2365,7 +2366,7 @@ public:
         auto* w = new juce::AlertWindow (existing.isValid() ? TRANS ("Edit marker") : TRANS ("New marker"),
                                          TRANS ("A note everyone sees on the ruler (\"drop\", \"verse 2\", \"fix the hats here\")")
                                            + (existing.isValid() ? "\n" + TRANS ("Empty = delete the marker") : juce::String()),
-                                         juce::MessageBoxIconType::NoIcon);
+                                         juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
         w->addTextEditor ("text", existing[ids::text].toString());
         w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -3432,7 +3433,7 @@ public:
         auto* w = new juce::AlertWindow (sid.isEmpty() ? TRANS ("Group tracks") : TRANS ("Rename the group"),
                                          TRANS ("Tracks {A} to {B}. Name of the group:").replace ("{A}", juce::String (first + 1))
                                                                                          .replace ("{B}", juce::String (first + count)),
-                                         juce::MessageBoxIconType::NoIcon);
+                                         juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
         w->addTextEditor ("name", current.isNotEmpty() ? current : (sid.isEmpty() ? TRANS ("Group") : juce::String()));
         w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -3573,7 +3574,7 @@ public:
 
         auto* w = new juce::AlertWindow (TRANS ("Name this track"),
                                          TRANS ("Track {N} (empty = no name):").replace ("{N}", juce::String (lane + 1)),
-                                         juce::MessageBoxIconType::NoIcon);
+                                         juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
         w->addTextEditor ("name", getLaneName (*edit, lane));
         w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -4227,7 +4228,7 @@ void Playlist::bounceClip (const juce::String& clipSid)
 
 void Playlist::showImportDialog()
 {
-    chooser = std::make_unique<juce::FileChooser> (TRANS ("Import audio"), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+    chooser = filedialogs::makeChooser (TRANS ("Import audio"), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg", this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                             | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& fc)

@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "FileDialogs.h"
 #include "Backups.h"
 #include "PatternCompiler.h"
 #include "ProjectFile.h"
@@ -76,6 +77,7 @@ public:
           owner (o), panel (p)
     {
         setUsingNativeTitleBar (true);
+        filedialogs::attach (*this);   // (Linux: kept above the main window)
         setResizable (true, false);
         setResizeLimits (480, 220, 8000, 5000);
         setContentNonOwned (&owner.panelComponent (panel), false);
@@ -538,6 +540,8 @@ MainComponent::MainComponent (te::Engine& e)
       simulatedMic (juce::JUCEApplication::getCommandLineParameterArray().contains ("--simulate-mic")
                       ? std::make_unique<SimulatedMic> (e) : nullptr)
 {
+    filedialogs::setMainContent (this);   // (where Linux draws the built-in file chooser)
+
     // Settings live in the data folder (D:\COTOSTUDIO\Settings), like everything else.
     juce::PropertiesFile::Options opts;
     opts.applicationName = appdata::appName;
@@ -1313,6 +1317,14 @@ void MainComponent::undo (bool redo)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+   #if JUCE_LINUX
+    // On Linux the built-in file chooser can be drawn inside this window: while it
+    // is open, keys belong to it and must not reach the app's shortcuts behind it.
+    if (auto* modal = dynamic_cast<juce::FileChooserDialogBox*> (juce::Component::getCurrentlyModalComponent()))
+        if (isParentOf (modal))
+            return false;
+   #endif
+
     const auto cmd = juce::ModifierKeys::commandModifier;
 
     if (key == juce::KeyPress ('z', cmd, 0))                                        { undo (false); return true; }
@@ -1374,7 +1386,7 @@ void MainComponent::showPatternMenu()
 
         if (r == 1)
         {
-            auto* w = new juce::AlertWindow (TRANS ("Rename pattern"), {}, juce::MessageBoxIconType::NoIcon);
+            auto* w = new juce::AlertWindow (TRANS ("Rename pattern"), {}, juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
             w->addTextEditor ("name", pattern[song::ids::name].toString());
             w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
             w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -1839,7 +1851,7 @@ void MainComponent::showPatternOffer (const juce::String& sid, const juce::Strin
     auto* w = new juce::AlertWindow (TRANS ("Go to the shared pattern?"),
                                      TRANS ("{NAME} is playing \"{PATTERN}\".\nGo to that pattern? (If you stay, you keep working on yours and still hear theirs.)")
                                        .replace ("{NAME}", owner).replace ("{PATTERN}", pattern[song::ids::name].toString()),
-                                     juce::MessageBoxIconType::QuestionIcon);
+                                     juce::MessageBoxIconType::QuestionIcon, filedialogs::owner (this));
     w->addButton (TRANS ("Go there"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Stay here"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
     patternOffer = w;
@@ -1859,7 +1871,7 @@ void MainComponent::showTempoQuestion (const collab::Session::TempoQuestion& q)
     auto* w = new juce::AlertWindow (TRANS ("Change the tempo?"),
                                      TRANS ("{NAME} wants to change the tempo from {OLD} to {NEW} BPM.\nEveryone has to agree (30 seconds to answer).")
                                        .replace ("{NAME}", q.fromName).replace ("{OLD}", bpm (q.oldBpm)).replace ("{NEW}", bpm (q.bpm)),
-                                     juce::MessageBoxIconType::QuestionIcon);
+                                     juce::MessageBoxIconType::QuestionIcon, filedialogs::owner (this));
     w->addButton (TRANS ("Accept"), 1);
     w->addButton (TRANS ("Decline"), 0);
     tempoQuestions[q.id] = w;
@@ -2155,7 +2167,7 @@ void MainComponent::showExportDialog()
 
     auto* w = new juce::AlertWindow (TRANS ("Export audio"),
                                      TRANS ("Renders on this PC with your plugins and audio files. Changes made meanwhile (by anyone) don't get into it."),
-                                     juce::MessageBoxIconType::NoIcon);
+                                     juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
 
     const auto patternName = state.getPattern()[song::ids::name].toString();
     w->addComboBox ("what", { TRANS ("The whole song (playlist)"), TRANS ("Pattern \"{NAME}\" (as a seamless loop)").replace ("{NAME}", patternName) }, TRANS ("What"));
@@ -2210,7 +2222,7 @@ void MainComponent::showExportDialog()
         const auto base = juce::File::createLegalFileName (opts.wholeSong ? title : title + " - " + patternName);
         const auto ext = Exporter::extensionFor (opts.format);
 
-        fileChooser = std::make_unique<juce::FileChooser> (TRANS ("Export to"), exportsFolder().getChildFile (base + ext), "*" + ext);
+        fileChooser = filedialogs::makeChooser (TRANS ("Export to"), exportsFolder().getChildFile (base + ext), "*" + ext, this);
         fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                     | juce::FileBrowserComponent::warnAboutOverwriting,
                                   [this, opts] (const juce::FileChooser& fc) mutable
@@ -2235,14 +2247,14 @@ void MainComponent::startExport (const Exporter::Options& opts)
 
     if (error.isNotEmpty())
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Export"), error);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Export"), error, {}, filedialogs::owner (this));
         return;
     }
 
     appendLog (TRANS ("Exporting to {FILE}...").replace ("{FILE}", opts.destination.getFileName()));
     exportProgress = 0.0;
 
-    auto* w = new juce::AlertWindow (TRANS ("Exporting..."), opts.destination.getFileName(), juce::MessageBoxIconType::NoIcon);
+    auto* w = new juce::AlertWindow (TRANS ("Exporting..."), opts.destination.getFileName(), juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
     w->addProgressBarComponent (exportProgress);
     w->addButton (TRANS ("Cancel"), 0);
     exportWindow = w;
@@ -2272,7 +2284,7 @@ void MainComponent::exportFinished (const Exporter::Result& r)
     if (r.error.isNotEmpty())
     {
         appendLog (TRANS ("Export failed") + ": " + r.error);
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Export failed"), r.error);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Export failed"), r.error, {}, filedialogs::owner (this));
         return;
     }
 
@@ -2297,7 +2309,7 @@ void MainComponent::exportFinished (const Exporter::Result& r)
 
     appendLog (TRANS ("Exported") + " " + main.getFullPathName() + " (" + juce::File::descriptionOfSizeInBytes (bytes) + ")");
 
-    auto* w = new juce::AlertWindow (TRANS ("Export finished"), text, juce::MessageBoxIconType::InfoIcon);
+    auto* w = new juce::AlertWindow (TRANS ("Export finished"), text, juce::MessageBoxIconType::InfoIcon, filedialogs::owner (this));
     w->addButton (TRANS ("Show in folder"), 1);
     w->addButton (TRANS ("OK"), 0, juce::KeyPress (juce::KeyPress::returnKey));
     w->enterModalState (true, juce::ModalCallbackFunction::create ([main] (int button)
@@ -2584,8 +2596,8 @@ void MainComponent::showFileMenu()
 
 void MainComponent::chooseDataFolder()
 {
-    fileChooser = std::make_unique<juce::FileChooser> (TRANS ("Where COTOSTUDIO keeps everything (projects, backups, exports, settings)"),
-                                                       appdata::getRoot().getParentDirectory());
+    fileChooser = filedialogs::makeChooser (TRANS ("Where COTOSTUDIO keeps everything (projects, backups, exports, settings)"),
+                                                       appdata::getRoot().getParentDirectory(), {}, this);
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                               [this] (const juce::FileChooser& fc)
     {
@@ -2597,7 +2609,7 @@ void MainComponent::chooseDataFolder()
         appdata::chooseRoot (folder);
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, TRANS ("Data folder"),
             TRANS ("From the next start COTOSTUDIO keeps everything in\n{NEW}\n\nYour current files stay in {OLD} - move the Projects folder over yourself if you want them there too.")
-                .replace ("{NEW}", folder.getFullPathName()).replace ("{OLD}", appdata::getRoot().getFullPathName()));
+                .replace ("{NEW}", folder.getFullPathName()).replace ("{OLD}", appdata::getRoot().getFullPathName()), {}, filedialogs::owner (this));
     });
 }
 
@@ -2690,7 +2702,7 @@ void MainComponent::newSongFromTemplate (const juce::File& file)
             if (error.isNotEmpty())
             {
                 self.appendLog (TRANS ("Could not open {FILE}").replace ("{FILE}", file.getFileName()) + ": " + error);
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not open the template"), error);
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not open the template"), error, {}, filedialogs::owner());
                 return;
             }
 
@@ -2724,7 +2736,7 @@ void MainComponent::saveAsTemplate()
 
     auto* w = new juce::AlertWindow (TRANS ("Save as a template"),
                                      TRANS ("A template is a song to start new ones from: channels, mixer inserts and their effects (with their settings), patterns, tempo and the sounds in it, plus which input records into which insert on this PC.\n\nName of the template:"),
-                                     juce::MessageBoxIconType::NoIcon);
+                                     juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
     w->addTextEditor ("name", session.getSongTitle() == "Untitled" ? TRANS ("Recording") : session.getSongTitle());
     w->addButton (TRANS ("Save"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -2753,7 +2765,7 @@ void MainComponent::saveAsTemplate()
                 if (! result.ok())
                 {
                     safe->appendLog (TRANS ("Could not save") + ": " + result.error);
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not save the template"), result.error);
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not save the template"), result.error, {}, filedialogs::owner());
                     return;
                 }
 
@@ -2788,9 +2800,9 @@ void MainComponent::importFlTemplate()
     const auto flProjects = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                                 .getChildFile ("Image-Line").getChildFile ("FL Studio").getChildFile ("Projects");
 
-    fileChooser = std::make_unique<juce::FileChooser> (TRANS ("Import an FL Studio project"),
+    fileChooser = filedialogs::makeChooser (TRANS ("Import an FL Studio project"),
                                                        flProjects.isDirectory() ? flProjects : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
-                                                       "*.flp");
+                                                       "*.flp", this);
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc)
     {
@@ -2805,7 +2817,7 @@ void MainComponent::importFlTemplate()
         if (error.isNotEmpty())
         {
             appendLog (TRANS ("Could not open {FILE}").replace ("{FILE}", file.getFileName()) + ": " + error);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Import an FL Studio project"), TRANS (error));
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Import an FL Studio project"), TRANS (error), {}, filedialogs::owner (this));
             return;
         }
 
@@ -2904,8 +2916,8 @@ void MainComponent::openSong()
     askToSaveChanges ([this]
     {
         songsFolder().createDirectory();
-        fileChooser = std::make_unique<juce::FileChooser> (TRANS ("Open a song"), currentFile.existsAsFile() ? currentFile : songsFolder(),
-                                                           appdata::songWildcards);
+        fileChooser = filedialogs::makeChooser (TRANS ("Open a song"), currentFile.existsAsFile() ? currentFile : songsFolder(),
+                                                           appdata::songWildcards, this);
         fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this] (const juce::FileChooser& fc)
         {
@@ -2937,7 +2949,7 @@ void MainComponent::openSongFile (const juce::File& file)
         if (error.isNotEmpty())
         {
             self.appendLog (TRANS ("Could not open {FILE}").replace ("{FILE}", file.getFileName()) + ": " + error);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not open the song"), error);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not open the song"), error, {}, filedialogs::owner());
             return;
         }
 
@@ -2979,7 +2991,7 @@ void MainComponent::saveSong (bool saveAs, std::function<void (bool)> then)
 
     // Save as: a name, and the song gets its own folder in Projects.
     auto* w = new juce::AlertWindow (TRANS ("Save the song"), TRANS ("Name of the project (it gets its own folder in {FOLDER})")
-                                                                .replace ("{FOLDER}", songsFolder().getFullPathName()), juce::MessageBoxIconType::NoIcon);
+                                                                .replace ("{FOLDER}", songsFolder().getFullPathName()), juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
     w->addTextEditor ("name", session.getSongTitle());
     w->addButton (TRANS ("Save"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -3041,7 +3053,7 @@ void MainComponent::writeSong (const juce::File& file, std::function<void (bool)
         if (! result.ok())
         {
             self.appendLog (TRANS ("Could not save") + ": " + result.error);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not save the song"), result.error);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Could not save the song"), result.error, {}, filedialogs::owner());
 
             if (then)
                 then (false);
@@ -3273,6 +3285,7 @@ void MainComponent::showBackups()
     };
 
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner (this);
     o.content.setOwned (new BackupsPanel (*this));
     o.dialogTitle = TRANS ("Backups");
     o.dialogBackgroundColour = theme::colours::panel;
@@ -3300,7 +3313,7 @@ void MainComponent::deleteUnusedTakes()
     if (unused.isEmpty())
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, TRANS ("Delete unused takes"),
-                                                TRANS ("There are no unused takes: every recorded take has a clip in the playlist."));
+                                                TRANS ("There are no unused takes: every recorded take has a clip in the playlist."), {}, filedialogs::owner (this));
         return;
     }
 
@@ -3382,6 +3395,7 @@ void MainComponent::showPluginScanner()
     scanner->setSize (700, 500);
 
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner (this);
     o.content.setOwned (scanner);
     o.dialogTitle = TRANS ("Plugins - use Options > Scan for new or updated VST3 / VST plug-ins (VST = VST2)");
     o.dialogBackgroundColour = theme::colours::panel;
@@ -3398,6 +3412,7 @@ void MainComponent::showAudioSettings()
     selector->setSize (500, 450);
 
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner (this);
     o.content.setOwned (selector);
     o.dialogTitle = TRANS ("Audio settings");
     o.dialogBackgroundColour = theme::colours::panel;
@@ -3491,7 +3506,7 @@ void MainComponent::showSettingsMenu()
                 code == "es" ? juce::String::fromUTF8 ("COTOSTUDIO estar\xc3\xa1 en espa\xc3\xb1ol la pr\xc3\xb3xima vez que lo abras.\n"
                                                        "(COTOSTUDIO will be in Spanish the next time you open it.)")
                              : juce::String::fromUTF8 ("COTOSTUDIO will be in English the next time you open it.\n"
-                                                       "(COTOSTUDIO estar\xc3\xa1 en ingl\xc3\xa9s la pr\xc3\xb3xima vez que lo abras.)"));
+                                                       "(COTOSTUDIO estar\xc3\xa1 en ingl\xc3\xa9s la pr\xc3\xb3xima vez que lo abras.)"), {}, filedialogs::owner (this));
         }
     });
 }
@@ -3535,6 +3550,7 @@ void MainComponent::showAbout()
     };
 
     juce::DialogWindow::LaunchOptions o;
+    o.associatedComponent = filedialogs::owner (this);
     o.content.setOwned (new About());
     o.dialogTitle = TRANS ("About COTOSTUDIO");
     o.dialogBackgroundColour = theme::colours::panel;
