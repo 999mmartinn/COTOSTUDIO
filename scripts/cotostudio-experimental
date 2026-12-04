@@ -68,6 +68,13 @@ args=(
     --chdir /profile/data
 )
 
+# The musical Wine prefix and yabridge belong to this profile. A profile without
+# yabridge keeps its usual search path and does not start Wine.
+if [[ -x $profile/home/.local/share/yabridge/yabridgectl ]]; then
+    args+=(--setenv PATH /profile/home/.local/share/yabridge:/usr/bin
+           --setenv WINEPREFIX /profile/home/.wine-music)
+fi
+
 # Only the ALSA sequencer is exposed. PCM audio goes through the PipeWire socket.
 if [[ -c /dev/snd/seq ]]; then
     args+=(--dev-bind /dev/snd/seq /dev/snd/seq)
