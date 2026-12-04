@@ -2268,6 +2268,27 @@ private:
 
         //==============================================================================
         // Audio clips and file sharing
+        steps.push_back ({ "Recording import: a verified FLAC is published and a cancelled conversion leaves the raw take intact",
+            [this]
+            {
+                const auto raw = writeTestWav (testRoot.getChildFile ("recording-import.wav"), 1.0, 997.0, false);
+                const auto before = AssetStore::fingerprint (raw);
+                AssetStore verified (testRoot.getChildFile ("recording-verified"));
+                AssetStore cancelled (testRoot.getChildFile ("recording-cancelled"));
+
+                const auto imported = verified.importRecording (raw, {});
+                int cancellationChecks = 0;
+                const auto aborted = cancelled.importRecording (raw, [&] { return ++cancellationChecks >= 3; });
+
+                checks["recordingImport"] = imported.ok() && verified.has (imported.hash)
+                    && AssetStore::fingerprint (verified.getFile (imported.hash)) == imported.hash
+                    && cancellationChecks >= 3 && ! aborted.ok()
+                    && cancelled.getFolder().findChildFiles (juce::File::findFiles, false).isEmpty()
+                    && raw.existsAsFile() && AssetStore::fingerprint (raw) == before;
+            },
+            [this] { return checks["recordingImport"]; },
+            4000 });
+
         steps.push_back ({ "Audio: host imports a 2 s WAV -> new audio channel + clip; the file reaches both peers (fingerprint checked)",
             [this]
             {
@@ -3764,7 +3785,7 @@ private:
             },
             30000 });
 
-        steps.push_back ({ "Data folder: the files of the old version move off C: into the new folder (settings, audio, backups, songs, exports)",
+        steps.push_back ({ "Data folder: settings, assets and projects move to the new folder, while legacy raw takes stay intact",
             [this]
             {
                 // An old PC: %APPDATA%\\SyncTest and Documents\\SyncTest Songs.
@@ -3774,7 +3795,9 @@ private:
                 const auto hash = song::getAssetHashes (H())[0];
                 appData.getChildFile ("Assets").createDirectory();
                 host.getAssetStore().getFile (hash).copyFileTo (appData.getChildFile ("Assets").getChildFile (hash + ".flac"));
-                appData.getChildFile ("Assets-recordings").getChildFile ("take1.wav").create();
+                const auto raw = appData.getChildFile ("Assets-recordings").getChildFile ("take1.wav");
+                raw.getParentDirectory().createDirectory();
+                toneFile.copyFileTo (raw);
                 appData.getChildFile ("Temporary").getChildFile ("x.tmp").create();
                 appData.getChildFile ("Autosave").createDirectory();
                 appData.getChildFile ("Autosave").getChildFile ("a (backup).syncsong").replaceWithText ("backup");
@@ -3802,6 +3825,8 @@ private:
                 const auto old = testRoot.getChildFile ("old-pc");
                 const auto root = testRoot.getChildFile ("new-data-folder");
                 const auto song = root.getChildFile ("Projects").getChildFile ("My Song").getChildFile ("My Song.syncsong");
+                const auto oldProfile = old.getChildFile ("AppData").getChildFile ("SyncTest");
+                const auto oldSongs = old.getChildFile ("Documents").getChildFile ("SyncTest Songs");
                 juce::PropertiesFile settings (root.getChildFile ("Settings").getChildFile ("COTOSTUDIO.settings"), juce::PropertiesFile::Options());
 
                 std::cout << "    moved " << migrationResult.filesMoved << " files (" << migrationResult.bytesMoved << " bytes), "
@@ -3815,8 +3840,10 @@ private:
                     && root.getChildFile ("Backups").getChildFile ("a (backup).syncsong").existsAsFile()
                     && root.getChildFile ("Exports").getChildFile ("My Song.wav").existsAsFile()
                     && root.getChildFile ("Exports").getChildFile ("My Song - stems").getChildFile ("01 Drums.wav").existsAsFile()
-                    && ! old.getChildFile ("AppData").getChildFile ("SyncTest").exists()          // nothing left on "C:"
-                    && ! old.getChildFile ("Documents").getChildFile ("SyncTest Songs").exists();
+                    && AssetStore::fingerprint (oldProfile.getChildFile ("Assets-recordings").getChildFile ("take1.wav"))
+                       == AssetStore::fingerprint (toneFile)
+                    && ! oldSongs.exists()
+                    && ! appdata::planMigration (oldProfile, oldSongs, root).isNeeded();
             },
             4000 });
 

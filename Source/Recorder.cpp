@@ -1,4 +1,5 @@
 #include "Recorder.h"
+#include "AppData.h"
 #include "SongModel.h"
 
 //==============================================================================
@@ -17,9 +18,8 @@ static std::map<te::Edit*, juce::File>& recordingFolders()
 
 static juce::File recordingFolderFor (AssetStore& assets)
 {
-    // Next to this copy's audio-file folder ("Assets-recordings", "Assets-2-recordings"...).
-    auto f = assets.getFolder();
-    return f.getSiblingFile (f.getFileName() + "-recordings");
+    // Keep originals outside Cache, separated by the instance's asset slot.
+    return appdata::getRoot().getChildFile ("Recordings").getChildFile (assets.getFolder().getFileName());
 }
 
 juce::File Recorder::newRecordingFile (te::Edit& e, const juce::String& extension)
@@ -35,10 +35,10 @@ juce::File Recorder::newRecordingFile (te::Edit& e, const juce::String& extensio
     }
 
     if (folder == juce::File())
-        folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("COTOSTUDIO-recordings");
+        folder = appdata::getRoot().getChildFile ("Recordings");
 
     folder.createDirectory();
-    return folder.getNonexistentChildFile ("take", extension, false);
+    return folder.getChildFile ("take-" + juce::Uuid().toString() + extension);
 }
 
 //==============================================================================
@@ -48,7 +48,8 @@ Recorder::Recorder (te::Engine& e, AssetStore& a) : engine (e), assets (a)
 
 Recorder::~Recorder()
 {
-    pool.removeAllJobs (true, 30000);
+    stopping.store (true);
+    pool.removeAllJobs (true, -1);
     attachTo (nullptr);
 }
 
@@ -63,6 +64,7 @@ void Recorder::attachTo (te::Edit* newEdit)
         recordingFolders().erase (edit);
     }
 
+    ++editGeneration;
     edit = newEdit;
 
     if (edit == nullptr)
@@ -80,11 +82,6 @@ void Recorder::attachTo (te::Edit* newEdit)
         recordingFolders()[edit] = folder;
     }
 
-    // Raw takes left over from earlier (they were already turned into shared files).
-    if (pendingTakes == 0)
-        for (auto& f : folder.findChildFiles (juce::File::findFiles, false))
-            f.deleteFile();
-
     applyChoices();
 }
 
@@ -97,7 +94,7 @@ juce::Array<Recorder::Input> Recorder::getInputs() const
     // a mic is mono, so keep one input per socket.
     for (auto* d : dm.getWaveInputDevices())
     {
-        if (d->getChannels().getNumChannels() > 1)
+        if (d->getChannels().getNumChannels() > 1 && ! isRecording() && ! isBusy())
         {
             dm.setAllWaveInputsToNumChannels (1);
             dm.dispatchPendingUpdates();
@@ -186,6 +183,12 @@ void Recorder::enableInput (const juce::String& inputID)
 
 void Recorder::setInputFor (const juce::String& insertID, const juce::String& inputID)
 {
+    if (isRecording() || isBusy())
+    {
+        log (TRANS ("Finish recording and wait for the take to save before changing audio settings"));
+        return;
+    }
+
     auto* insert = edit != nullptr ? song::findInsert (*edit, insertID) : nullptr;
 
     // Disconnect whatever fed this insert before.
@@ -474,9 +477,19 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
             length = to - from;
         }
 
-        // The engine put the take on the insert itself; from now on the song model
-        // plays it (as a shared file), so this engine clip goes.
-        juce::MessageManager::callAsync ([c = te::Clip::Ptr (wave)] { c->removeFromParent(); });
+        juce::WeakReference<Recorder> weak (this);   // made here, on the message thread
+        const auto generation = editGeneration;
+
+        // Remove the engine clip after Tracktion finishes notifying its listeners.
+        // Look it up in the original edit, without keeping the clip alive past it.
+        juce::MessageManager::callAsync ([weak, generation, clipID = wave->itemID]
+        {
+            if (weak == nullptr || weak->edit == nullptr || weak->editGeneration != generation)
+                return;
+
+            if (te::Clip::Ptr temporary = te::findClipForID (*weak->edit, clipID))
+                temporary->removeFromParent();
+        });
 
         if (length < 0.05)
             continue;
@@ -484,43 +497,49 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
         ++pendingTakes;
         log ("Saving the take (" + juce::String (length, 1) + " s)...");
 
-        juce::WeakReference<Recorder> weak (this);   // made here, on the message thread
-
-        pool.addJob ([this, weak, file, insertID, start, offset, length]
+        pool.addJob ([this, weak, generation, file, insertID, start, offset, length]
         {
-            auto result = assets.importAudioFile (file);   // FLAC + fingerprint (background thread)
+            auto result = assets.importRecording (file, [this] { return stopping.load(); });
 
-            juce::MessageManager::callAsync ([weak, result, file, insertID, start, offset, length]
+            juce::MessageManager::callAsync ([weak, generation, result, file, insertID, start, offset, length]
             {
-                file.deleteFile();   // the raw take; the shared copy is in the asset store now
-
                 if (weak != nullptr)
-                    weak->addTake (result, insertID, start, offset, length);
+                    weak->addTake (result, file, generation, insertID, start, offset, length);
             });
         });
     }
 }
 
-void Recorder::addTake (const AssetStore::ImportResult& result, const juce::String& insertID,
+void Recorder::addTake (const AssetStore::ImportResult& result, const juce::File& original,
+                        uint64_t generation, const juce::String& insertID,
                         double startSeconds, double offsetSeconds, double durationSeconds)
 {
     --pendingTakes;
 
     if (! result.ok())
     {
-        log ("Could not save the take: " + result.error);
+        log ("Could not save the take: " + result.error + ". Original kept at " + original.getFullPathName());
         return;
     }
 
-    if (edit == nullptr)
+    // The edit may have been replaced while the worker was converting the take.
+    if (edit == nullptr || generation != editGeneration)
+    {
+        log ("The song changed before the take could be added. Original kept at " + original.getFullPathName());
         return;
+    }
 
     edit->getUndoManager().beginNewTransaction();
     auto clip = song::addRecordedTake (*edit, result, insertID, startSeconds, offsetSeconds, durationSeconds);
 
     if (! clip.isValid())
+    {
+        log ("Could not add the take to the song. Original kept at " + original.getFullPathName());
         return;
+    }
 
+    // Retain the source even after a successful conversion. A clip in the live edit
+    // is not a saved project, and the derived FLAC can be removed with the cache.
     if (auto* channel = song::findChannel (*edit, clip[song::ids::ch].toString()))
         log ("Take added: " + channel->getName() + " (" + juce::String (durationSeconds, 1)
               + " s) - it is being sent to the others");

@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "FileDialogs.h"
 #include "Look.h"
 #include "AppData.h"
 
@@ -629,7 +630,7 @@ public:
 
             if (r == 1)
             {
-                auto* w = new juce::AlertWindow (TRANS ("Rename insert"), {}, juce::MessageBoxIconType::NoIcon);
+                auto* w = new juce::AlertWindow (TRANS ("Rename insert"), {}, juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
                 w->addTextEditor ("name", track->getName());
                 w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
                 w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -654,7 +655,7 @@ public:
             else if (r == 3)
             {
                 auto* w = new juce::AlertWindow (TRANS ("Save chain preset"), TRANS ("A name for these effects and their settings (kept on this PC):"),
-                                                 juce::MessageBoxIconType::NoIcon);
+                                                 juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
                 w->addTextEditor ("name", track->getName());
                 w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
                 w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));

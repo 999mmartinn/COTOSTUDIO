@@ -1103,6 +1103,68 @@ timeout 45 bwrap --unshare-all --new-session --die-with-parent --clearenv \
   --plugin2=/build/SyncTestGain_artefacts/Debug/VST/libSyncTestGain.so
 ```
 
+### Experimental desktop on CachyOS
+
+The `linux-desktop` preset enables the desktop X11 features and JUCE's ALSA
+audio and MIDI backend. Build it from the repository root and launch it from
+your Hyprland session with XWayland running.
+
+```sh
+cmake --preset linux-desktop
+cmake --build --preset linux-desktop --parallel 4
+./scripts/cotostudio-experimental
+```
+
+The launcher uses Bubblewrap and the existing PipeWire ALSA plugin. It binds
+the current X11 and PipeWire sockets and exposes the ALSA MIDI sequencer. PCM
+audio uses a stereo PipeWire PCM configured inside the sandbox. The X11
+connection uses normal image buffers across the isolated IPC namespace.
+The persistent experimental home, projects, settings
+and logs live under `~/.local/share/cotostudio-experimental`. The process
+uses `/profile/data` for projects and recordings. Close the window normally
+to save application settings. The filesystem and network isolation are
+intended for local desktop and device tests.
+
+The window keeps its 1240 x 700 minimum size. A tiling compositor such as
+Hyprland can give it a smaller tile and crop the interface, so maximise it
+or make it float. A desktop entry may run the launcher directly: the
+application keeps running after the process that started it exits. Only one
+COTOSTUDIO runs per profile; a second launch reports that it is already open.
+
+File dialogs: on Linux JUCE asks `zenity` or `kdialog`, which hand the request
+to the desktop's file chooser over D-Bus. The sandbox has no D-Bus, so the
+launcher hides both and COTOSTUDIO draws JUCE's own chooser inside its window.
+Outside the sandbox the desktop's chooser is used when a session bus is
+present. `COTOSTUDIO_FILE_DIALOGS=builtin` or `=system` forces either one.
+Dialogs and alerts are linked to the window they come from, so a tiling
+compositor keeps them floating above it.
+
+To try your own sounds, share one folder read-only. Nothing is shared by
+default, and COTOSTUDIO cannot change the files in it:
+
+```sh
+COTOSTUDIO_EXP_SOUNDS="$HOME/path/to/your/samples" ./scripts/cotostudio-experimental
+```
+
+The folder appears as `/sounds` inside the sandbox: add it with **+ Folder**
+in **Sounds**. To have it every time, including from the desktop entry, put
+its path on one line of `~/.config/cotostudio-experimental/sounds` (lines
+starting with `#` are ignored; the variable above takes precedence). That
+file stays on your computer. If the configured folder is missing, for example
+an unmounted disk, COTOSTUDIO starts without `/sounds` and the log says why.
+
+Run `./scripts/cotostudio-experimental --check` to verify the profile mounts,
+X11 connection and ALSA/MIDI enumeration. From the gear menu, use **Sound
+card and MIDI**, select the **ALSA** device type and choose the **Default
+ALSA** input and output to use the current PipeWire routing. Try 48 kHz and
+512 samples where offered. Add the test media folder to **Sounds**, drag a
+test WAV into the playlist and play it. With headphones, assign an input to
+a mixer insert, arm it, record while the WAV plays and then save and reopen
+the disposable project. Check MIDI with a connected controller. Report the
+selected input and output, sample rate, buffer, errors and any interruptions
+in other applications. The latest launcher log is
+`~/.local/share/cotostudio-experimental/logs/latest.log`.
+
 ### Continuous verification
 
 `Verify Windows and Linux` runs on pull requests that touch build inputs and

@@ -16,6 +16,8 @@ static juce::File& rootStorage()
     return root;
 }
 
+static bool explicitRoot = false;
+
 static juce::File pointerFile()
 {
     // Only written if you pick another data folder: the one thing COTOSTUDIO keeps on C:.
@@ -25,14 +27,19 @@ static juce::File pointerFile()
 
 juce::File defaultRoot()
 {
-   #if JUCE_WINDOWS
+   #if COTOSTUDIO_EXPERIMENTAL
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+             .getChildFile ("COTOSTUDIO-Experimental").getChildFile ("Data");
+   #else
+    #if JUCE_WINDOWS
     const juce::File onD ("D:\\COTOSTUDIO");
 
     if (onD.isDirectory())
         return onD;
-   #endif
+    #endif
 
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (appName);
+   #endif
 }
 
 juce::File getRoot()
@@ -41,7 +48,7 @@ juce::File getRoot()
 
     if (root == juce::File())
     {
-        const auto chosen = pointerFile().loadFileAsString().trim();
+        const auto chosen = canChooseRoot() ? pointerFile().loadFileAsString().trim() : juce::String();
 
         if (chosen.isNotEmpty() && juce::File::isAbsolutePath (chosen) && juce::File (chosen).createDirectory())
             root = juce::File (chosen);
@@ -54,14 +61,27 @@ juce::File getRoot()
     return root;
 }
 
+bool canChooseRoot()
+{
+   #if COTOSTUDIO_EXPERIMENTAL
+    return false;
+   #else
+    return ! explicitRoot;
+   #endif
+}
+
 void chooseRoot (const juce::File& folder)
 {
+    if (! canChooseRoot())
+        return;
+
     pointerFile().getParentDirectory().createDirectory();
     pointerFile().replaceWithText (folder.getFullPathName());
 }
 
 void setRootForThisRun (const juce::File& folder)
 {
+    explicitRoot = true;
     rootStorage() = folder;
     folder.createDirectory();
 }
@@ -177,6 +197,11 @@ static juce::File freeName (const juce::File& wanted, const std::set<juce::Strin
     return target;
 }
 
+static bool containsLegacyRecordingFolders (const juce::File& folder)
+{
+    return ! folder.findChildFiles (juce::File::findDirectories, false, "Assets*-recordings").isEmpty();
+}
+
 Migration planMigration (const juce::File& oldAppData, const juce::File& oldSongs, const juce::File& newRoot)
 {
     Migration m;
@@ -216,7 +241,7 @@ Migration planMigration (const juce::File& oldAppData, const juce::File& oldSong
             const auto name = folder.getFileName();
 
             if (name.endsWith ("-recordings"))
-                continue;   // raw takes already turned into shared files: dropped
+                continue;   // leave legacy raw takes in place
 
             const auto suffix = name.fromFirstOccurrenceOf ("Assets", false, false);   // "" or "-2"...
             const auto target = newRoot.getChildFile ("Cache").getChildFile ("Audio" + suffix);
@@ -229,7 +254,8 @@ Migration planMigration (const juce::File& oldAppData, const juce::File& oldSong
         for (auto& f : oldAppData.getChildFile ("Autosave").findChildFiles (juce::File::findFiles, false, "*.syncsong"))
             add (f, newRoot.getChildFile ("Backups").getChildFile (f.getFileName()), true);
 
-        m.toDeleteAfterwards.add (oldAppData);
+        if (! containsLegacyRecordingFolders (oldAppData))
+            m.toDeleteAfterwards.add (oldAppData);
     }
 
     if (oldSongs.isDirectory())
@@ -316,11 +342,11 @@ MigrationResult runMigration (const Migration& m, std::function<void (double)> p
         settings.saveIfNeeded();
     }
 
-    // The old folders go once nothing of yours is left in them (their leftovers are temporary files).
+    // Keep legacy recordings in place, even if a folder appeared after planning.
     if (r.failures == 0)
         for (auto& folder : m.toDeleteAfterwards)
-            if (folder.isDirectory()
-                 && (folder.getFileName() == "SyncTest" || isEmptyFolderTree (folder)))
+            if (folder.isDirectory() && ! containsLegacyRecordingFolders (folder)
+                && (folder.getFileName() == "SyncTest" || isEmptyFolderTree (folder)))
                 folder.deleteRecursively();
 
     if (progress)

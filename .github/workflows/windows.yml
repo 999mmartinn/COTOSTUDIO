@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      experimental:
+        description: Build the isolated experimental edition and its synthetic test plugins
+        type: boolean
+        default: false
 
 permissions:
   contents: write     # lets the workflow publish a release with the .exe
@@ -19,6 +24,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/windows-build
+        with:
+          edition: ${{ github.event.inputs.experimental == 'true' && 'experimental' || 'stable' }}
 
       - name: Preserve Windows failure logs
         if: failure()
@@ -45,7 +52,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist, pkg, pkg/licences | Out-Null
-          $exe = Get-ChildItem -Recurse build -Filter COTOSTUDIO.exe | Select-Object -First 1
+          $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
+          if ("${{ github.event.inputs.experimental }}" -eq 'true') {
+            $bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
+            $binary = [System.Text.Encoding]::ASCII.GetString($bytes)
+            if (-not $binary.Contains('COTOSTUDIO Experimental ') -or -not $binary.Contains($env:GITHUB_SHA.Substring(0, 7))) {
+              throw 'The experimental executable is missing its edition or revision marker.'
+            }
+          }
           Copy-Item $exe.FullName dist/
           Copy-Item README.md dist/
           Copy-Item selftest.txt dist/ -ErrorAction SilentlyContinue
@@ -73,6 +87,16 @@ jobs:
         with:
           name: COTOSTUDIO-windows
           path: dist/
+
+      - name: Save synthetic Windows plugins for the bridge test
+        if: github.event_name == 'workflow_dispatch' && inputs.experimental
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SyncTestGain-windows-${{ github.sha }}
+          path: |
+            build/SyncTestGain_artefacts/Release/VST/SyncTestGain.dll
+            build/SyncTestGain_artefacts/Release/VST3/SyncTestGain.vst3/**
+          if-no-files-found: error
 
       # A public download link (no GitHub login needed) for every build of main.
       - name: Publish release

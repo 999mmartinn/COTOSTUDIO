@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "FileDialogs.h"
 #include "PluginWindow.h"
 #include "SelfTest.h"
 #include "DrumSynthPlugin.h"
@@ -17,6 +18,10 @@
 #include "FlpImportDialog.h"
 #include <iostream>
 #include "PatternCompiler.h"
+
+#if COTOSTUDIO_EXPERIMENTAL
+ #include "CotoRevision.h"
+#endif
 
 /** Engine settings: raw recordings go to this copy's own folder (see Recorder). */
 struct AppEngineBehaviour  : public te::EngineBehaviour
@@ -153,13 +158,25 @@ public:
     const juce::String getApplicationVersion() override    { return ProjectInfo::versionString; }
     bool moreThanOneInstanceAllowed() override             { return true; }   // two copies on one PC for a quick test
 
+    static juce::String windowTitle()
+    {
+       #if COTOSTUDIO_EXPERIMENTAL
+        return juce::String ("COTOSTUDIO Experimental ") + ProjectInfo::versionString
+             + " (" + COTOSTUDIO_REVISION + ", protocol " + juce::String (collab::Session::protocolVersion) + ")";
+       #else
+        return appdata::appName;
+       #endif
+    }
+
     void initialise (const juce::String&) override
     {
         auto args = getCommandLineParameterArray();
 
+       #if ! (JUCE_WINDOWS && COTOSTUDIO_EXPERIMENTAL)
         for (auto& a : args)
             if (a.startsWith ("--data-folder="))   // (for testing: a separate data folder)
                 appdata::setRootForThisRun (juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted()));
+       #endif
 
         // The look (Nocturno) for every window, and the language you chose (English unless you picked Spanish).
         juce::LookAndFeel::setDefaultLookAndFeel (&theme::look());
@@ -220,8 +237,10 @@ public:
             return;
         }
 
-        // First start after an older version (SyncTest): move its files off C: first.
-        const auto plan = appdata::planMigration (appdata::oldAppDataFolder(), appdata::oldSongsFolder(), appdata::getRoot());
+        // Only the stable edition using its normal data root can migrate old SyncTest files.
+        const auto plan = appdata::canChooseRoot()
+                        ? appdata::planMigration (appdata::oldAppDataFolder(), appdata::oldSongsFolder(), appdata::getRoot())
+                        : appdata::Migration();
 
         if (plan.isNeeded())
         {
@@ -234,7 +253,7 @@ public:
 
                     if (! r.problems.isEmpty())
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Some files stayed where they were"),
-                                                                r.problems.joinIntoString ("\n").substring (0, 2000));
+                                                                r.problems.joinIntoString ("\n").substring (0, 2000), {}, filedialogs::owner ());
                 });
             });
             return;
@@ -249,12 +268,18 @@ public:
         selfTest.reset();
         mainWindow.reset();
         engine.reset();
+       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+        if (fileLogger != nullptr)
+            juce::Logger::setCurrentLogger (nullptr);
+        fileLogger.reset();
+       #endif
 
         // Unsaved audio of the song just closed that was still open a moment ago (Windows
         // can't delete open files): the engine has let go of it now.
         for (auto& folder : appdata::cacheFolder().findChildFiles (juce::File::findDirectories, false, "Audio*"))
             AssetStore::retryPendingDeletes (folder);
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        theme::look().releaseCachedImages();
         juce::LocalisedStrings::setCurrentMappings (nullptr);
     }
 
@@ -279,7 +304,7 @@ private:
     {
     public:
         explicit MainWindow (te::Engine& e)
-            : DocumentWindow (appdata::appName, theme::colours::bg, DocumentWindow::allButtons)
+            : DocumentWindow (windowTitle(), theme::colours::bg, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             auto* content = new MainComponent (e);
@@ -312,7 +337,22 @@ private:
         void remember()
         {
             if (ready && settings != nullptr && ! isMinimised())
-                settings->setValue ("mainWindow", getWindowStateAsString());
+            {
+                auto state = getWindowStateAsString();
+
+               #if JUCE_LINUX
+                // Tiling compositors (Hyprland) maximise a window without telling X11 apps,
+                // so JUCE can't see it. A window filling its screen is remembered as maximised
+                // and comes back that way instead of as a tile.
+                if (! state.startsWith ("fs "))
+                    if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+                        if (getWidth() >= display->userArea.getWidth() * 95 / 100
+                             && getHeight() >= display->userArea.getHeight() * 90 / 100)
+                            state = "fs " + state;
+               #endif
+
+                settings->setValue ("mainWindow", state);
+            }
         }
     };
 
@@ -345,6 +385,9 @@ private:
                 }
     }
 
+   #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+    std::unique_ptr<juce::FileLogger> fileLogger;
+   #endif
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<SelfTest> selfTest;
@@ -378,6 +421,15 @@ private:
 
     void start()
     {
+       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+        const auto logs = appdata::getRoot().getChildFile ("Logs");
+        if (logs.createDirectory())
+        {
+            const auto path = logs.getChildFile ("session-" + juce::Uuid().toString() + ".log");
+            fileLogger = std::make_unique<juce::FileLogger> (path, windowTitle());
+            juce::Logger::setCurrentLogger (fileLogger.get());
+        }
+       #endif
         createEngine();
         mainWindow = std::make_unique<MainWindow> (*engine);
     }

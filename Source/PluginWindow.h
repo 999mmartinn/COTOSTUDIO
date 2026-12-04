@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "EditSync.h"
 #include "Look.h"
+#include "FileDialogs.h"
 #include "ParametricEQEditor.h"
 #include "LimiterEditor.h"
 #include "DelayEditor.h"
@@ -125,6 +126,7 @@ public:
           plugin (p)
     {
         setUsingNativeTitleBar (true);
+        filedialogs::attach (*this);   // (Linux: kept above the main window)
 
         if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin))
         {

@@ -53,6 +53,23 @@ juce_add_gui_app(COTOSTUDIO
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
+option(COTOSTUDIO_EXPERIMENTAL "Build the experimental edition with separate user data" OFF)
+if (COTOSTUDIO_EXPERIMENTAL)
+    find_package(Git QUIET)
+    if (Git_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE COTOSTUDIO_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    if (NOT COTOSTUDIO_REVISION)
+        set(COTOSTUDIO_REVISION "unknown")
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CotoRevision.h"
+        CONTENT "#define COTOSTUDIO_REVISION \"@COTOSTUDIO_REVISION@\"\n" @ONLY)
+    target_include_directories(COTOSTUDIO PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(COTOSTUDIO PRIVATE COTOSTUDIO_EXPERIMENTAL=1)
+endif()
+
 juce_generate_juce_header(COTOSTUDIO)
 
 target_sources(COTOSTUDIO PRIVATE
@@ -158,12 +175,21 @@ else()
     message(STATUS "ASIO support: OFF (no ASIO SDK given)")
 endif()
 
-# The Linux build only exists so the sync logic can be tested on a headless
-# Linux box; it turns off desktop pieces that need extra system libraries.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(COTOSTUDIO_LINUX_DESKTOP "Enable the Linux desktop and ALSA device backend" OFF)
+    option(COTOSTUDIO_LINUX_JACK "Enable the JUCE JACK device backend on Linux" OFF)
+    # The experimental desktop launcher isolates IPC from the host XWayland server.
     target_compile_definitions(COTOSTUDIO PRIVATE
-        JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0
-        JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_USE_XINPUT=0 JUCE_ALSA=0 JUCE_JACK=0)
+        JUCE_USE_XSHM=0
+        JUCE_ALSA=$<BOOL:${COTOSTUDIO_LINUX_DESKTOP}>
+        JUCE_JACK=$<BOOL:${COTOSTUDIO_LINUX_JACK}>)
+
+    if (NOT COTOSTUDIO_LINUX_DESKTOP)
+        target_compile_definitions(COTOSTUDIO PRIVATE
+            JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0
+            JUCE_USE_XRENDER=0 JUCE_USE_XINPUT=0)
+    endif()
+
     target_link_libraries(COTOSTUDIO PRIVATE "-latomic")
 endif()
 

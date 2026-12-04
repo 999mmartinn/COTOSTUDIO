@@ -99,6 +99,7 @@ private:
     // Status bar and all messages
     StatusBar statusBar { engine, session };
     std::unique_ptr<juce::DocumentWindow> logWindow;
+    std::unique_ptr<juce::DialogWindow> audioSettingsDialog;
     void showLog();
 
     // Transport / pattern bar

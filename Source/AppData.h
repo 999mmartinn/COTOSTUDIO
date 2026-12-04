@@ -37,6 +37,8 @@ namespace appdata
     juce::File getRoot();
     /** D:\COTOSTUDIO if it exists, else Documents\COTOSTUDIO. */
     juce::File defaultRoot();
+    /** Whether the selected data root can be changed through the UI. */
+    bool canChooseRoot();
     /** Uses another data folder from the next start (remembered in %APPDATA%\COTOSTUDIO). */
     void chooseRoot (const juce::File&);
     /** For tests: use this folder right away. */
