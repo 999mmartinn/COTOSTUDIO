@@ -4,6 +4,9 @@ inputs:
   verify-build75:
     description: Require pinned ASIO and the build75 self-test baseline
     default: 'false'
+  experimental:
+    description: Use the isolated experimental data profile
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -44,8 +47,9 @@ runs:
       shell: pwsh
       env:
         VERIFY_BUILD75: ${{ inputs.verify-build75 }}
+        EXPERIMENTAL: ${{ inputs.experimental }}
       run: |
-        cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" 2>&1 |
+        cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" "-DCOTOSTUDIO_EXPERIMENTAL=$env:EXPERIMENTAL" 2>&1 |
           Tee-Object -FilePath configure.log
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ($env:VERIFY_BUILD75 -eq 'true' -and -not (Select-String -Quiet -Path configure.log -Pattern '^-- ASIO support: ON')) {

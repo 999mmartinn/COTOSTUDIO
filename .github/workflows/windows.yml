@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      experimental:
+        description: Build the isolated experimental edition and its synthetic test plugins
+        type: boolean
+        default: false
 
 permissions:
   contents: write     # lets the workflow publish a release with the .exe
@@ -73,6 +78,16 @@ jobs:
         with:
           name: COTOSTUDIO-windows
           path: dist/
+
+      - name: Save synthetic Windows plugins for the bridge test
+        if: github.event_name == 'workflow_dispatch' && inputs.experimental
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SyncTestGain-windows-${{ github.sha }}
+          path: |
+            build/SyncTestGain_artefacts/Release/VST/SyncTestGain.dll
+            build/SyncTestGain_artefacts/Release/VST3/SyncTestGain.vst3/**
+          if-no-files-found: error
 
       # A public download link (no GitHub login needed) for every build of main.
       - name: Publish release
