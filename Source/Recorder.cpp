@@ -97,7 +97,7 @@ juce::Array<Recorder::Input> Recorder::getInputs() const
     // a mic is mono, so keep one input per socket.
     for (auto* d : dm.getWaveInputDevices())
     {
-        if (d->getChannels().getNumChannels() > 1)
+        if (d->getChannels().getNumChannels() > 1 && ! isRecording() && ! isBusy())
         {
             dm.setAllWaveInputsToNumChannels (1);
             dm.dispatchPendingUpdates();
@@ -186,6 +186,12 @@ void Recorder::enableInput (const juce::String& inputID)
 
 void Recorder::setInputFor (const juce::String& insertID, const juce::String& inputID)
 {
+    if (isRecording() || isBusy())
+    {
+        log (TRANS ("Finish recording and wait for the take to save before changing audio settings"));
+        return;
+    }
+
     auto* insert = edit != nullptr ? song::findInsert (*edit, insertID) : nullptr;
 
     // Disconnect whatever fed this insert before.

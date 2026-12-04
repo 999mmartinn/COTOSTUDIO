@@ -750,6 +750,8 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Deletes every recorded take that has no clip in the playlist, for good (asks first)" = "Borra para siempre todas las tomas grabadas que no tienen ningún clip en la playlist (pregunta antes)"
 "If you don't save, the {N} audio file(s) recorded or imported since the last save are deleted from this PC." = "Si no guardas, los {N} archivo(s) de audio grabados o importados desde la última vez que guardaste se borran de este PC."
 "Stop recording first" = "Primero para la grabación"
+"Close Audio settings before recording" = "Cierra los ajustes de audio antes de grabar"
+"Finish recording and wait for the take to save before changing audio settings" = "Termina la grabación y espera a que se guarde la toma antes de cambiar los ajustes de audio"
 "Delete unused takes" = "Borrar tomas sin usar"
 "There are no unused takes: every recorded take has a clip in the playlist." = "No hay tomas sin usar: todas las tomas grabadas tienen un clip en la playlist."
 "Delete {N} take(s) that have no clip in the playlist ({TIME} of audio)? They leave the song (for everyone in the session) and their files are deleted from this PC. This can't be undone." = "¿Borrar {N} toma(s) que no tienen ningún clip en la playlist ({TIME} de audio)? Salen de la canción (para todos los de la sesión) y sus archivos se borran de este PC. No se puede deshacer."

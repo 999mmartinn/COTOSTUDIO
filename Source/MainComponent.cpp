@@ -828,8 +828,31 @@ MainComponent::MainComponent (te::Engine& e)
         }
 
         if (session.isRecording())
+        {
             session.setPlaying (false, state.beatsToSeconds (state.songStartBeat));
-        else if (session.getRecorder().getNumArmed() == 0)
+            refresh();
+            return;
+        }
+
+        if (audioSettingsDialog != nullptr)
+        {
+            if (audioSettingsDialog->isVisible())
+            {
+                appendLog (TRANS ("Close Audio settings before recording"));
+                return;
+            }
+
+            audioSettingsDialog.reset();
+            // Apply the last device change before the new take uses the inputs.
+            auto& devices = engine.getDeviceManager();
+            devices.deviceManager.dispatchPendingMessages();
+            devices.dispatchPendingUpdates();
+
+            if (auto* edit = session.getEdit())
+                edit->dispatchPendingUpdatesSynchronously();
+        }
+
+        if (session.getRecorder().getNumArmed() == 0)
             showRecordSetupMenu();
         else if (session.startRecording (state.beatsToSeconds (state.songStartBeat)))
         {
@@ -3407,6 +3430,18 @@ void MainComponent::showPluginScanner()
 
 void MainComponent::showAudioSettings()
 {
+    if (session.isRecording() || session.getRecorder().isBusy())
+    {
+        appendLog (TRANS ("Finish recording and wait for the take to save before changing audio settings"));
+        return;
+    }
+
+    if (audioSettingsDialog != nullptr && audioSettingsDialog->isVisible())
+    {
+        audioSettingsDialog->toFront (true);
+        return;
+    }
+
     auto* selector = new juce::AudioDeviceSelectorComponent (engine.getDeviceManager().deviceManager,
                                                              0, 2, 0, 2, true, true, true, false);
     selector->setSize (500, 450);
@@ -3418,7 +3453,8 @@ void MainComponent::showAudioSettings()
     o.dialogBackgroundColour = theme::colours::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
-    o.launchAsync();
+    audioSettingsDialog.reset (o.create());
+    audioSettingsDialog->enterModalState (true);
 }
 
 void MainComponent::showSessionPanel()
