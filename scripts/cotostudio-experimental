@@ -7,25 +7,39 @@ fail() {
     exit 1
 }
 
-case "${1:-}" in
-    ''|--check) ;;
-    *) fail 'Usage: cotostudio-experimental [--check]' ;;
-esac
-(( $# <= 1 )) || fail 'Usage: cotostudio-experimental [--check]'
+# --net shares the host's network (needed to host or join a collaboration session).
+# COTOSTUDIO_EXP_PROFILE=<name> uses its own profile, so projects, settings and logs of
+# that use stay apart (and two copies can run at once). COTOSTUDIO_EXP_BINARY=<file>
+# runs another build (for example the one every pilot participant uses).
+check=0
+net=0
+for arg in "$@"; do
+    case $arg in
+        --check) check=1 ;;
+        --net) net=1 ;;
+        *) fail 'Usage: cotostudio-experimental [--net] [--check]' ;;
+    esac
+done
 
 command -v bwrap >/dev/null || fail 'Bubblewrap is required.'
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 binary="$source_dir/build/linux-desktop/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"
-[[ ${1:-} == --check || -x $binary ]] || fail 'Build the linux-desktop preset first.'
+if [[ -n ${COTOSTUDIO_EXP_BINARY:-} ]]; then
+    binary=$(realpath -e -- "$COTOSTUDIO_EXP_BINARY" 2>/dev/null) || fail "COTOSTUDIO_EXP_BINARY does not exist: $COTOSTUDIO_EXP_BINARY"
+    [[ -f $binary && -x $binary ]] || fail "COTOSTUDIO_EXP_BINARY is not an executable file: $binary"
+fi
+[[ $check == 1 || -x $binary ]] || fail 'Build the linux-desktop preset first.'
 
 [[ ${DISPLAY:-} =~ ^:([0-9]+)(\.[0-9]+)?$ ]] || fail 'A local X11 display (XWayland on Hyprland) is required.'
 display_socket="/tmp/.X11-unix/X${BASH_REMATCH[1]}"
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$UID}
 pipewire_socket="$runtime_dir/pipewire-0"
-[[ -S $display_socket ]] || fail 'The X11 display socket is unavailable.'
+[[ -S $display_socket ]] || fail "The X11 display socket $display_socket is missing (XWayland is not reachable)."
 [[ -S $pipewire_socket ]] || fail 'The PipeWire socket is unavailable.'
 
-profile="$HOME/.local/share/cotostudio-experimental"
+profile_name=${COTOSTUDIO_EXP_PROFILE:-}
+[[ -z $profile_name || $profile_name =~ ^[a-z0-9][a-z0-9-]{0,20}$ ]] || fail 'COTOSTUDIO_EXP_PROFILE must be lowercase letters, digits and dashes (up to 21).'
+profile="$HOME/.local/share/cotostudio-experimental${profile_name:+-$profile_name}"
 for dir in "$profile" "$profile/home" "$profile/data" "$profile/logs"; do
     [[ ! -L $dir ]] || fail "Refusing a symbolic link in the profile: $dir"
     mkdir -p -- "$dir"
@@ -59,6 +73,11 @@ fi
 authority=${XAUTHORITY:-$HOME/.Xauthority}
 if [[ -r $authority ]]; then
     args+=(--ro-bind "$authority" /xauthority --setenv XAUTHORITY /xauthority)
+fi
+
+# Sessions are plain TCP between two PCs, so hosting or joining needs the real network.
+if [[ $net == 1 ]]; then
+    args+=(--share-net)
 fi
 
 # zenity and kdialog cannot show their windows here (no D-Bus, no shared X11
@@ -110,7 +129,7 @@ if [[ -n $requested ]]; then
     fi
 fi
 
-if [[ ${1:-} == --check ]]; then
+if [[ $check == 1 ]]; then
     exec bwrap --die-with-parent "${args[@]}" -- /bin/bash -eu -c '
         for p in /mnt /media /run/media /home; do test ! -e "$p"; done
         if which zenity >/dev/null 2>&1 || which kdialog >/dev/null 2>&1; then exit 1; fi  # (how JUCE looks)
@@ -142,6 +161,7 @@ log=$(mktemp "$profile/logs/session.XXXXXXXX.log")
 ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
 printf 'COTOSTUDIO Experimental log: %s\n' "$log"
 printf 'Started %s\n' "$(date -Is)" >"$log"
+printf 'Profile: %s, network: %s, binary: %s\n' "${profile_name:-default}" "$([[ $net == 1 ]] && echo shared || echo isolated)" "$binary" >>"$log"
 if [[ -n $sounds ]]; then
     printf 'Read-only sound library: %s at /sounds\n' "$sounds" | tee -a "$log"
 fi
