@@ -24,6 +24,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/windows-build
+        with:
+          edition: ${{ github.event.inputs.experimental == 'true' && 'experimental' || 'stable' }}
 
       - name: Preserve Windows failure logs
         if: failure()
@@ -50,7 +52,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist, pkg, pkg/licences | Out-Null
-          $exe = Get-ChildItem -Recurse build -Filter COTOSTUDIO.exe | Select-Object -First 1
+          $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
+          if ("${{ github.event.inputs.experimental }}" -eq 'true') {
+            $bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
+            $binary = [System.Text.Encoding]::ASCII.GetString($bytes)
+            if (-not $binary.Contains('COTOSTUDIO Experimental ') -or -not $binary.Contains($env:GITHUB_SHA.Substring(0, 7))) {
+              throw 'The experimental executable is missing its edition or revision marker.'
+            }
+          }
           Copy-Item $exe.FullName dist/
           Copy-Item README.md dist/
           Copy-Item selftest.txt dist/ -ErrorAction SilentlyContinue

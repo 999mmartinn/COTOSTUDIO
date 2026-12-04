@@ -4,9 +4,9 @@ inputs:
   verify-build75:
     description: Require pinned ASIO and the build75 self-test baseline
     default: 'false'
-  experimental:
-    description: Use the isolated experimental data profile
-    default: 'false'
+  edition:
+    description: Build the stable or experimental edition
+    default: stable
 runs:
   using: composite
   steps:
@@ -47,9 +47,14 @@ runs:
       shell: pwsh
       env:
         VERIFY_BUILD75: ${{ inputs.verify-build75 }}
-        EXPERIMENTAL: ${{ inputs.experimental }}
+        COTO_BUILD_EDITION: ${{ inputs.edition }}
       run: |
-        cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" "-DCOTOSTUDIO_EXPERIMENTAL=$env:EXPERIMENTAL" 2>&1 |
+        $experimental = switch ($env:COTO_BUILD_EDITION) {
+          'experimental' { 'ON' }
+          'stable' { 'OFF' }
+          default { throw "Unknown COTOSTUDIO edition: $env:COTO_BUILD_EDITION" }
+        }
+        cmake -S . -B build -A x64 "-DSYNCTEST_ASIO_SDK=$env:ASIO_SDK" "-DCOTOSTUDIO_EXPERIMENTAL=$experimental" 2>&1 |
           Tee-Object -FilePath configure.log
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ($env:VERIFY_BUILD75 -eq 'true' -and -not (Select-String -Quiet -Path configure.log -Pattern '^-- ASIO support: ON')) {
