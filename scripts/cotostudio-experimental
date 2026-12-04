@@ -7,17 +7,20 @@ fail() {
     exit 1
 }
 
+# --restricted keeps IPC private and omits the graphics devices for automated tests.
 # --net shares the host's network (needed to host or join a collaboration session).
 # COTOSTUDIO_EXP_PROFILE=<name> uses its own profile, so projects, settings and logs of
 # that use stay apart (and two copies can run at once). COTOSTUDIO_EXP_BINARY=<file>
 # runs another build (for example the one every pilot participant uses).
 check=0
 net=0
+restricted=0
 for arg in "$@"; do
     case $arg in
         --check) check=1 ;;
         --net) net=1 ;;
-        *) fail 'Usage: cotostudio-experimental [--net] [--check]' ;;
+        --restricted) restricted=1 ;;
+        *) fail 'Usage: cotostudio-experimental [--net] [--restricted] [--check]' ;;
     esac
 done
 
@@ -48,9 +51,9 @@ done
 
 sandbox_runtime="/run/user/$UID"
 args=(
-    --unshare-all --new-session --clearenv
+    --unshare-user-try --unshare-pid --unshare-uts --unshare-cgroup-try --new-session --clearenv
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64
-    --dev /dev --proc /proc --tmpfs /tmp
+    --dev /dev --proc /proc --tmpfs /tmp --tmpfs /dev/shm
     --ro-bind-try /etc/fonts /etc/fonts --ro-bind-try /etc/localtime /etc/localtime
     --ro-bind /usr/share/alsa/alsa.conf.d/50-pipewire.conf /etc/alsa/conf.d/50-pipewire.conf
     --ro-bind "$source_dir/scripts/cotostudio-pipewire.conf" /etc/alsa/conf.d/99-cotostudio-pipewire.conf
@@ -75,13 +78,26 @@ if [[ -r $authority ]]; then
     args+=(--ro-bind "$authority" /xauthority --setenv XAUTHORITY /xauthority)
 fi
 
-# Sessions are plain TCP between two PCs, so hosting or joining needs the real network.
-if [[ $net == 1 ]]; then
-    args+=(--share-net)
+# Keep the host network out unless this is an explicitly networked session.
+if [[ $net == 0 ]]; then
+    args+=(--unshare-net)
 fi
 
-# zenity and kdialog cannot show their windows here (no D-Bus, no shared X11
-# memory), so they are hidden and COTOSTUDIO draws JUCE's own file chooser.
+if [[ $restricted == 1 ]]; then
+    args+=(--unshare-ipc)
+else
+    # Some plugin editors use XShm with XWayland or use the real display GPU.
+    # The X11 mount above still exposes only the selected display socket.
+    args+=(--dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys)
+    for device in /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm /dev/nvidia-uvm-tools; do
+        if [[ -c $device ]]; then
+            args+=(--dev-bind "$device" "$device")
+        fi
+    done
+fi
+
+# Keep JUCE's in-app file chooser in both modes. External portal/dialog helpers
+# would require a desktop D-Bus connection.
 for exe in /usr/bin/zenity /usr/bin/kdialog; do
     if [[ -e $exe ]]; then
         args+=(--ro-bind /dev/null "$exe")
@@ -142,12 +158,28 @@ if [[ $check == 1 ]]; then
         test -w "$HOME"
         test -w /profile/data
         test -S "$XDG_RUNTIME_DIR/pipewire-0"
+        [[ $(readlink /proc/self/ns/ipc) == "$2" ]] && ipc=shared || ipc=isolated
+        [[ $(readlink /proc/self/ns/net) == "$3" ]] && network=shared || network=isolated
+        test "$ipc" = "$4"
+        test "$network" = "$5"
+        if [[ $ipc == isolated ]]; then
+            test ! -e /dev/dri
+            if compgen -G "/dev/nvidia*" >/dev/null; then exit 1; fi
+        fi
+        printf "IPC: %s, network: %s\n" "$ipc" "$network"
+        printf "Graphics devices:"
+        for device in /dev/dri/renderD* /dev/nvidia[0-9]*; do
+            if [[ -c $device ]]; then printf " %s" "$device"; fi
+        done
+        printf "\n"
         xprop -root _NET_SUPPORTING_WM_CHECK
         printf "Isolated home and project directory verified. ALSA PCMs:\n"
         aplay -L
         printf "\nALSA MIDI ports:\n"
         if [[ -c /dev/snd/seq ]]; then aconnect -l; fi
-    ' bash "$HOME"
+    ' bash "$HOME" "$(readlink /proc/self/ns/ipc)" "$(readlink /proc/self/ns/net)" \
+        "$([[ $restricted == 1 ]] && echo isolated || echo shared)" \
+        "$([[ $net == 1 ]] && echo shared || echo isolated)"
 fi
 
 # One COTOSTUDIO per profile: a second one would write the same settings and songs.
@@ -161,7 +193,9 @@ log=$(mktemp "$profile/logs/session.XXXXXXXX.log")
 ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
 printf 'COTOSTUDIO Experimental log: %s\n' "$log"
 printf 'Started %s\n' "$(date -Is)" >"$log"
-printf 'Profile: %s, network: %s, binary: %s\n' "${profile_name:-default}" "$([[ $net == 1 ]] && echo shared || echo isolated)" "$binary" >>"$log"
+printf 'Profile: %s, network: %s, IPC: %s, binary: %s\n' "${profile_name:-default}" \
+    "$([[ $net == 1 ]] && echo shared || echo isolated)" \
+    "$([[ $restricted == 1 ]] && echo isolated || echo shared)" "$binary" >>"$log"
 if [[ -n $sounds ]]; then
     printf 'Read-only sound library: %s at /sounds\n' "$sounds" | tee -a "$log"
 fi
