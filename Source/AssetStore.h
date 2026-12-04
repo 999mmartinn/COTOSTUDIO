@@ -41,6 +41,10 @@ public:
         stores it as FLAC. Blocking: call it from a background thread for big files. */
     ImportResult importAudioFile (const juce::File& source);
 
+    /** Converts a complete raw take and verifies every FLAC frame before publishing it.
+        Never removes the source. Call from a background worker; cancellation is cooperative. */
+    ImportResult importRecording (const juce::File&, std::function<bool()> shouldCancel);
+
     static juce::String fingerprint (const juce::File&);
 
     /** Takes a file that claims to be this asset (e.g. from a saved song) into the store,
@@ -88,6 +92,7 @@ public:
     static void retryPendingDeletes (const juce::File& storeFolder);
 
 private:
+    ImportResult import (const juce::File&, bool strict, const std::function<bool()>& shouldCancel);
     juce::File folder;
     juce::StringArray addedSinceMark;
     juce::CriticalSection addedLock;

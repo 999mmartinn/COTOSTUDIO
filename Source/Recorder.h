@@ -129,6 +129,8 @@ private:
     void timerCallback() override;
     std::map<juce::String, Choice> choices;   // insert ID -> this PC's choice
     std::atomic<int> pendingTakes { 0 };
+    std::atomic<bool> stopping { false };
+    uint64_t editGeneration = 0;
     juce::ThreadPool pool { 1 };
 
     te::InputDeviceInstance* findInstance (const juce::String& inputID) const;
@@ -137,7 +139,8 @@ private:
 
     void recordingFinished (te::InputDeviceInstance&, te::EditItemID targetID,
                             const juce::ReferenceCountedArray<te::Clip>& recordedClips) override;
-    void addTake (const AssetStore::ImportResult&, const juce::String& insertID,
+    void addTake (const AssetStore::ImportResult&, const juce::File& original,
+                  uint64_t generation, const juce::String& insertID,
                   double startSeconds, double offsetSeconds, double durationSeconds);
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Recorder)

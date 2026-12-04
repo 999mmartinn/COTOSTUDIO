@@ -197,6 +197,11 @@ static juce::File freeName (const juce::File& wanted, const std::set<juce::Strin
     return target;
 }
 
+static bool containsLegacyRecordingFolders (const juce::File& folder)
+{
+    return ! folder.findChildFiles (juce::File::findDirectories, false, "Assets*-recordings").isEmpty();
+}
+
 Migration planMigration (const juce::File& oldAppData, const juce::File& oldSongs, const juce::File& newRoot)
 {
     Migration m;
@@ -236,7 +241,7 @@ Migration planMigration (const juce::File& oldAppData, const juce::File& oldSong
             const auto name = folder.getFileName();
 
             if (name.endsWith ("-recordings"))
-                continue;   // raw takes already turned into shared files: dropped
+                continue;   // leave legacy raw takes in place
 
             const auto suffix = name.fromFirstOccurrenceOf ("Assets", false, false);   // "" or "-2"...
             const auto target = newRoot.getChildFile ("Cache").getChildFile ("Audio" + suffix);
@@ -249,7 +254,8 @@ Migration planMigration (const juce::File& oldAppData, const juce::File& oldSong
         for (auto& f : oldAppData.getChildFile ("Autosave").findChildFiles (juce::File::findFiles, false, "*.syncsong"))
             add (f, newRoot.getChildFile ("Backups").getChildFile (f.getFileName()), true);
 
-        m.toDeleteAfterwards.add (oldAppData);
+        if (! containsLegacyRecordingFolders (oldAppData))
+            m.toDeleteAfterwards.add (oldAppData);
     }
 
     if (oldSongs.isDirectory())
@@ -336,11 +342,11 @@ MigrationResult runMigration (const Migration& m, std::function<void (double)> p
         settings.saveIfNeeded();
     }
 
-    // The old folders go once nothing of yours is left in them (their leftovers are temporary files).
+    // Keep legacy recordings in place, even if a folder appeared after planning.
     if (r.failures == 0)
         for (auto& folder : m.toDeleteAfterwards)
-            if (folder.isDirectory()
-                 && (folder.getFileName() == "SyncTest" || isEmptyFolderTree (folder)))
+            if (folder.isDirectory() && ! containsLegacyRecordingFolders (folder)
+                && (folder.getFileName() == "SyncTest" || isEmptyFolderTree (folder)))
                 folder.deleteRecursively();
 
     if (progress)
