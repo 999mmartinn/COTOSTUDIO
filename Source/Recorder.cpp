@@ -477,9 +477,19 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
             length = to - from;
         }
 
-        // The engine put the take on the insert itself; from now on the song model
-        // plays it (as a shared file), so this engine clip goes.
-        juce::MessageManager::callAsync ([c = te::Clip::Ptr (wave)] { c->removeFromParent(); });
+        juce::WeakReference<Recorder> weak (this);   // made here, on the message thread
+        const auto generation = editGeneration;
+
+        // Remove the engine clip after Tracktion finishes notifying its listeners.
+        // Look it up in the original edit, without keeping the clip alive past it.
+        juce::MessageManager::callAsync ([weak, generation, clipID = wave->itemID]
+        {
+            if (weak == nullptr || weak->edit == nullptr || weak->editGeneration != generation)
+                return;
+
+            if (te::Clip::Ptr temporary = te::findClipForID (*weak->edit, clipID))
+                temporary->removeFromParent();
+        });
 
         if (length < 0.05)
             continue;
@@ -487,9 +497,6 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
         ++pendingTakes;
         log ("Saving the take (" + juce::String (length, 1) + " s)...");
 
-        juce::WeakReference<Recorder> weak (this);   // made here, on the message thread
-
-        const auto generation = editGeneration;
         pool.addJob ([this, weak, generation, file, insertID, start, offset, length]
         {
             auto result = assets.importRecording (file, [this] { return stopping.load(); });
