@@ -16,6 +16,8 @@ static juce::File& rootStorage()
     return root;
 }
 
+static bool explicitRoot = false;
+
 static juce::File pointerFile()
 {
     // Only written if you pick another data folder: the one thing COTOSTUDIO keeps on C:.
@@ -25,14 +27,19 @@ static juce::File pointerFile()
 
 juce::File defaultRoot()
 {
-   #if JUCE_WINDOWS
+   #if COTOSTUDIO_EXPERIMENTAL
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+             .getChildFile ("COTOSTUDIO-Experimental").getChildFile ("Data");
+   #else
+    #if JUCE_WINDOWS
     const juce::File onD ("D:\\COTOSTUDIO");
 
     if (onD.isDirectory())
         return onD;
-   #endif
+    #endif
 
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (appName);
+   #endif
 }
 
 juce::File getRoot()
@@ -41,7 +48,7 @@ juce::File getRoot()
 
     if (root == juce::File())
     {
-        const auto chosen = pointerFile().loadFileAsString().trim();
+        const auto chosen = canChooseRoot() ? pointerFile().loadFileAsString().trim() : juce::String();
 
         if (chosen.isNotEmpty() && juce::File::isAbsolutePath (chosen) && juce::File (chosen).createDirectory())
             root = juce::File (chosen);
@@ -54,14 +61,27 @@ juce::File getRoot()
     return root;
 }
 
+bool canChooseRoot()
+{
+   #if COTOSTUDIO_EXPERIMENTAL
+    return false;
+   #else
+    return ! explicitRoot;
+   #endif
+}
+
 void chooseRoot (const juce::File& folder)
 {
+    if (! canChooseRoot())
+        return;
+
     pointerFile().getParentDirectory().createDirectory();
     pointerFile().replaceWithText (folder.getFullPathName());
 }
 
 void setRootForThisRun (const juce::File& folder)
 {
+    explicitRoot = true;
     rootStorage() = folder;
     folder.createDirectory();
 }

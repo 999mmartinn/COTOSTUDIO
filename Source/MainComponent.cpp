@@ -1180,6 +1180,9 @@ void MainComponent::appendLog (const juce::String& s)
     logView.moveCaretToEnd();
     logView.insertTextAtCaret (juce::Time::getCurrentTime().toString (false, true, true, true) + "  " + s + "\n");
     statusBar.setMessage (s);
+   #if COTOSTUDIO_EXPERIMENTAL
+    juce::Logger::writeToLog (s);
+   #endif
 }
 
 void MainComponent::watchEdit()
@@ -2567,7 +2570,8 @@ void MainComponent::showFileMenu()
 
     juce::PopupMenu data;
     data.addItem (8, TRANS ("Open") + " " + appdata::getRoot().getFullPathName());
-    data.addItem (9, TRANS ("Use another data folder..."));
+    if (appdata::canChooseRoot())
+        data.addItem (9, TRANS ("Use another data folder..."));
     m.addSubMenu (TRANS ("Data folder"), data);
 
     if (! canReplace)
@@ -2619,6 +2623,9 @@ void MainComponent::showFileMenu()
 
 void MainComponent::chooseDataFolder()
 {
+    if (! appdata::canChooseRoot())
+        return;
+
     fileChooser = filedialogs::makeChooser (TRANS ("Where COTOSTUDIO keeps everything (projects, backups, exports, settings)"),
                                                        appdata::getRoot().getParentDirectory(), {}, this);
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
@@ -3484,7 +3491,8 @@ void MainComponent::showSettingsMenu()
 
     juce::PopupMenu data;
     data.addItem (20, TRANS ("Open") + " " + appdata::getRoot().getFullPathName());
-    data.addItem (21, TRANS ("Use another data folder..."));
+    if (appdata::canChooseRoot())
+        data.addItem (21, TRANS ("Use another data folder..."));
     m.addSubMenu (TRANS ("Data folder"), data);
 
     juce::PopupMenu backupEvery;

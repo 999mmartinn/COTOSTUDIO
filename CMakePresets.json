@@ -29,6 +29,16 @@
                 "COTOSTUDIO_LINUX_DESKTOP": "ON",
                 "SYNCTEST_BUILD_TEST_PLUGIN": "OFF"
             }
+        },
+        {
+            "name": "linux-desktop-release",
+            "displayName": "Linux Desktop Release (experimental)",
+            "inherits": "linux-desktop",
+            "binaryDir": "${sourceDir}/build/linux-desktop-release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "COTOSTUDIO_EXPERIMENTAL": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -39,6 +49,10 @@
         {
             "name": "linux-desktop",
             "configurePreset": "linux-desktop"
+        },
+        {
+            "name": "linux-desktop-release",
+            "configurePreset": "linux-desktop-release"
         }
     ]
 }

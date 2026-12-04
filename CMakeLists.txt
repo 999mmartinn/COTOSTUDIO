@@ -53,6 +53,23 @@ juce_add_gui_app(COTOSTUDIO
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
+option(COTOSTUDIO_EXPERIMENTAL "Build the experimental edition with separate user data" OFF)
+if (COTOSTUDIO_EXPERIMENTAL)
+    find_package(Git QUIET)
+    if (Git_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE COTOSTUDIO_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    if (NOT COTOSTUDIO_REVISION)
+        set(COTOSTUDIO_REVISION "unknown")
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CotoRevision.h"
+        CONTENT "#define COTOSTUDIO_REVISION \"@COTOSTUDIO_REVISION@\"\n" @ONLY)
+    target_include_directories(COTOSTUDIO PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(COTOSTUDIO PRIVATE COTOSTUDIO_EXPERIMENTAL=1)
+endif()
+
 juce_generate_juce_header(COTOSTUDIO)
 
 target_sources(COTOSTUDIO PRIVATE

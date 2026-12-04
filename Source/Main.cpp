@@ -19,6 +19,10 @@
 #include <iostream>
 #include "PatternCompiler.h"
 
+#if COTOSTUDIO_EXPERIMENTAL
+ #include "CotoRevision.h"
+#endif
+
 /** Engine settings: raw recordings go to this copy's own folder (see Recorder). */
 struct AppEngineBehaviour  : public te::EngineBehaviour
 {
@@ -154,13 +158,25 @@ public:
     const juce::String getApplicationVersion() override    { return ProjectInfo::versionString; }
     bool moreThanOneInstanceAllowed() override             { return true; }   // two copies on one PC for a quick test
 
+    static juce::String windowTitle()
+    {
+       #if COTOSTUDIO_EXPERIMENTAL
+        return juce::String ("COTOSTUDIO Experimental ") + ProjectInfo::versionString
+             + " (" + COTOSTUDIO_REVISION + ", protocol " + juce::String (collab::Session::protocolVersion) + ")";
+       #else
+        return appdata::appName;
+       #endif
+    }
+
     void initialise (const juce::String&) override
     {
         auto args = getCommandLineParameterArray();
 
+       #if ! (JUCE_WINDOWS && COTOSTUDIO_EXPERIMENTAL)
         for (auto& a : args)
             if (a.startsWith ("--data-folder="))   // (for testing: a separate data folder)
                 appdata::setRootForThisRun (juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted()));
+       #endif
 
         // The look (Nocturno) for every window, and the language you chose (English unless you picked Spanish).
         juce::LookAndFeel::setDefaultLookAndFeel (&theme::look());
@@ -221,8 +237,10 @@ public:
             return;
         }
 
-        // First start after an older version (SyncTest): move its files off C: first.
-        const auto plan = appdata::planMigration (appdata::oldAppDataFolder(), appdata::oldSongsFolder(), appdata::getRoot());
+        // Only the stable edition using its normal data root can migrate old SyncTest files.
+        const auto plan = appdata::canChooseRoot()
+                        ? appdata::planMigration (appdata::oldAppDataFolder(), appdata::oldSongsFolder(), appdata::getRoot())
+                        : appdata::Migration();
 
         if (plan.isNeeded())
         {
@@ -250,6 +268,11 @@ public:
         selfTest.reset();
         mainWindow.reset();
         engine.reset();
+       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+        if (fileLogger != nullptr)
+            juce::Logger::setCurrentLogger (nullptr);
+        fileLogger.reset();
+       #endif
 
         // Unsaved audio of the song just closed that was still open a moment ago (Windows
         // can't delete open files): the engine has let go of it now.
@@ -281,7 +304,7 @@ private:
     {
     public:
         explicit MainWindow (te::Engine& e)
-            : DocumentWindow (appdata::appName, theme::colours::bg, DocumentWindow::allButtons)
+            : DocumentWindow (windowTitle(), theme::colours::bg, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             auto* content = new MainComponent (e);
@@ -362,6 +385,9 @@ private:
                 }
     }
 
+   #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+    std::unique_ptr<juce::FileLogger> fileLogger;
+   #endif
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<SelfTest> selfTest;
@@ -395,6 +421,15 @@ private:
 
     void start()
     {
+       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+        const auto logs = appdata::getRoot().getChildFile ("Logs");
+        if (logs.createDirectory())
+        {
+            const auto path = logs.getChildFile ("session-" + juce::Uuid().toString() + ".log");
+            fileLogger = std::make_unique<juce::FileLogger> (path, windowTitle());
+            juce::Logger::setCurrentLogger (fileLogger.get());
+        }
+       #endif
         createEngine();
         mainWindow = std::make_unique<MainWindow> (*engine);
     }
