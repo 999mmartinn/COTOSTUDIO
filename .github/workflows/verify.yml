@@ -63,10 +63,12 @@ jobs:
           artefacts="$PWD/build/linux-debug"
           exe="$artefacts/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"
           vst2="$artefacts/SyncTestGain_artefacts/Debug/VST/libSyncTestGain.so"
-          vst3="$artefacts/SyncTestGain_artefacts/Debug/VST3/SyncTestGain.vst3/Contents/x86_64-linux/SyncTestGain.so"
+          # JUCE scans a VST3 on Linux through its bundle folder, not through the inner shared object.
+          vst3="$artefacts/SyncTestGain_artefacts/Debug/VST3/SyncTestGain.vst3"
           test -x "$exe"
           test -s "$vst2"
-          test -s "$vst3"
+          test -d "$vst3"
+          test -s "$vst3/Contents/x86_64-linux/SyncTestGain.so"
           fixture_root=$(mktemp -d "$RUNNER_TEMP/cotostudio.XXXXXXXX")
           mkdir "$fixture_root/home" "$fixture_root/tmp"
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
