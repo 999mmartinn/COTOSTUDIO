@@ -216,8 +216,11 @@ public:
                       bool asBackup = false, bool checkpoint = false, bool preserveBackups = false);
     /** Opens a song file (in the background). Only when you're alone or hosting:
         it replaces the song for everyone. onDone gets an error text, or "" if it worked. */
+    enum class ProjectOpenMode { normal, safe };
     void openProject (const juce::File&, std::function<void (juce::String error)> onDone,
-                      const juce::String& titleOverride = {});
+                      const juce::String& titleOverride = {}, ProjectOpenMode = ProjectOpenMode::normal);
+    bool isProjectInSafeMode() const noexcept { return edit != nullptr && ! edit->shouldLoadPlugins(); }
+    const juce::File& getSafeModeSource() const noexcept { return safeModeSource; }
     /** Starts a new song (the default one). Same rule as openProject. Returns an error or "". */
     juce::String newProject();
     /** Starts a new, empty song (no channels, no patterns) that `fill` builds before it
@@ -494,6 +497,7 @@ private:
     void sendTransport (bool patternOnly, const juce::String& recordingBy = {}, const juce::String& to = {});
     void sendSnapshotTo (PeerConnection&, const juce::String& reason, const juce::ValueTree& premade = {});
     juce::String replaceSong (std::unique_ptr<te::Edit>, const juce::String& announcement);
+    juce::File safeModeSource;
     juce::ThreadPool fileJobs { 1 };
     std::atomic<int> fileJobsRunning { 0 };
     int backupJobsRunning = 0;  // queued and completed on the message thread

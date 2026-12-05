@@ -22,7 +22,7 @@ namespace chains
         return found;
     }
 
-    static bool save (te::AudioTrack& insert, const juce::String& name)
+    bool save (te::AudioTrack& insert, const juce::String& name)
     {
         juce::ValueTree chain ("CHAIN");
 
@@ -31,9 +31,14 @@ namespace chains
             auto* external = dynamic_cast<te::ExternalPlugin*> (p);
             if (external != nullptr)
             {
-                recovery::Operation capture ("Capture plugin state", &external->desc);
-                p->flushPluginStateToValueTree();
-                capture.complete();
+                // With no instance, flushing can rewrite the portable descriptor
+                // and discard parameter data. Copy the stored state as it stands.
+                if (external->getAudioPluginInstance() != nullptr)
+                {
+                    recovery::Operation capture ("Capture plugin state", &external->desc);
+                    p->flushPluginStateToValueTree();
+                    capture.complete();
+                }
             }
             else
             {
@@ -727,7 +732,8 @@ public:
         {
             auto* ext = dynamic_cast<te::ExternalPlugin*> (p);
             effectNames.add (p->getName());
-            effectStates.add (ext != nullptr && ext->getAudioPluginInstance() == nullptr ? 2 : p->isEnabled() ? 0 : 1);
+            const bool inactive = ext != nullptr && ext->getAudioPluginInstance() == nullptr;
+            effectStates.add (inactive ? (edit->shouldLoadPlugins() ? 2 : 1) : p->isEnabled() ? 0 : 1);
         }
 
         if (t != nullptr)
@@ -1121,10 +1127,15 @@ public:
                 auto* p = chain[i];
                 auto* ext = dynamic_cast<te::ExternalPlugin*> (p);
                 const bool missing = ext != nullptr && ext->getAudioPluginInstance() == nullptr;
+                const bool safeMode = missing && ! edit->shouldLoadPlugins();
+                const bool unavailable = missing && ! safeMode;
+                const auto status = safeMode ? TRANS ("disabled in safe mode")
+                                  : missing ? TRANS ("not installed here")
+                                  : ! p->isEnabled() ? TRANS ("bypassed") : juce::String();
                 b->setButtonText (juce::String (i + 1) + ". " + p->getName()
-                                    + (missing ? "  (" + TRANS ("not installed here") + ")" : ! p->isEnabled() ? "  (" + TRANS ("bypassed") + ")" : juce::String()));
-                b->setColour (juce::TextButton::buttonColourId, missing ? col::redSoft : p->isEnabled() ? col::raised : col::well);
-                b->setColour (juce::TextButton::textColourOffId, missing ? col::red : p->isEnabled() ? col::text : col::dim);
+                                    + (status.isNotEmpty() ? "  (" + status + ")" : juce::String()));
+                b->setColour (juce::TextButton::buttonColourId, unavailable ? col::redSoft : p->isEnabled() && ! safeMode ? col::raised : col::well);
+                b->setColour (juce::TextButton::textColourOffId, unavailable ? col::red : p->isEnabled() && ! safeMode ? col::text : col::dim);
                 b->setTooltip (TRANS ("Click: open. Right-click: bypass, move, replace, remove"));
                 removeButtons[i]->setVisible (b->isVisible());
             }

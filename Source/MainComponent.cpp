@@ -2210,6 +2210,12 @@ juce::File MainComponent::exportsFolder() const
 
 void MainComponent::showExportDialog()
 {
+    if (session.isProjectInSafeMode())
+    {
+        appendLog (TRANS ("Reopen the project normally to scan or render with external plugins."));
+        return;
+    }
+
     auto* edit = state.getEdit();
 
     if (edit == nullptr || exporter.isRunning())
@@ -2290,7 +2296,7 @@ void MainComponent::startExport (const Exporter::Options& opts)
 {
     auto* sync = session.getSync();
 
-    if (sync == nullptr)
+    if (sync == nullptr || session.isProjectInSafeMode())
         return;
 
     const auto error = exporter.start (sync->createSnapshot(), opts, [this] (const Exporter::Result& r) { exportFinished (r); });
@@ -2525,6 +2531,9 @@ void MainComponent::updateTitle()
     if (session.getMode() == collab::Session::Mode::joined)
         title << "  (" << TRANS ("the host's song") << ")";
 
+    if (session.isProjectInSafeMode())
+        title << "  (" << TRANS ("Safe mode") << ")";
+
     title << "  -  COTOSTUDIO";
 
     if (window->getName() != title)
@@ -2575,6 +2584,7 @@ void MainComponent::showFileMenu()
     m.addSubMenu (TRANS ("Templates"), templateMenu);
 
     m.addItem (item (2, TRANS ("Open..."), canReplace, "Ctrl+O"));
+    m.addItem (36, TRANS ("Open in safe mode..."), session.getMode() == collab::Session::Mode::offline);
     m.addItem (34, TRANS ("Import an FL Studio project (.flp)..."), canReplace);
 
     recentFiles.createPopupMenuItems (recent, 100, false, true);
@@ -2587,7 +2597,7 @@ void MainComponent::showFileMenu()
     m.addItem (item (3, TRANS ("Save"), true, "Ctrl+S"));
     m.addItem (item (4, TRANS ("Save as..."), true, "Ctrl+Shift+S"));
     m.addSeparator();
-    m.addItem (item (6, TRANS ("Export audio (WAV, FLAC, MP3)..."), ! exporter.isRunning(), "Ctrl+R"));
+    m.addItem (item (6, TRANS ("Export audio (WAV, FLAC, MP3)..."), ! exporter.isRunning() && ! session.isProjectInSafeMode(), "Ctrl+R"));
     m.addSeparator();
     m.addItem (5, TRANS ("Backups (open one, back up now)..."), canReplace);
     if (recovery::hasPending())
@@ -2625,7 +2635,8 @@ void MainComponent::showFileMenu()
 
         if (r == 30)       saveAsTemplate();
         else if (r == 34)  importFlTemplate();
-        else if (r == 35)  recovery::showPending (*this);
+        else if (r == 35)  showRecovery();
+        else if (r == 36)  openSong (true);
         else if (r == 32)  newEmptySong();
         else if (r == 33)  { appdata::templatesFolder().createDirectory(); appdata::templatesFolder().startAsProcess(); }
         else if (r == 1)   newSong();
@@ -2962,7 +2973,7 @@ void MainComponent::newEmptySong()
     });
 }
 
-void MainComponent::openSong()
+void MainComponent::openSong (bool safeMode)
 {
     if (! session.canReplaceSong())
     {
@@ -2970,21 +2981,21 @@ void MainComponent::openSong()
         return;
     }
 
-    askToSaveChanges ([this]
+    askToSaveChanges ([this, safeMode]
     {
         songsFolder().createDirectory();
-        fileChooser = filedialogs::makeChooser (TRANS ("Open a song"), currentFile.existsAsFile() ? currentFile : songsFolder(),
+        fileChooser = filedialogs::makeChooser (safeMode ? TRANS ("Open in safe mode") : TRANS ("Open a song"), currentFile.existsAsFile() ? currentFile : songsFolder(),
                                                            appdata::songWildcards, this);
         fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this] (const juce::FileChooser& fc)
+                                  [this, safeMode] (const juce::FileChooser& fc)
         {
             if (fc.getResult().existsAsFile())
-                openSongFile (fc.getResult());
+                openSongFile (fc.getResult(), safeMode);
         });
     });
 }
 
-void MainComponent::openSongFile (const juce::File& file)
+void MainComponent::openSongFile (const juce::File& file, bool safeMode)
 {
     if (session.isBusyWithFile())
     {
@@ -2995,7 +3006,7 @@ void MainComponent::openSongFile (const juce::File& file)
     appendLog (TRANS ("Opening {FILE}...").replace ("{FILE}", file.getFileName()));
     expectingOwnSong = true;
 
-    session.openProject (file, [safe = juce::Component::SafePointer<MainComponent> (this), file] (juce::String error)
+    session.openProject (file, [safe = juce::Component::SafePointer<MainComponent> (this), file, safeMode] (juce::String error)
     {
         if (safe == nullptr)
             return;
@@ -3010,7 +3021,9 @@ void MainComponent::openSongFile (const juce::File& file)
             return;
         }
 
-        self.currentFile = appdata::isBackup (file) ? juce::File() : file;   // backups: Save asks for a name
+        self.currentFile = safeMode || appdata::isBackup (file) ? juce::File() : file;
+        if (safeMode)
+            self.appendLog (TRANS ("Safe mode: external plugins are disabled. Save creates a separate copy."));
         self.updateRecoveryProject();
         self.savedHash = self.lastAutosaveHash = self.currentHash();
         self.dirty = false;
@@ -3023,7 +3036,7 @@ void MainComponent::openSongFile (const juce::File& file)
         }
 
         self.refresh();
-    });
+    }, {}, safeMode ? collab::Session::ProjectOpenMode::safe : collab::Session::ProjectOpenMode::normal);
 }
 
 void MainComponent::saveSong (bool saveAs, std::function<void (bool)> then)
@@ -3050,7 +3063,8 @@ void MainComponent::saveSong (bool saveAs, std::function<void (bool)> then)
     // Save as: a name, and the song gets its own folder in Projects.
     auto* w = new juce::AlertWindow (TRANS ("Save the song"), TRANS ("Name of the project (it gets its own folder in {FOLDER})")
                                                                 .replace ("{FOLDER}", songsFolder().getFullPathName()), juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
-    w->addTextEditor ("name", session.getSongTitle());
+    w->addTextEditor ("name", session.getSongTitle()
+                      + (session.isProjectInSafeMode() && currentFile == juce::File() ? " " + TRANS ("(safe copy)") : juce::String()));
     w->addButton (TRANS ("Save"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
     w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this), w, then] (int r)
@@ -3072,6 +3086,15 @@ void MainComponent::saveSong (bool saveAs, std::function<void (bool)> then)
 
         if (file.existsAsFile() && file != safe->currentFile)
         {
+            if (safe->session.isProjectInSafeMode())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Save the song"),
+                    TRANS ("Choose a new project name for the safe-mode copy."), {}, filedialogs::owner (safe.getComponent()));
+                if (then)
+                    then (false);
+                return;
+            }
+
             auto options = juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::QuestionIcon, "Replace it?",
                                                                          "There is already a project called \"" + file.getFileNameWithoutExtension()
                                                                           + "\". Replace its song with this one?",
@@ -3149,7 +3172,8 @@ void MainComponent::updateRecoveryProject()
 {
     const auto recordings = appdata::getRoot().getChildFile ("Recordings")
                               .getChildFile (session.getAssetStore().getFolder().getFileName());
-    recovery::setProject (session.getSongTitle(), currentFile, autosaveFolder(), checkpointFolder(), recordings);
+    const auto source = currentFile != juce::File() ? currentFile : session.getSafeModeSource();
+    recovery::setProject (session.getSongTitle(), source, autosaveFolder(), checkpointFolder(), recordings);
 }
 
 void MainComponent::checkpoint()
@@ -3459,8 +3483,28 @@ void MainComponent::requestQuit()
     askToSaveChanges ([] { juce::JUCEApplication::getInstance()->quit(); });
 }
 
+void MainComponent::showRecovery()
+{
+    const juce::Component::SafePointer<MainComponent> safe (this);
+    recovery::showPending (*this, [safe] (const juce::File& copy)
+    {
+        if (safe != nullptr)
+            safe->askToSaveChanges ([safe, copy]
+            {
+                if (safe != nullptr)
+                    safe->openSongFile (copy, true);
+            });
+    });
+}
+
 void MainComponent::showPluginScanner()
 {
+    if (session.isProjectInSafeMode())
+    {
+        appendLog (TRANS ("Reopen the project normally to scan or render with external plugins."));
+        return;
+    }
+
     auto& pm = engine.getPluginManager();
     auto deadMansPedal = appdata::settingsFolder().getChildFile ("PluginScanCrashes.txt");
 

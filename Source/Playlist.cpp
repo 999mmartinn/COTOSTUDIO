@@ -1761,7 +1761,7 @@ public:
             m.addItem (5, TRANS ("Properties (volume, fades, pitch, speed)..."));
             m.addItem (6, TRANS ("Cut here"));
             m.addItem (9, TRANS ("Strip silence (cut the quiet parts out)"));
-            m.addItem (7, TRANS ("Bounce to audio (apply its fades, volume, pitch and speed)"), owner.bouncer == nullptr || ! owner.bouncer->isRunning());
+            m.addItem (7, TRANS ("Bounce to audio (apply its fades, volume, pitch and speed)"), ! owner.state.session.isProjectInSafeMode() && (owner.bouncer == nullptr || ! owner.bouncer->isRunning()));
             m.addItem (2, TRANS ("Rename..."));
             m.addSeparator();
             m.addItem (3, TRANS ("Delete this clip"));
@@ -1781,7 +1781,7 @@ public:
             m.addSubMenu (TRANS ("Move to"), moveToMenu (*edit, clip[ids::lane], moveToFirstID));
             m.addItem (4, TRANS ("Make unique (a copy of the pattern for this clip only)"));
             m.addItem (6, TRANS ("Cut here"));
-            m.addItem (7, TRANS ("Bounce to audio (one audio clip per channel)"), owner.bouncer == nullptr || ! owner.bouncer->isRunning());
+            m.addItem (7, TRANS ("Bounce to audio (one audio clip per channel)"), ! owner.state.session.isProjectInSafeMode() && (owner.bouncer == nullptr || ! owner.bouncer->isRunning()));
             m.addSeparator();
             m.addItem (3, TRANS ("Delete this clip"));
         }
@@ -4182,7 +4182,7 @@ void Playlist::bounceClip (const juce::String& clipSid)
     auto* edit = state.getEdit();
     auto* sync = state.session.getSync();
 
-    if (edit == nullptr || sync == nullptr)
+    if (edit == nullptr || sync == nullptr || state.session.isProjectInSafeMode())
         return;
 
     if (bouncer == nullptr)

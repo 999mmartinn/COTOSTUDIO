@@ -456,6 +456,7 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs
     editSync.reset();
     edit.reset();
     edit = std::move (newEdit);
+    safeModeSource = juce::File();
 
     // Fix this Edit's ID counter now, inside our own range, before any remote
     // items arrive (Tracktion picks "highest existing ID + 1" the first time).
@@ -879,6 +880,12 @@ void Session::sendChat (const juce::String& textIn)
 //==============================================================================
 bool Session::startHosting (int port)
 {
+    if (isProjectInSafeMode())
+    {
+        log (TRANS ("Reopen the project normally before starting or joining a session."));
+        return false;
+    }
+
     leave();
 
     if (edit == nullptr)
@@ -907,6 +914,12 @@ bool Session::startHosting (int port)
 
 bool Session::join (const juce::String& hostAddress, int port)
 {
+    if (isProjectInSafeMode())
+    {
+        log (TRANS ("Reopen the project normally before starting or joining a session."));
+        return false;
+    }
+
     leave();
 
     hostLink = std::make_unique<PeerConnection> (*this);
@@ -2399,8 +2412,24 @@ juce::String Session::newProject (std::function<void (te::Edit&)> fill, const ju
 }
 
 void Session::openProject (const juce::File& file, std::function<void (juce::String)> onDone,
-                           const juce::String& titleOverride)
+                           const juce::String& titleOverride, ProjectOpenMode openMode)
 {
+    const bool safeMode = openMode == ProjectOpenMode::safe;
+    if (safeMode && mode != Mode::offline)
+    {
+        onDone (TRANS ("Leave the collaboration session before opening a project in safe mode."));
+        return;
+    }
+
+   #if TRACKTION_ENABLE_ARA
+    // ARA has a separate factory outside the external-plugin edit role.
+    if (safeMode)
+    {
+        onDone (TRANS ("Safe mode requires a build with ARA disabled."));
+        return;
+    }
+   #endif
+
     if (! canReplaceSong())
     {
         onDone ("Only the host can open a song while you're connected (you can still save your copy)");
@@ -2416,11 +2445,11 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
     ++fileJobsRunning;
     juce::WeakReference<Session> weak (this);
 
-    fileJobs.addJob ([this, weak, file, onDone, titleOverride]
+    fileJobs.addJob ([this, weak, file, onDone, titleOverride, safeMode]
     {
         auto result = project::load (file, assets);   // reads the file, restores its audio (background)
 
-        juce::MessageManager::callAsync ([weak, result, file, onDone, titleOverride]
+        juce::MessageManager::callAsync ([weak, result, file, onDone, titleOverride, safeMode]
         {
             if (weak == nullptr)
                 return;
@@ -2434,7 +2463,7 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
                 return;
             }
 
-            if (! self.canReplaceSong() || self.isRecording())
+            if (! self.canReplaceSong() || self.isRecording() || (safeMode && self.mode != Mode::offline))
             {
                 onDone ("Couldn't open it now (you joined a session or started recording meanwhile)");
                 return;
@@ -2450,12 +2479,16 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
                     child.setProperty (song::ids::title, title, nullptr);
 
             recovery::Operation opening ("Load project", nullptr, file);
-            const auto error = self.replaceSong (te::loadEditFromState (self.engine, state),
+            const auto role = safeMode ? te::Edit::pluginsDisabled : te::Edit::forEditing;
+            const auto error = self.replaceSong (te::loadEditFromState (self.engine, state, role),
                                                  "opened \"" + title + "\"");
             opening.complete (error.isEmpty());
 
             if (error.isEmpty())
             {
+                if (safeMode)
+                    self.safeModeSource = file;
+
                 self.log ("Opened \"" + title + "\"" + (result.audioRestored > 0 ? " (" + juce::String (result.audioRestored)
                                                                                      + " audio files restored)" : juce::String()));
 
@@ -2480,7 +2513,16 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         return;
     }
 
-    auto song = checkpoint ? editSync->copyPersistableState() : editSync->createSnapshot();
+    if (isProjectInSafeMode() && (file == safeModeSource || file.getLinkedTarget() == safeModeSource))
+    {
+        project::SaveResult r;
+        r.error = TRANS ("Save the safe-mode project as a separate copy.");
+        onDone (r);
+        return;
+    }
+
+    auto song = checkpoint || isProjectInSafeMode() ? editSync->copyPersistableState()
+                                                   : editSync->createSnapshot();
     const auto songHash = editSync->computeContentHash();   // what "unsaved changes" compares with
     // Every audio file with the name the song gives it (for readable file names in the project folder).
     std::vector<project::AudioFile> audio;

@@ -12,7 +12,7 @@ namespace recovery
                      const juce::File& backups, const juce::File& checkpoints, const juce::File& recordings);
     void noteScannerOpened();
     bool hasPending();
-    void showPending (juce::Component& owner);
+    void showPending (juce::Component& owner, std::function<void (const juce::File&)> openSafely);
 
     class Operation
     {
