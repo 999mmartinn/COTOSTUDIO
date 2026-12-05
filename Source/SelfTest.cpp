@@ -18,6 +18,7 @@
 #include "ReverbPlugin.h"
 #include "SidechainPlugin.h"
 #include "MixerRouter.h"
+#include "Mixer.h"
 #include "ProjectFile.h"
 #include "Scales.h"
 #include "Exporter.h"
@@ -1283,6 +1284,219 @@ private:
     }
 
     //==============================================================================
+    Step safeModeRoundTrip (const juce::String& format, const juce::File& module)
+    {
+        struct RoundTrip
+        {
+            juce::File original, copy;
+            juce::String originalFingerprint, takeHash;
+            juce::ValueTree expectedPlugins, expectedPreset;
+            bool passed = false;
+        };
+
+        const auto trial = std::make_shared<RoundTrip>();
+        auto pluginOrder = [] (const juce::ValueTree& root)
+        {
+            // Tracktion reorders top-level non-track objects on open. Compare
+            // plugin order within each track, rack, or other owning list.
+            std::map<juce::String, juce::ValueTree> byOwner;
+            auto collect = [&byOwner] (auto&& visit, const juce::ValueTree& node, const juce::String& owner) -> void
+            {
+                if (node.hasType (te::IDs::PLUGIN))
+                {
+                    auto& plugins = byOwner[owner];
+                    if (! plugins.isValid())
+                    {
+                        plugins = juce::ValueTree ("TESTPLUGINLIST");
+                        plugins.setProperty ("owner", owner, nullptr);
+                    }
+                    plugins.appendChild (node.createCopy(), nullptr);
+                }
+
+                const auto here = owner + "/" + node.getType().toString() + ":" + node[te::IDs::id].toString();
+                for (const auto& child : node)
+                    visit (visit, child, here);
+            };
+            collect (collect, root, {});
+
+            juce::ValueTree order ("TESTPLUGINORDER");
+            for (const auto& [owner, plugins] : byOwner)
+                order.appendChild (plugins, nullptr);
+            return order;
+        };
+
+        return { "Safe mode: " + format + " stays unloaded and survives save and reopen",
+            [this, format, module, trial, pluginOrder]
+            {
+                auto& pm = engine.getPluginManager();
+                juce::OwnedArray<juce::PluginDescription> found;
+                for (auto* candidate : pm.pluginFormatManager.getFormats())
+                    if (candidate->getName() == (format == "VST2" ? "VST" : format))
+                        candidate->findAllTypesForFile (found, module.getFullPathName());
+
+                if (found.isEmpty() || fourth.newProject().isNotEmpty())
+                {
+                    std::cout << "    could not prepare the test project or scan " << module.getFullPathName() << std::endl;
+                    return;
+                }
+
+                pm.knownPluginList.addType (*found[0]);
+                auto& edit = *fourth.getEdit();
+                auto* insert = song::addInsert (edit, "Safe mode bus");
+                if (insert == nullptr)
+                    return;
+
+                song::getVolumePlugin (*insert)->setVolumeDb (-12.0f);
+                const auto plugin = song::addInsertEffect (*insert, *found[0]);
+                auto* external = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+                if (external == nullptr || external->getAudioPluginInstance() == nullptr)
+                    return;
+
+                juce::String gainID;
+                for (auto* param : external->getAutomatableParameters())
+                    if (param->getParameterName().equalsIgnoreCase ("Gain"))
+                    {
+                        gainID = param->paramID;
+                        param->setParameter (0.43f, juce::sendNotificationSync);
+                        param->getCurve().addPoint (te::TimePosition::fromSeconds (0.25), 0.43f, 0.0f, nullptr);
+                        param->getCurve().addPoint (te::TimePosition::fromSeconds (1.25), 0.71f, 0.0f, nullptr);
+                    }
+
+                auto& store = fourth.getAssetStore();
+                const auto take = store.importRecording (voiceFile, {});
+                trial->takeHash = take.hash;
+                song::addRecordedTake (edit, take, insert->itemID.toString(), 0.0, 0.0, 1.0);
+
+                auto snapshot = fourth.getSync()->createSnapshot();
+                auto savedInsert = snapshot.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id]);
+                auto savedPlugin = savedInsert.getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
+                if (! savedPlugin.isValid() || gainID.isEmpty())
+                    return;
+
+                // Simulate an existing project whose portable path differs from the local catalog.
+                savedPlugin.setProperty (te::IDs::filename, "/other-system/" + module.getFileName(), nullptr);
+                juce::MemoryOutputStream explicitParameters;
+                explicitParameters.writeString (gainID);
+                explicitParameters.writeFloat (0.43f);
+                savedPlugin.setProperty (te::IDs::parameters, explicitParameters.getMemoryBlock(), nullptr);
+                auto order = pluginOrder (snapshot);
+                bool hasChunkAndAutomation = false;
+                for (const auto& list : order)
+                    for (const auto& node : list)
+                        if (node[te::IDs::type].toString() == te::ExternalPlugin::xmlTypeName)
+                            hasChunkAndAutomation = node[te::IDs::state].toString().isNotEmpty()
+                                                 && node.getChildWithName (te::IDs::AUTOMATIONCURVE).isValid();
+
+                if (! hasChunkAndAutomation || take.hash.isEmpty())
+                {
+                    std::cout << "    missing plugin chunk, automation or test take" << std::endl;
+                    return;
+                }
+
+                const auto folder = testRoot.getChildFile ("safe-mode-" + format);
+                trial->original = folder.getChildFile ("Original/Original.cotosong");
+                trial->copy = folder.getChildFile ("Copy/Copy.cotosong");
+                const std::vector<project::AudioFile> takes { { take.hash, song::getAssetName (edit, take.hash), true } };
+                const auto result = project::save (trial->original, snapshot, store, takes, true, "test");
+                auto fixture = project::load (trial->original, store);
+                if (! result.ok() || ! fixture.ok())
+                    return;
+
+                trial->originalFingerprint = AssetStore::fingerprint (trial->original);
+                trial->expectedPlugins = pluginOrder (fixture.song);
+                for (const auto& list : trial->expectedPlugins)
+                    for (const auto& node : list)
+                        if (node[te::IDs::type].toString() == te::ExternalPlugin::xmlTypeName)
+                            trial->expectedPreset = node.createCopy();
+
+                if (! trial->expectedPreset.isValid())
+                    return;
+
+                trial->expectedPreset.removeProperty (te::IDs::id, nullptr);
+                const auto noExternalInstances = [this]
+                {
+                    if (! fourth.isProjectInSafeMode())
+                        return false;
+
+                    int seen = 0;
+                    for (auto p : te::getAllPlugins (*fourth.getEdit(), true))
+                        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+                        {
+                            ++seen;
+                            if (ext->getAudioPluginInstance() != nullptr)
+                                return false;
+                        }
+                    return seen == 1;
+                };
+
+                fourth.openProject (trial->original, [this, trial, pluginOrder, noExternalInstances] (juce::String error)
+                {
+                    if (error.isNotEmpty() || ! noExternalInstances())
+                    {
+                        std::cout << "    safe opening failed: " << error << std::endl;
+                        return;
+                    }
+
+                    const auto rejected = std::make_shared<bool> (false);
+                    fourth.saveProject (trial->original, true, [rejected] (project::SaveResult r) { *rejected = ! r.ok(); });
+                    if (! *rejected)
+                        return;
+
+                    const auto inserts = song::getInserts (*fourth.getEdit());
+                    if (inserts.size() != 1 || ! chains::save (*inserts[0], "Safe mode chain"))
+                    {
+                        std::cout << "    could not save the test chain preset" << std::endl;
+                        return;
+                    }
+
+                    const auto presetFile = appdata::settingsFolder().getChildFile ("Chains/Safe mode chain.cotochain");
+                    const auto preset = juce::ValueTree::fromXml (presetFile.loadFileAsString());
+                    const auto effect = preset.getChildWithProperty (te::IDs::type, te::ExternalPlugin::xmlTypeName);
+                    if (! effect.isEquivalentTo (trial->expectedPreset))
+                    {
+                        std::cout << "    the chain preset lost the portable plug-in state" << std::endl;
+                        return;
+                    }
+
+                    fourth.saveProject (trial->copy, true, [this, trial, pluginOrder, noExternalInstances] (project::SaveResult saved)
+                    {
+                        auto& store = fourth.getAssetStore();
+                        const auto copy = project::load (trial->copy, store);
+                        if (! saved.ok() || ! copy.ok() || AssetStore::fingerprint (trial->original) != trial->originalFingerprint
+                            || ! pluginOrder (copy.song).isEquivalentTo (trial->expectedPlugins)
+                            || project::readAudioList (trial->copy) != project::readAudioList (trial->original))
+                        {
+                            std::cout << "    the safe-mode copy changed plugin state, order, automation or take references: "
+                                      << saved.error << std::endl;
+                            return;
+                        }
+
+                        fourth.setAssetFolder (trial->copy.getParentDirectory().getSiblingFile ("restored-assets"));
+                        fourth.openProject (trial->copy, [this, trial, noExternalInstances] (juce::String error)
+                        {
+                            if (error.isNotEmpty() || ! noExternalInstances() || ! hasVerified (fourth, trial->takeHash))
+                                return;
+
+                            fourth.openProject (trial->copy, [this, trial] (juce::String normalError)
+                            {
+                                if (normalError.isNotEmpty() || fourth.isProjectInSafeMode())
+                                    return;
+
+                                for (auto p : te::getAllPlugins (*fourth.getEdit(), true))
+                                    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+                                        if (ext->getAudioPluginInstance() != nullptr)
+                                            for (auto* param : ext->getAutomatableParameters())
+                                                if (param->getParameterName().equalsIgnoreCase ("Gain")
+                                                    && param->getCurve().getNumPoints() == 2)
+                                                    trial->passed = true;
+                            });
+                        }, {}, collab::Session::ProjectOpenMode::safe);
+                    });
+                }, {}, collab::Session::ProjectOpenMode::safe);
+            },
+            [trial] { return trial->passed; }, 12000, 0, ! module.exists() };
+    }
+
     void buildSteps()
     {
         steps.push_back ({ "Host creates the default song (Kick, Clap, Hat, Snare, Synth + a beat) and hosts",
@@ -5827,6 +6041,9 @@ private:
                 folder.deleteRecursively();
                 return intact && independent && keptFullAndLatestPartial;
             } });
+
+        steps.push_back (safeModeRoundTrip ("VST2", vst2File));
+        steps.push_back (safeModeRoundTrip ("VST3", pluginFile));
 
         //==============================================================================
         // 1.10: importing a beat from FL Studio

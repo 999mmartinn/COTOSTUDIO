@@ -50,14 +50,15 @@ jobs:
         shell: bash
         run: cmake --build --preset linux-debug --parallel 2 2>&1 | tee build.log
 
-      - name: Run Linux VST2 and recovery smoke tests
+      - name: Run Linux plugin, recovery and safe-mode tests
+        timeout-minutes: 8
         shell: bash
         run: |
           {
             echo '### Ubuntu Linux test scope'
-            echo 'VST2 synthetic render and state reload are tested. The full collaboration suite is deferred on Linux.'
+            echo 'Synthetic render, project recovery and safe-mode round trips are tested. The full collaboration suite is deferred on Linux.'
             echo 'Long FLAC, reconnect, collaborative reopen, Debug assertions and the global timeout remain open.'
-            echo 'The MP3 export case needs the Windows encoder. VST3 is built here. Runtime VST3 is covered by the Windows suite.'
+            echo 'The MP3 export case needs the Windows encoder. The full Windows suite also exercises VST3 in collaboration.'
           } >> "$GITHUB_STEP_SUMMARY"
           artefacts="$PWD/build/linux-debug"
           exe="$artefacts/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"
@@ -69,12 +70,18 @@ jobs:
           fixture_root=$(mktemp -d "$RUNNER_TEMP/cotostudio.XXXXXXXX")
           mkdir "$fixture_root/home" "$fixture_root/tmp"
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
-            timeout 90 "$exe" --selftest '--only=1.11 VST2' "--plugin2=$vst2" 2>&1 | tee selftest.txt
+            timeout --kill-after=5s 90 "$exe" --selftest '--only=1.11 VST2' "--plugin2=$vst2" 2>&1 | tee selftest.txt
           grep -Fxq '1 passed, 0 failed, 0 skipped' selftest.txt
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
-            timeout 90 "$exe" --selftest '--only=Recovery: valid backup' 2>&1 | tee recovery-selftest.txt
+            timeout --kill-after=5s 90 "$exe" --selftest '--only=Recovery: valid backup' 2>&1 | tee recovery-selftest.txt
           grep -Fxq '1 passed, 0 failed, 0 skipped' recovery-selftest.txt
-          echo 'VST2 and recovery smoke results: 2 passed, 0 failed, 0 skipped.' >> "$GITHUB_STEP_SUMMARY"
+          for format in VST2 VST3; do
+            env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+              timeout --kill-after=5s 90 "$exe" --selftest "--only=Safe mode: $format" "--plugin2=$vst2" "--plugin=$vst3" \
+              2>&1 | tee "safe-mode-$format.txt"
+            grep -Fxq '1 passed, 0 failed, 0 skipped' "safe-mode-$format.txt"
+          done
+          echo 'VST2, recovery and safe-mode results: 4 passed, 0 failed, 0 skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Preserve Linux failure logs
         if: failure()
@@ -86,6 +93,7 @@ jobs:
             build.log
             selftest.txt
             recovery-selftest.txt
+            safe-mode-*.txt
           retention-days: 7
 
   windows:
