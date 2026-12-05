@@ -1,19 +1,40 @@
 #include "Recovery.h"
+#include "Watchdog.h"
 #include "AppData.h"
 #include "Backups.h"
 #include "ProjectFile.h"
+
+#include <system_error>
 #include "FileDialogs.h"
 
 namespace recovery
 {
 namespace
 {
+    class HeartbeatTimer final : private juce::Timer
+    {
+    public:
+        explicit HeartbeatTimer (Watchdog& watchdogIn) : watchdog (watchdogIn)
+        {
+            watchdog.pulse();
+            startTimer (250);
+        }
+
+        ~HeartbeatTimer() override { stopTimer(); }
+
+    private:
+        void timerCallback() override { watchdog.pulse(); }
+        Watchdog& watchdog;
+    };
+
     struct Session
     {
         juce::File marker;
         std::unique_ptr<juce::InterProcessLock> lock;
         juce::DynamicObject::Ptr data { new juce::DynamicObject() };
         juce::ThreadPool copies { 1 };
+        std::unique_ptr<Watchdog> watchdog;
+        std::unique_ptr<HeartbeatTimer> heartbeat;
         bool copying = false;
         bool dialogVisible = false;
         bool reportedWriteError = false;
@@ -36,7 +57,7 @@ namespace
     bool writeMarker (const juce::File& file, const juce::var& data)
     {
         const auto text = juce::JSON::toString (data, true);
-        juce::TemporaryFile temp (file.withFileExtension (".tmp"));
+        juce::TemporaryFile temp (file.getSiblingFile (file.getFileName() + ".tmp"));
         {
             juce::FileOutputStream stream (temp.getFile());
             if (! stream.openedOk() || ! stream.writeText (text, false, false, nullptr))
@@ -48,6 +69,57 @@ namespace
 
         return appdata::publishFile (temp.getFile(), file);
     }
+
+    juce::File stallFile (const juce::File& marker)
+    {
+        return marker.withFileExtension (".stall");
+    }
+
+    // Lives on the worker. Reads an atomic on-disk A1 snapshot and writes its
+    // own sidecar. It never keeps a pointer into the live recovery session.
+    class StallJournal
+    {
+    public:
+        explicit StallJournal (juce::File sessionMarker) : marker (std::move (sessionMarker)) {}
+
+        bool operator() (Watchdog::Report event)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            if (event.first || data == nullptr)
+            {
+                data = new juce::DynamicObject();
+                const auto snapshot = juce::JSON::parse (marker);
+                const auto active = snapshot.getProperty ("operation", {});
+                const auto activeProject = active.getProperty ("project", {});
+                data->setProperty ("operation", active.isObject() ? active : snapshot.getProperty ("lastOperation", {}));
+                data->setProperty ("operationRunning", active.isObject());
+                data->setProperty ("project", activeProject.isObject() ? activeProject : snapshot.getProperty ("project", {}));
+                data->setProperty ("opening", active.getProperty ("opening", {}));
+                data->setProperty ("closing", snapshot.getProperty ("closing", false));
+                const auto start = now.toMilliseconds() - static_cast<juce::int64> (event.duration.count());
+                data->setProperty ("started", juce::Time (start).toISO8601 (true));
+                data->setProperty ("detected", now.toISO8601 (true));
+            }
+
+            // The session log is a file logger guarded by its own lock, so writing here is safe.
+            if (event.first)
+                juce::Logger::writeToLog ("Watchdog: no interface heartbeat for " + juce::String (event.duration.count() / 1000)
+                                          + " s (suspected stall, operation running: "
+                                          + (data->getProperty ("operationRunning") ? "yes" : "no") + ")");
+            else if (event.recovered)
+                juce::Logger::writeToLog ("Watchdog: the interface responded again after about "
+                                          + juce::String (event.duration.count() / 1000) + " s");
+
+            data->setProperty ("durationMs", static_cast<juce::int64> (event.duration.count()));
+            data->setProperty ("updated", now.toISO8601 (true));
+            data->setProperty ("recovered", event.recovered);
+            return writeMarker (stallFile (marker), juce::var (data.get()));
+        }
+
+    private:
+        juce::File marker;
+        juce::DynamicObject::Ptr data;
+    };
 
     void persist()
     {
@@ -77,6 +149,7 @@ namespace
         if (! file.deleteFile())
             return false;
 
+        stallFile (file).deleteFile();
        #if JUCE_LINUX
         file.withFileExtension (".lock").deleteFile();
        #endif
@@ -241,8 +314,36 @@ namespace
     }
 }
 
+void sweepAbandonedFiles (const juce::File& directory, juce::RelativeTime minimumTemporaryAge)
+{
+    // Staged writes leave a *.tmp behind only when the process died between writing and
+    // publishing. A live write takes milliseconds, so anything older than the limit is abandoned.
+    const auto cutoff = juce::Time::getCurrentTime() - minimumTemporaryAge;
+    for (const auto& temporary : directory.findChildFiles (juce::File::findFiles, false, "*.tmp"))
+        if (temporary.getLastModificationTime() < cutoff)
+            temporary.deleteFile();
+
+   #if JUCE_LINUX
+    // A lock file whose marker is gone can be re-created by a process that raced with clearMarker().
+    // Delete it only if nobody holds it, so a live session is never touched.
+    for (const auto& lockFile : directory.findChildFiles (juce::File::findFiles, false, "*.lock"))
+    {
+        if (lockFile.withFileExtension (".json").existsAsFile())
+            continue;
+
+        juce::InterProcessLock lock (lockFile.getFullPathName());
+        if (lock.enter (0))
+        {
+            lockFile.deleteFile();
+            lock.exit();
+        }
+    }
+   #endif
+}
+
 void start()
 {
+    sweepAbandonedFiles (folder(), juce::RelativeTime::minutes (10));
     auto file = folder().getChildFile (juce::Uuid().toString() + ".json");
     auto lock = std::make_unique<juce::InterProcessLock> (lockName (file));
     if (! folder().createDirectory() || ! lock->enter (0))
@@ -257,6 +358,24 @@ void start()
     session->data->setProperty ("version", 1);
     session->data->setProperty ("started", juce::Time::getCurrentTime().toISO8601 (true));
     persist();
+
+    // Measure responsiveness once the UI has dispatched its first message.
+    juce::MessageManager::callAsync ([file]
+    {
+        if (session == nullptr || session->marker != file)
+            return;
+
+        try
+        {
+            session->watchdog = std::make_unique<Watchdog> (StallJournal (file));
+            session->heartbeat = std::make_unique<HeartbeatTimer> (*session->watchdog);
+        }
+        catch (const std::system_error&)
+        {
+            session->watchdog.reset();
+            juce::Logger::writeToLog ("Could not start the COTOSTUDIO watchdog");
+        }
+    });
 }
 
 void beginShutdown()
@@ -274,6 +393,16 @@ void finish()
         return;
 
     session->copies.removeAllJobs (false, -1);
+    session->heartbeat.reset();
+    if (session->watchdog != nullptr)
+    {
+        session->watchdog->stop();
+        juce::Logger::writeToLog ("Longest interface silence this session: "
+                                  + juce::String (static_cast<double> (session->watchdog->peakSilence().count()) / 1000.0, 1) + " s");
+        if (session->watchdog->failedToPersist())
+            juce::Logger::writeToLog ("Could not persist a COTOSTUDIO watchdog report");
+        session->watchdog.reset();
+    }
     session->data->setProperty ("finished", true);
     persist();
     clearMarker (session->marker);
@@ -408,6 +537,40 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
     {
         // This is a profile-level clue because instances can share the scanner list.
         message += "\n" + TRANS ("Possibly interrupted plugin scan") + " · " + scan;
+    }
+
+    const auto stall = juce::JSON::parse (stallFile (pending.marker));
+    if (stall.isObject())
+    {
+        const auto started = juce::Time::fromISO8601 (stall.getProperty ("started", {}).toString());
+        const auto duration = (juce::int64) stall.getProperty ("durationMs", 0);
+        const auto recovered = (bool) stall.getProperty ("recovered", false);
+        const auto closing = (bool) stall.getProperty ("closing", false);
+        message += "\n\n" + (recovered ? TRANS ("The interface responded again after a possible stall")
+                                        : (closing ? TRANS ("The application may have stalled while closing")
+                                                   : TRANS ("The interface may have stopped responding")))
+                + " · " + started.formatted ("%d/%m/%Y %H:%M:%S") + "\n"
+                + (recovered ? TRANS ("Approximate duration") : TRANS ("Recorded duration, at least"))
+                + " · " + juce::String (duration / 1000) + " s";
+
+        const auto stallOperation = stall.getProperty ("operation", {});
+        const auto stallContext = stall.getProperty ("project", {});
+        const auto stallOpening = asFile (stall.getProperty ("opening", {}));
+        const auto stallProject = stallOpening == juce::File() ? stallContext.getProperty ("title", {}).toString()
+                                                              : stallOpening.getFileName();
+        if (stallProject.isNotEmpty())
+            message += "\n" + TRANS ("Project during the stall") + " · " + stallProject;
+
+        const auto action = stallOperation.getProperty ("action", {}).toString();
+        if (action.isNotEmpty())
+        {
+            const auto plugin = stallOperation.getProperty ("name", {}).toString();
+            const bool running = (bool) stall.getProperty ("operationRunning", false);
+            message += "\n" + (running ? TRANS ("Operation in progress at detection") : TRANS ("Last logged operation at detection"))
+                     + " · " + juce::translate (action);
+            if (plugin.isNotEmpty())
+                message += " (" + plugin + ")";
+        }
     }
 
     const auto recordings = asFile (context.getProperty ("recordings", {}));

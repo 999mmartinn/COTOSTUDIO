@@ -270,11 +270,6 @@ public:
         selfTest.reset();
         mainWindow.reset();
         engine.reset();
-       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
-        if (fileLogger != nullptr)
-            juce::Logger::setCurrentLogger (nullptr);
-        fileLogger.reset();
-       #endif
 
         // Unsaved audio of the song just closed that was still open a moment ago (Windows
         // can't delete open files): the engine has let go of it now.
@@ -282,6 +277,12 @@ public:
             AssetStore::retryPendingDeletes (folder);
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         recovery::finish();
+       #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
+        if (fileLogger != nullptr)
+            juce::Logger::setCurrentLogger (nullptr);
+        fileLogger.reset();
+       #endif
+
         theme::look().releaseCachedImages();
         juce::LocalisedStrings::setCurrentMappings (nullptr);
     }

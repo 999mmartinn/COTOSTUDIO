@@ -6,6 +6,8 @@ namespace recovery
 {
     // Session and operation metadata belong to the message thread.
     void start();
+    /** Removes staged *.tmp files older than the limit and, on Linux, lock files without a marker. */
+    void sweepAbandonedFiles (const juce::File& directory, juce::RelativeTime minimumTemporaryAge);
     void beginShutdown();
     void finish();
     void setProject (const juce::String& title, const juce::File& original,
