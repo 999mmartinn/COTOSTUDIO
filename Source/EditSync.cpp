@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "EditSync.h"
 
 namespace collab
@@ -828,7 +829,11 @@ void EditSync::restoreExternalPluginStateIfNeeded (const juce::ValueTree& node, 
 
     if (auto plugin = te::findPluginForID (edit, te::EditItemID::fromVar (node[te::IDs::id])))
         if (auto ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
+        {
+            recovery::Operation operation ("Restore plugin state", &ext->desc);
             ext->restorePluginStateFromValueTree (node);
+            operation.complete();
+        }
 }
 
 //==============================================================================
@@ -1174,9 +1179,17 @@ juce::ValueTree EditSync::createSnapshot()
 {
     // Write every plugin's current state into the tree. These writes are sent
     // to the other peers too, so everyone keeps the same copy.
+    recovery::Operation operation ("Capture project plugin states");
     edit.flushState();
     flushNow();
+    operation.complete();
 
+    return filteredCopy (root, false);
+}
+
+juce::ValueTree EditSync::copyPersistableState() const
+{
+    // Keep the normal save representation, including automation and cached plugin chunks.
     return filteredCopy (root, false);
 }
 

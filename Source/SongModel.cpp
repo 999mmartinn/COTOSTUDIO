@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "SongModel.h"
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
@@ -588,12 +589,21 @@ te::AudioTrack* addChannel (te::Edit& edit, InstrumentKind kind)
     return track;
 }
 
+static te::Plugin::Ptr loadExternalPlugin (te::Edit& edit, const juce::PluginDescription& desc)
+{
+    recovery::Operation loading ("Load plugin", &desc);
+    auto plugin = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+    auto* external = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+    loading.complete (external != nullptr && external->getAudioPluginInstance() != nullptr);
+    return plugin;
+}
+
 te::AudioTrack* addChannel (te::Edit& edit, const juce::PluginDescription& instrument)
 {
     auto* track = addEmptyChannel (edit, instrument.name);
 
     if (track != nullptr)
-        if (auto p = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, instrument))
+        if (auto p = loadExternalPlugin (edit, instrument))
             track->pluginList.insertPlugin (p, 0, nullptr);
 
     return track;
@@ -669,7 +679,7 @@ juce::Array<te::Plugin*> getEffects (te::AudioTrack& track)
 
 te::Plugin::Ptr addEffect (te::AudioTrack& track, const juce::PluginDescription& desc)
 {
-    auto plugin = track.edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+    auto plugin = loadExternalPlugin (track.edit, desc);
 
     if (plugin == nullptr)
         return {};
@@ -1864,7 +1874,7 @@ juce::Array<te::Plugin*> getInsertEffects (te::AudioTrack& track)
 
 te::Plugin::Ptr addInsertEffect (te::AudioTrack& track, const juce::PluginDescription& desc)
 {
-    auto plugin = track.edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+    auto plugin = loadExternalPlugin (track.edit, desc);
 
     if (plugin == nullptr)
         return {};
@@ -1892,7 +1902,7 @@ juce::Array<te::Plugin*> getMasterEffects (te::Edit& edit)
 
 te::Plugin::Ptr addMasterEffect (te::Edit& edit, const juce::PluginDescription& desc)
 {
-    auto plugin = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+    auto plugin = loadExternalPlugin (edit, desc);
 
     if (plugin != nullptr)
         edit.getMasterPluginList().insertPlugin (plugin, -1, nullptr);
@@ -1931,7 +1941,7 @@ juce::Array<std::pair<juce::String, juce::String>> getBuiltInEffects()
 te::Plugin::Ptr createEffect (te::Edit& edit, const juce::String& builtInType, const juce::PluginDescription* external)
 {
     if (external != nullptr)
-        return edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, *external);
+        return loadExternalPlugin (edit, *external);
 
     return edit.getPluginCache().createNewPlugin (builtInType, {});
 }

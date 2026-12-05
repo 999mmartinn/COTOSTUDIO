@@ -5,4 +5,5 @@
 namespace hardlink
 {
     bool create (const wchar_t* newPath, const wchar_t* existingPath);
+    bool publish (const wchar_t* stagedPath, const wchar_t* destinationPath);
 }

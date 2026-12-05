@@ -65,6 +65,9 @@ namespace project
     /** Reads a song file and puts its audio files into the asset store (verified). */
     LoadResult load (const juce::File& source, AssetStore&);
 
+    bool isValidRecoveryArchive (const juce::File&, bool requireCompleteAudio = false);
+    juce::String copyForRecovery (const juce::File& source, const juce::File& projectsFolder, juce::File& copy);
+
     /** Which audio file is which in a saved song: path (relative to the song file) -> fingerprint. */
     std::map<juce::String, juce::String> readAudioList (const juce::File& songFile);
 }

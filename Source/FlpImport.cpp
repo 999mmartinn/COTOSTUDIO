@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "FlpImport.h"
 #include "SongModel.h"
 #include "ParametricEQPlugin.h"
@@ -1467,7 +1468,13 @@ static void scanFlVST2s (te::Engine& engine, const Project& project)
         if (juce::File (fx.file).existsAsFile())
         {
             juce::OwnedArray<juce::PluginDescription> found;
-            pm.knownPluginList.scanAndAddFile (fx.file, true, found, *vst2);
+            juce::PluginDescription candidate;
+            candidate.name = juce::File (fx.file).getFileNameWithoutExtension();
+            candidate.pluginFormatName = vst2->getName();
+            candidate.fileOrIdentifier = fx.file;
+            candidate.uniqueId = fx.vst2ID;
+            recovery::Operation scanning ("Scan plugin", &candidate);
+            scanning.complete (pm.knownPluginList.scanAndAddFile (fx.file, true, found, *vst2));
         }
     };
 
@@ -1611,7 +1618,9 @@ Report apply (te::Edit& edit, const Project& project, const Options& options)
                 auto tree = te::ExternalPlugin::create (edit.engine, *desc);
                 const bool canUseState = putFlState (tree, *desc, fx);
 
+                recovery::Operation loading ("Load plugin", desc);
                 plugin = edit.getPluginCache().createNewPlugin (tree);
+                loading.complete (plugin != nullptr);
 
                 if (plugin != nullptr)
                 {
@@ -1826,7 +1835,10 @@ void applyBeat (te::Edit& edit, const Project& project, const Options& options,
                 auto tree = te::ExternalPlugin::create (edit.engine, *desc);
                 const bool withState = putFlState (tree, *desc, c.plugin);
 
-                t = song::addChannel (edit, edit.getPluginCache().createNewPlugin (tree), c.name);
+                recovery::Operation loading ("Load plugin", desc);
+                auto plugin = edit.getPluginCache().createNewPlugin (tree);
+                loading.complete (plugin != nullptr);
+                t = song::addChannel (edit, plugin, c.name);
 
                 if (withState && vst2SettingsInVST3 (*desc, c.plugin))
                     report.notes.add (TRANS ("{NAME}: FL used the VST2; its sound was given to the VST3 (check it sounds right)").replace ("{NAME}", c.name));

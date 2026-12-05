@@ -4,23 +4,37 @@ umask 077
 
 fail() {
     printf 'COTOSTUDIO Experimental: %s\n' "$*" >&2
+    if [[ ${manage:-0} == 1 ]] && command -v zenity >/dev/null; then
+        zenity --error --no-markup --title='COTOSTUDIO · Plugins' --text="$*" 2>/dev/null || true
+    fi
     exit 1
 }
 
 # --restricted keeps IPC private and omits the graphics devices for automated tests.
 # --net shares the host's network (needed to host or join a collaboration session).
+# --music uses the persistent music profile unless a different profile is named.
+# --manage-plugins opens the host picker for the music profile's folder allowlist.
 # COTOSTUDIO_EXP_PROFILE=<name> uses its own profile, so projects, settings and logs of
 # that use stay apart (and two copies can run at once). COTOSTUDIO_EXP_BINARY=<file>
 # runs another build (for example the one every pilot participant uses).
 check=0
 net=0
 restricted=0
+music=0
+manage=0
+operation=app
+installer=''
 for arg in "$@"; do
     case $arg in
         --check) check=1 ;;
         --net) net=1 ;;
         --restricted) restricted=1 ;;
-        *) fail 'Usage: cotostudio-experimental [--net] [--restricted] [--check]' ;;
+        --music) music=1 ;;
+        --manage-plugins) music=1; manage=1 ;;
+        --sync-plugins) music=1; operation=sync ;;
+        --waves-central) music=1; operation=waves; net=1 ;;
+        --install-plugin=*) music=1; operation=install; installer=${arg#*=} ;;
+        *) fail 'Usage: cotostudio-experimental [--music] [--net] [--restricted] [--check] [--manage-plugins | --sync-plugins | --install-plugin=FILE]' ;;
     esac
 done
 
@@ -41,6 +55,7 @@ pipewire_socket="$runtime_dir/pipewire-0"
 [[ -S $pipewire_socket ]] || fail 'The PipeWire socket is unavailable.'
 
 profile_name=${COTOSTUDIO_EXP_PROFILE:-}
+if [[ $music == 1 && -z $profile_name ]]; then profile_name=music; fi
 [[ -z $profile_name || $profile_name =~ ^[a-z0-9][a-z0-9-]{0,20}$ ]] || fail 'COTOSTUDIO_EXP_PROFILE must be lowercase letters, digits and dashes (up to 21).'
 profile="$HOME/.local/share/cotostudio-experimental${profile_name:+-$profile_name}"
 for dir in "$profile" "$profile/home" "$profile/data" "$profile/logs"; do
@@ -48,6 +63,94 @@ for dir in "$profile" "$profile/home" "$profile/data" "$profile/logs"; do
     mkdir -p -- "$dir"
     [[ -O $dir && $(stat -c '%a' -- "$dir") == 700 ]] || fail "Profile directory must be owned by you and private: $dir"
 done
+
+music_config="${XDG_CONFIG_HOME:-$HOME/.config}/cotostudio-experimental/profiles/${profile_name:-default}"
+music_roles=(vst2 vst3 windows libraries)
+
+canonical_music_folder() {
+    local path
+    path=$(realpath -e -- "$1") || return 1
+    [[ -d $path && -r $path && $path != *$'\n'* && $path != *$'\r'* ]] || return 1
+    case $path in
+        /|/home|/mnt|/media|/run|/run/media|"$HOME"|"$profile"|"$profile"/*) return 1 ;;
+    esac
+    # Reject parent directories that would expose the whole profile or an entire drive.
+    [[ $profile != "$path"/* ]] && ! mountpoint -q -- "$path" || return 1
+    printf '%s\n' "$path"
+}
+
+manage_music() {
+    command -v zenity >/dev/null || fail 'Zenity is required for the plugin manager.'
+    local choice folder canonical entry record
+    choice=$(zenity --list --title='COTOSTUDIO · Plugins' --width=590 --height=385 \
+        --column=Acción --column=Descripción --hide-column=1 --print-column=1 \
+        vst2 'Añadir una carpeta VST2 nativa de Linux' \
+        vst3 'Añadir una carpeta VST3 nativa de Linux' \
+        windows 'Añadir una carpeta de plugins Windows ya instalados' \
+        libraries 'Añadir una biblioteca de instrumentos de solo lectura' \
+        install 'Instalar un plugin Windows en el prefijo musical' \
+        online 'Instalar un plugin Windows que necesita Internet' \
+        sync 'Actualizar los puentes de yabridge' \
+        waves 'Abrir Waves Central para iniciar sesión' \
+        remove 'Quitar el acceso a una carpeta') || exit 0
+    case $choice in
+        install|online)
+            if [[ $choice == online ]]; then net=1; fi
+            installer=$(zenity --file-selection --title='Selecciona un instalador Windows de confianza' \
+                --file-filter='Instaladores Windows | *.exe *.EXE *.msi *.MSI') || exit 0
+            operation=install
+            return
+            ;;
+        sync) operation=sync; return ;;
+        waves) operation=waves; net=1; return ;;
+    esac
+
+    mkdir -p -- "$music_config"
+    exec 8>"$music_config/.lock"
+    flock 8
+    if [[ $choice == remove ]]; then
+        local role
+        local -a rows=()
+        for role in "${music_roles[@]}"; do
+            [[ -f $music_config/$role ]] || continue
+            while IFS= read -r entry; do
+                [[ -n $entry ]] && rows+=("$role" "$entry")
+            done <"$music_config/$role"
+        done
+        (( ${#rows[@]} )) || exit 0
+        record=$(zenity --list --title='Quitar carpeta de COTOSTUDIO' --width=730 --height=320 \
+            --column=Tipo --column=Carpeta --print-column=ALL --separator=$'\t' "${rows[@]}") || exit 0
+        IFS=$'\t' read -r role folder <<<"$record"
+        [[ $role == vst2 || $role == vst3 || $role == windows || $role == libraries ]] || exit 0
+        local updated
+        updated=$(mktemp "$music_config/.folders.XXXXXXXX")
+        while IFS= read -r entry; do
+            if [[ $entry != "$folder" ]]; then printf '%s\n' "$entry"; fi
+        done <"$music_config/$role" >"$updated"
+        mv -fT -- "$updated" "$music_config/$role"
+    elif [[ $choice == vst2 || $choice == vst3 || $choice == windows || $choice == libraries ]]; then
+        folder=$(zenity --file-selection --directory --title='Autorizar una carpeta para COTOSTUDIO') || exit 0
+        canonical=$(canonical_music_folder "$folder") || fail 'Choose a specific plugin or library folder.'
+        if ! grep -Fxq -- "$canonical" "$music_config/$choice" 2>/dev/null; then
+            printf '%s\n' "$canonical" >>"$music_config/$choice"
+        fi
+    fi
+    zenity --info --no-markup --text='Carpetas actualizadas. Reinicia COTOSTUDIO. Si cambiaste carpetas Windows, actualiza primero los puentes de yabridge desde este menú.' || true
+    exit 0
+}
+
+if [[ $manage == 1 ]]; then
+    manage_music
+fi
+
+if [[ $operation == install ]]; then
+    installer=$(realpath -e -- "$installer") || fail 'Windows installer not found.'
+    [[ -f $installer && -r $installer ]] || fail 'Windows installer is not readable.'
+    case ${installer,,} in
+        *.exe|*.msi) ;;
+        *) fail 'Choose an EXE or MSI Windows installer.' ;;
+    esac
+fi
 
 sandbox_runtime="/run/user/$UID"
 args=(
@@ -73,6 +176,48 @@ args=(
 if [[ -x $profile/home/.local/share/yabridge/yabridgectl ]]; then
     args+=(--setenv PATH /profile/home/.local/share/yabridge:/usr/bin
            --setenv WINEPREFIX /profile/home/.wine-music)
+fi
+
+# Stable mount names keep saved scan paths and Wine shortcuts valid across launches.
+# Expose only selected folders, and keep their original content read-only.
+windows_roots=()
+music_mounts=()
+if [[ $music == 1 && $restricted == 0 && $operation != waves ]]; then
+    for role in "${music_roles[@]}"; do
+        [[ -f $music_config/$role ]] || continue
+        while IFS= read -r folder || [[ -n $folder ]]; do
+            [[ -n $folder ]] || continue
+            canonical=$(canonical_music_folder "$folder" 2>/dev/null) || continue
+            # A symlink or removable mount may have changed since it was authorized.
+            [[ $canonical == "$folder" ]] || continue
+            key=$(printf '%s' "$folder" | sha256sum)
+            alias_name=${folder##*/}
+            alias_name="${alias_name:0:48}-${key:0:12}"
+            case $role in
+                vst2) target="/profile/home/.vst/External/$alias_name" ;;
+                vst3) target="/profile/home/.vst3/External/$alias_name" ;;
+                libraries) target="/libraries/$alias_name" ;;
+                windows)
+                    target="/windows-plugins/$alias_name"
+                    windows_roots+=("$target")
+                    ;;
+            esac
+            args+=(--ro-bind "$folder" "$target")
+            music_mounts+=("$target")
+        done <"$music_config/$role"
+    done
+fi
+
+if [[ $operation != app ]]; then
+    [[ -x $profile/home/.local/share/yabridge/yabridgectl ]] || fail 'Enable yabridge in the musical profile first.'
+    args+=(--tmpfs /profile/data --setenv WINEDLLOVERRIDES 'winemenubuilder.exe=d')
+    if [[ $operation == install ]]; then
+        args+=(--ro-bind "$installer" "/installer/${installer##*/}")
+    fi
+    if [[ $net == 1 ]]; then
+        args+=(--ro-bind-try /etc/resolv.conf /etc/resolv.conf --ro-bind-try /etc/hosts /etc/hosts \
+                --ro-bind-try /etc/ssl /etc/ssl --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf)
+    fi
 fi
 
 # Only the ALSA sequencer is exposed. PCM audio goes through the PipeWire socket.
@@ -115,8 +260,9 @@ done
 # COTOSTUDIO_EXP_SOUNDS wins; otherwise the first line (not empty, not #) of
 # ~/.config/cotostudio-experimental/sounds, which stays on this PC (read as text).
 sounds_config="${XDG_CONFIG_HOME:-$HOME/.config}/cotostudio-experimental/sounds"
-requested=${COTOSTUDIO_EXP_SOUNDS:-}
-if [[ -z $requested && -f $sounds_config ]]; then
+requested=
+if [[ $operation == app ]]; then requested=${COTOSTUDIO_EXP_SOUNDS:-}; fi
+if [[ $operation == app && -z $requested && -f $sounds_config ]]; then
     while IFS= read -r line || [[ -n $line ]]; do
         line=${line%$'\r'}
         [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
@@ -180,13 +326,19 @@ if [[ $check == 1 ]]; then
         done
         printf "\n"
         xprop -root _NET_SUPPORTING_WM_CHECK
+        for source in "${@:6}"; do
+            test -d "$source"
+            options=$(findmnt -n -o OPTIONS --target "$source")
+            [[ ,$options, == *,ro,* ]]
+            printf "Read-only plugin or library folder: %s\n" "$source"
+        done
         printf "Isolated home and project directory verified. ALSA PCMs:\n"
         aplay -L
         printf "\nALSA MIDI ports:\n"
         if [[ -c /dev/snd/seq ]]; then aconnect -l; fi
     ' bash "$HOME" "$(readlink /proc/self/ns/ipc)" "$(readlink /proc/self/ns/net)" \
         "$([[ $restricted == 1 ]] && echo isolated || echo shared)" \
-        "$([[ $net == 1 ]] && echo shared || echo isolated)"
+        "$([[ $net == 1 ]] && echo shared || echo isolated)" "${music_mounts[@]}"
 fi
 
 # One COTOSTUDIO per profile: a second one would write the same settings and songs.
@@ -209,5 +361,38 @@ fi
 if [[ -n $sounds_warning ]]; then
     printf 'Warning: %s\n' "$sounds_warning" >>"$log"
 fi
+if [[ $operation != app ]]; then
+    # Use the same mount names and prefix as the DAW. Do not copy bridges or licensing files.
+    if bwrap --die-with-parent "${args[@]}" -- bash -eu -c '
+        operation=$1
+        installer=$2
+        shift 2
+        if [[ $operation == waves ]]; then
+            exec wine "C:\Program Files\Waves Central\Waves Central.exe" --disable-gpu
+        fi
+        if [[ $operation == install ]]; then
+            if [[ ${installer,,} == *.msi ]]; then
+                wine msiexec /i "Z:\installer\$installer"
+            else
+                wine "/installer/$installer"
+            fi
+            wineserver -w
+        fi
+        for directory in "Common Files/VST2" "Common Files/VST3" "Steinberg/VSTPlugins" "VSTPlugins"; do
+            path="$WINEPREFIX/drive_c/Program Files/$directory"
+            if [[ -d $path ]]; then yabridgectl add "$path"; fi
+        done
+        for directory in "$@"; do yabridgectl add "$directory"; done
+        yabridgectl sync
+    ' bash "$operation" "${installer##*/}" "${windows_roots[@]}" >>"$log" 2>&1; then
+        if [[ $manage == 1 && $operation != waves ]]; then
+            zenity --info --no-markup --text='Puentes actualizados. Abre COTOSTUDIO y ejecuta el escaneo VST/VST3.' || true
+        fi
+        exit 0
+    else
+        fail "Plugin maintenance failed. Log: $log"
+    fi
+fi
+
 exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
     -- /app/COTOSTUDIO --data-folder=/profile/data >>"$log" 2>&1

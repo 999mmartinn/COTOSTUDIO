@@ -68,6 +68,9 @@ namespace appdata
     /** The folder of a saved song's project (its Exports, Backups... live here). */
     inline juce::File projectFolderOf (const juce::File& songFile)   { return songFile.getParentDirectory(); }
 
+    /** Publishes a closed, flushed sibling file over its target. */
+    bool publishFile (const juce::File& staged, const juce::File& target);
+
     /** A second name for the same bytes when both are on one drive (no extra space),
         otherwise a copy. */
     bool linkOrCopy (const juce::File& source, const juce::File& target);

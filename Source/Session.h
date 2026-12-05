@@ -213,7 +213,7 @@ public:
         audio, sharing it with the other backups in that folder, which is then tidied up:
         see Backups.h). */
     void saveProject (const juce::File&, bool includeAudio, std::function<void (project::SaveResult)> onDone,
-                      bool asBackup = false);
+                      bool asBackup = false, bool checkpoint = false, bool preserveBackups = false);
     /** Opens a song file (in the background). Only when you're alone or hosting:
         it replaces the song for everyone. onDone gets an error text, or "" if it worked. */
     void openProject (const juce::File&, std::function<void (juce::String error)> onDone,
@@ -225,6 +225,7 @@ public:
     juce::String newProject (std::function<void (te::Edit&)> fill, const juce::String& title = "Untitled");
     bool canReplaceSong() const noexcept           { return mode == Mode::offline || mode == Mode::hosting; }
     bool isBusyWithFile() const noexcept           { return fileJobsRunning > 0; }
+    bool isBusyWithManualFile() const noexcept     { return fileJobsRunning > backupJobsRunning; }
     /** Why the song was last replaced: "own" (new/open here), "join", "newSong" (the host
         switched songs) or a resync reason. */
     juce::String getLastReplaceReason() const      { return lastReplaceReason; }
@@ -495,6 +496,7 @@ private:
     juce::String replaceSong (std::unique_ptr<te::Edit>, const juce::String& announcement);
     juce::ThreadPool fileJobs { 1 };
     std::atomic<int> fileJobsRunning { 0 };
+    int backupJobsRunning = 0;  // queued and completed on the message thread
     juce::String lastReplaceReason { "own" };
     void loadSnapshot (const juce::ValueTree& msg);
     void log (const juce::String&);

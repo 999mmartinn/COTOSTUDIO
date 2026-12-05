@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Recovery.h"
+
 #include <JuceHeader.h>
 #include "EditSync.h"
 #include "Look.h"
@@ -21,6 +23,7 @@ namespace te = tracktion;
 
 namespace pluginwindows
 {
+    inline std::function<void (te::Edit&)> beforeExternalEditor;
     /** Keys a plugin window doesn't use (Space = play / stop, Ctrl+S...) go to the main
         window, so the song can be started and stopped while you tweak a plugin (set by it). */
     inline std::function<bool (const juce::KeyPress&)> forwardKey;
@@ -209,6 +212,24 @@ public:
 
         // Writes the plugin's full state (preset etc.) into the song and sends it
         // to the other peers.
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin);
+        if (ext != nullptr)
+        {
+            recovery::Operation closing ("Close plugin editor", &ext->desc);
+            if (pluginwindows::beforeExternalEditor)
+                pluginwindows::beforeExternalEditor (plugin.edit);
+            {
+                recovery::Operation capture ("Capture plugin state", &ext->desc);
+                collab::EditSync::ScopedPluginStateCommit commit;
+                plugin.edit.flushPluginStateIfNeeded (plugin);
+                capture.complete();
+            }
+            clearContentComponent();
+            content.reset();
+            closing.complete();
+            return;
+        }
+
         collab::EditSync::ScopedPluginStateCommit commit;
         plugin.edit.flushPluginStateIfNeeded (plugin);
         clearContentComponent();
@@ -235,8 +256,17 @@ public:
         if (auto* ws = dynamic_cast<te::Plugin::WindowState*> (&state))
         {
             if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&ws->plugin))
+            {
+                recovery::Operation opening ("Open plugin editor", &ext->desc);
                 if (ext->getAudioPluginInstance() == nullptr)
                     return {};   // not installed on this PC
+
+                if (pluginwindows::beforeExternalEditor)
+                    pluginwindows::beforeExternalEditor (ext->edit);
+                auto window = std::make_unique<PluginEditorWindow> (ws->plugin);
+                opening.complete();
+                return window;
+            }
 
             return std::make_unique<PluginEditorWindow> (ws->plugin);
         }
