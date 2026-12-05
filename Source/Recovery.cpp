@@ -587,7 +587,7 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
 
             const auto operationStart = juce::Time::fromISO8601 (stallOperation.getProperty ("started", {}).toString());
             if (operationStart.toMilliseconds() > 0)
-                message += " · " + operationStart.formatted ("%d/%m/%Y %H:%M:%S");
+                message += juce::String::fromUTF8 (" · ") + operationStart.formatted ("%d/%m/%Y %H:%M:%S");
         }
     }
 
