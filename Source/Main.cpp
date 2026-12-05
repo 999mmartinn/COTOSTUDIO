@@ -436,7 +436,8 @@ private:
         recovery::start();
         createEngine();
         mainWindow = std::make_unique<MainWindow> (*engine);
-        recovery::showPending (*mainWindow->getContentComponent());
+        if (auto* content = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
+            content->showRecovery();
     }
 };
 

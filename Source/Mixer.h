@@ -2,6 +2,11 @@
 
 #include "EditorState.h"
 
+namespace chains
+{
+    bool save (te::AudioTrack& insert, const juce::String& name);
+}
+
 /**
     FL-style mixer: the master strip, then one strip per insert.
       - Each strip: name, level meter, volume fader, pan knob, mute, and where

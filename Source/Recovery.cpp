@@ -177,7 +177,8 @@ namespace
             juce::Logger::writeToLog ("Could not clear the COTOSTUDIO recovery marker");
     }
 
-    void copyPending (Pending pending, juce::Component::SafePointer<juce::Component> owner)
+    void copyPending (Pending pending, juce::Component::SafePointer<juce::Component> owner,
+                      std::function<void (const juce::File&)> openSafely)
     {
         // Copy project and referenced media as bytes. No live edit, plugin or AssetStore is used.
         if (session == nullptr || session->copying)
@@ -185,7 +186,7 @@ namespace
 
         session->copying = true;
         const auto destination = appdata::projectsFolder();
-        session->copies.addJob ([pending, owner, destination]
+        session->copies.addJob ([pending, owner, destination, openSafely = std::move (openSafely)]
         {
             juce::InterProcessLock lock (lockName (pending.marker));
             juce::File copy, source;
@@ -208,19 +209,33 @@ namespace
                     juce::Logger::writeToLog ("Could not clear the COTOSTUDIO recovery marker");
             }
 
-            juce::MessageManager::callAsync ([owner, copy, error, source]
+            juce::MessageManager::callAsync ([owner, copy, error, source, openSafely]
             {
                 if (session != nullptr)
                     session->copying = false;
                 if (owner == nullptr)
                     return;
 
-                juce::AlertWindow::showMessageBoxAsync (error.isEmpty() ? juce::MessageBoxIconType::InfoIcon
-                                                                       : juce::MessageBoxIconType::WarningIcon,
-                    error.isEmpty() ? TRANS ("Recovered project copy") : TRANS ("Recovery could not copy the project"),
-                    error.isEmpty() ? copy.getFullPathName() + "\n\n" + TRANS ("Copied from")
-                                                           + "\n" + source.getFullPathName()
-                                    : error, {}, filedialogs::owner (owner.getComponent()));
+                auto* parent = filedialogs::owner (owner.getComponent());
+                if (error.isNotEmpty())
+                {
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                        TRANS ("Recovery could not copy the project"), error, {}, parent);
+                    return;
+                }
+
+                const auto options = juce::MessageBoxOptions()
+                    .withIconType (juce::MessageBoxIconType::InfoIcon)
+                    .withTitle (TRANS ("Recovered project copy"))
+                    .withMessage (copy.getFullPathName() + "\n\n" + TRANS ("Copied from") + "\n" + source.getFullPathName())
+                    .withAssociatedComponent (parent)
+                    .withButton (TRANS ("Open in safe mode"), 1)
+                    .withButton (TRANS ("Later"), 0);
+                juce::AlertWindow::showAsync (options, [copy, openSafely] (int button)
+                {
+                    if (button == 1 && openSafely)
+                        openSafely (copy);
+                });
             });
         });
     }
@@ -364,7 +379,7 @@ bool hasPending()
     return false;
 }
 
-void showPending (juce::Component& owner)
+void showPending (juce::Component& owner, std::function<void (const juce::File&)> openSafely)
 {
     if (session != nullptr && (session->copying || session->dialogVisible))
         return;
@@ -425,14 +440,15 @@ void showPending (juce::Component& owner)
     if (session != nullptr)
         session->dialogVisible = true;
 
-    juce::AlertWindow::showAsync (options, [pending, canCopy, safe = juce::Component::SafePointer<juce::Component> (&owner)] (int button)
+    juce::AlertWindow::showAsync (options, [pending, canCopy, safe = juce::Component::SafePointer<juce::Component> (&owner),
+                                             openSafely = std::move (openSafely)] (int button)
     {
         if (session == nullptr)
             return;
 
         session->dialogVisible = false;
         if (canCopy && button == 1)
-            copyPending (pending, safe);
+            copyPending (pending, safe, openSafely);
         else if (button == 2)
             forget (pending.marker);
     });

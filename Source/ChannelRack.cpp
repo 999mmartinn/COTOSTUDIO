@@ -838,6 +838,8 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         return ext != nullptr && ext->getAudioPluginInstance() == nullptr;
     }();
 
+    const auto unavailable = edit->shouldLoadPlugins() ? TRANS ("not installed here") : TRANS ("disabled in safe mode");
+
     // Like FL: jump straight to this channel's notes, with the piano roll full screen.
     m.addItem (6, TRANS ("Piano roll (full screen)"), ! song::isAudioChannel (*track));
     m.addSeparator();
@@ -845,7 +847,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
     // Our own instruments: "Edit sound..." (FL's channel settings). Plugins: their own window.
     const bool ours = dynamic_cast<SamplerPlugin*> (instrument) != nullptr || dynamic_cast<DrumSynthPlugin*> (instrument) != nullptr;
     m.addItem (1, ours ? TRANS ("Edit sound...")
-                       : instrument != nullptr ? TRANS ("Open instrument") + " (" + instrument->getName() + (missing ? ", " + TRANS ("not installed here") + ")" : ")")
+                       : instrument != nullptr ? TRANS ("Open instrument") + " (" + instrument->getName() + (missing ? ", " + unavailable + ")" : ")")
                                                : (song::isAudioChannel (*track) ? TRANS ("Audio channel (no instrument)") : TRANS ("No instrument")),
                instrument != nullptr && ! missing);
 

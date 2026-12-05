@@ -30,6 +30,7 @@ public:
 
     /** The window's close button: asks to save changes first. */
     void requestQuit();
+    void showRecovery();
 
     /** Your settings (in the data folder). */
     juce::PropertiesFile& getSettings()        { return *userSettings; }
@@ -63,8 +64,8 @@ private:
     void saveAsTemplate();
     void importFlTemplate();
     juce::File defaultTemplate() const;
-    void openSong();
-    void openSongFile (const juce::File&);
+    void openSong (bool safeMode = false);
+    void openSongFile (const juce::File&, bool safeMode = false);
     void saveSong (bool saveAs, std::function<void (bool saved)> then = {});
     void writeSong (const juce::File&, std::function<void (bool saved)> then);
     void askToSaveChanges (std::function<void()> proceed);
