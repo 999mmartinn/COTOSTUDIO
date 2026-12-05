@@ -24,11 +24,14 @@ juce::File newBackupFile (const juce::File& folder, const juce::String& songTitl
     if (name.isEmpty())
         name = "Untitled";
 
-    return folder.getChildFile (name + " (backup " + stamp (juce::Time::getCurrentTime()) + ")" + appdata::songExtension);
+    return folder.getNonexistentChildFile (name + " (backup " + stamp (juce::Time::getCurrentTime()) + ")", appdata::songExtension, true);
 }
 
-static juce::Array<juce::File> backupsIn (const juce::File& folder)
+juce::Array<juce::File> candidates (const juce::File& folder)
 {
+    if (folder == juce::File())
+        return {};
+
     auto files = folder.findChildFiles (juce::File::findFiles, false, appdata::songWildcards);
     std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
                { return a.getLastModificationTime() > b.getLastModificationTime(); });
@@ -39,7 +42,7 @@ std::map<juce::String, juce::String> knownAudio (const juce::File& folder)
 {
     std::map<juce::String, juce::String> known;
 
-    for (auto& f : backupsIn (folder))
+    for (auto& f : candidates (folder))
         for (auto& [path, hash] : project::readAudioList (f))
             if (folder.getChildFile (path).existsAsFile())
                 known.emplace (path, hash);
@@ -47,14 +50,49 @@ std::map<juce::String, juce::String> knownAudio (const juce::File& folder)
     return known;
 }
 
+juce::File latestValid (const juce::File& folder)
+{
+    for (const auto& f : candidates (folder))
+        if (project::isValidRecoveryArchive (f))
+            return f;
+
+    return {};
+}
+
 void prune (const juce::File& folder, int keep)
 {
-    auto files = backupsIn (folder);
+    auto files = candidates (folder);
+    if (files.size() <= keep)
+        return;
 
-    for (int i = keep; i < files.size(); ++i)
-        files.getReference (i).deleteFile();
+    // A truncated archive cannot displace a readable backup from the retention window.
+    // If any retained archive is unreadable its media references are unknown.
+    int valid = 0, incomplete = 0;
+    const int limit = juce::jmax (1, keep);
+    bool allReadable = true;
+    for (const auto& f : files)
+    {
+        if (project::isValidRecoveryArchive (f, true))
+        {
+            if (++valid > limit)
+                f.deleteFile();
+        }
+        else if (project::isValidRecoveryArchive (f))
+        {
+            // Incomplete media should not evict a complete backup.
+            if (++incomplete > limit)
+                f.deleteFile();
+        }
+        else
+        {
+            allReadable = false;
+        }
+    }
 
-    files.removeRange (keep, files.size());
+    if (! allReadable)
+        return;
+
+    files = candidates (folder);
 
     // Audio that none of the kept backups uses goes too.
     std::set<juce::String> used;
@@ -80,7 +118,9 @@ void pruneOldUnsaved (int days)
 
         bool recent = false;
 
-        for (auto& f : backupsIn (folder))
+        auto files = candidates (folder);
+        files.addArray (candidates (folder.getChildFile ("Recovery")));
+        for (auto& f : files)
             recent = recent || f.getLastModificationTime() > limit;
 
         if (! recent)
@@ -99,7 +139,7 @@ juce::Array<Entry> list (const juce::File& currentFolder)
 {
     juce::Array<Entry> result;
 
-    for (auto& f : backupsIn (currentFolder))
+    for (auto& f : candidates (currentFolder))
         result.add (entryFor (f, true));
 
     // Never-saved songs: their folders, and loose files from before 1.8.
@@ -109,7 +149,7 @@ juce::Array<Entry> list (const juce::File& currentFolder)
 
     for (auto& folder : folders)
         if (folder != currentFolder)
-            for (auto& f : backupsIn (folder))
+            for (auto& f : candidates (folder))
                 others.add (entryFor (f, false));
 
     std::sort (others.begin(), others.end(), [] (const Entry& a, const Entry& b) { return a.when > b.when; });

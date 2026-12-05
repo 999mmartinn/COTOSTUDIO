@@ -10,4 +10,8 @@ namespace hardlink
     {
         return CreateHardLinkW (newPath, existingPath, nullptr) != FALSE;
     }
+    bool publish (const wchar_t* stagedPath, const wchar_t* destinationPath)
+    {
+        return MoveFileExW (stagedPath, destinationPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
 }

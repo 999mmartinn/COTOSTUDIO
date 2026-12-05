@@ -13,6 +13,7 @@
 #include "ReverbPlugin.h"
 #include "AppData.h"
 #include "Recorder.h"
+#include "Recovery.h"
 #include "Theme.h"
 #include "BinaryData.h"
 #include "FlpImportDialog.h"
@@ -264,6 +265,7 @@ public:
 
     void shutdown() override
     {
+        recovery::beginShutdown();
         migrationWindow.reset();
         selfTest.reset();
         mainWindow.reset();
@@ -279,6 +281,7 @@ public:
         for (auto& folder : appdata::cacheFolder().findChildFiles (juce::File::findDirectories, false, "Audio*"))
             AssetStore::retryPendingDeletes (folder);
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        recovery::finish();
         theme::look().releaseCachedImages();
         juce::LocalisedStrings::setCurrentMappings (nullptr);
     }
@@ -430,8 +433,10 @@ private:
             juce::Logger::setCurrentLogger (fileLogger.get());
         }
        #endif
+        recovery::start();
         createEngine();
         mainWindow = std::make_unique<MainWindow> (*engine);
+        recovery::showPending (*mainWindow->getContentComponent());
     }
 };
 

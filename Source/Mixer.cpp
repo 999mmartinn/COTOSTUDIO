@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "Mixer.h"
 #include "FileDialogs.h"
 #include "Look.h"
@@ -27,7 +28,17 @@ namespace chains
 
         for (auto* p : getInsertEffects (insert))
         {
-            p->flushPluginStateToValueTree();   // (a VST's own settings, as they are now)
+            auto* external = dynamic_cast<te::ExternalPlugin*> (p);
+            if (external != nullptr)
+            {
+                recovery::Operation capture ("Capture plugin state", &external->desc);
+                p->flushPluginStateToValueTree();
+                capture.complete();
+            }
+            else
+            {
+                p->flushPluginStateToValueTree();
+            }
             auto copy = p->state.createCopy();
             copy.removeProperty (te::IDs::id, nullptr);
             chain.appendChild (copy, nullptr);

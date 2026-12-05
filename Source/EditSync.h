@@ -142,6 +142,7 @@ public:
 
     /** Flushes plugin states and returns a copy of the shared state. */
     juce::ValueTree createSnapshot();
+    juce::ValueTree copyPersistableState() const;
 
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload

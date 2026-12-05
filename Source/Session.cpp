@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "Session.h"
 #include "Backups.h"
 #include "SongModel.h"
@@ -2448,8 +2449,10 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
                 if (child.hasType (song::ids::SONGMODEL))
                     child.setProperty (song::ids::title, title, nullptr);
 
+            recovery::Operation opening ("Load project", nullptr, file);
             const auto error = self.replaceSong (te::loadEditFromState (self.engine, state),
                                                  "opened \"" + title + "\"");
+            opening.complete (error.isEmpty());
 
             if (error.isEmpty())
             {
@@ -2467,7 +2470,7 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
 }
 
 void Session::saveProject (const juce::File& file, bool includeAudio, std::function<void (project::SaveResult)> onDone,
-                           bool asBackup)
+                           bool asBackup, bool checkpoint, bool preserveBackups)
 {
     if (edit == nullptr || editSync == nullptr)
     {
@@ -2477,7 +2480,7 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         return;
     }
 
-    auto song = editSync->createSnapshot();   // also writes the plugins' current settings into it
+    auto song = checkpoint ? editSync->copyPersistableState() : editSync->createSnapshot();
     const auto songHash = editSync->computeContentHash();   // what "unsaved changes" compares with
     // Every audio file with the name the song gives it (for readable file names in the project folder).
     std::vector<project::AudioFile> audio;
@@ -2486,22 +2489,28 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         audio.push_back ({ hash, song::getAssetName (*edit, hash), song::isTakeAsset (*edit, hash) });
 
     ++fileJobsRunning;
+    if (asBackup)
+        ++backupJobsRunning;
     juce::WeakReference<Session> weak (this);
 
-    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash, asBackup]
+    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash, asBackup, checkpoint, preserveBackups]
     {
         const auto folder = file.getParentDirectory();
         auto result = asBackup ? project::save (file, song, assets, audio, true, by, backups::knownAudio (folder), false)
                                : project::save (file, song, assets, audio, includeAudio, by);
         result.songHash = songHash;
 
-        if (asBackup && result.ok())
-            backups::prune (folder);
+        if (asBackup && ! preserveBackups && result.ok())
+            backups::prune (folder, checkpoint ? 4 : backups::keepPerSong);
 
-        juce::MessageManager::callAsync ([weak, result, onDone]
+        juce::MessageManager::callAsync ([weak, result, onDone, asBackup]
         {
             if (weak != nullptr)
+            {
                 --weak->fileJobsRunning;
+                if (asBackup)
+                    --weak->backupJobsRunning;
+            }
 
             onDone (result);
         });

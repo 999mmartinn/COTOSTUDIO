@@ -32,6 +32,9 @@ namespace backups
     /** The audio the folder's backups already hold (path -> fingerprint, from their lists). */
     std::map<juce::String, juce::String> knownAudio (const juce::File& folder);
 
+    juce::Array<juce::File> candidates (const juce::File& folder);
+    juce::File latestValid (const juce::File& folder);
+
     /** Keeps the newest backups in a folder and deletes the audio none of the rest uses.
         (Disk only: fine on a background thread.) */
     void prune (const juce::File& folder, int keep = keepPerSong);

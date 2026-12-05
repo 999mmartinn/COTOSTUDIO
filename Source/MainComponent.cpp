@@ -1,3 +1,4 @@
+#include "Recovery.h"
 #include "MainComponent.h"
 #include "FileDialogs.h"
 #include "Backups.h"
@@ -768,6 +769,10 @@ MainComponent::MainComponent (te::Engine& e)
     session.onEditReplaced = [this]
     {
         watchEdit();
+        songStartedAt = juce::Time::getCurrentTime();
+        lastCheckpointHash = 0;
+        lastCheckpointAttempt = 0;
+        ++recoveryGeneration;
 
         // A song from somewhere else (joining, or the host switched songs) isn't the
         // file this PC was saving to; a fresh copy of the same song (resync) still is.
@@ -780,6 +785,11 @@ MainComponent::MainComponent (te::Engine& e)
             dirty = false;
         }
 
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->updateRecoveryProject();
+        });
         triggerAsyncUpdate();
     };
 
@@ -933,7 +943,8 @@ MainComponent::MainComponent (te::Engine& e)
     // Automatic backups (Settings): how often; old ones of never-saved songs go (in the background).
     backupMinutes = juce::jlimit (0, 10, prefs->getIntValue ("backupMinutes", 2));
     theme::setAnimations (prefs->getBoolValue ("animations", true));   // (Settings: the short fades of menus and buttons)
-    juce::Thread::launch ([] { backups::pruneOldUnsaved(); });
+    if (! recovery::hasPending())
+        juce::Thread::launch ([] { backups::pruneOldUnsaved(); });
 
     state.ghostNotes = prefs->getBoolValue ("ghostNotes", true);
     state.laneProperty = (song::NoteProperty) juce::jlimit (0, 3, prefs->getIntValue ("noteLane", 0));
@@ -1062,6 +1073,11 @@ MainComponent::MainComponent (te::Engine& e)
     setWantsKeyboardFocus (true);
 
     // Space (and the other shortcuts) work while a plugin's window has the keyboard.
+    pluginwindows::beforeExternalEditor = [this] (te::Edit& edit)
+    {
+        if (&edit == session.getEdit())
+            checkpoint();
+    };
     pluginwindows::forwardKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
 
     // Two copies on one PC (testing alone) each get their own folder of audio
@@ -1150,12 +1166,14 @@ MainComponent::MainComponent (te::Engine& e)
                 + TRANS ("first time? Settings (gear, top right) > Find my plugins, so your VST3 and VST2 plugins can be used"));
     setSize (1600, 940);
     refreshLater.callback = [this] { refresh(); };
+    updateRecoveryProject();
     startTimerHz (5);
 }
 
 MainComponent::~MainComponent()
 {
     pluginwindows::forwardKey = nullptr;
+    pluginwindows::beforeExternalEditor = nullptr;
     bottomTabs.getTabbedButtonBar().removeChangeListener (&tabWatcher);
     stopTimer();
     refreshLater.stopTimer();
@@ -1835,7 +1853,13 @@ void MainComponent::timerCallback()
         }
     }
 
-    // A backup every 3 minutes while there are changes.
+    if (backupMinutes > 0 && ++ticksSinceCheckpoint >= 5 * 45)
+    {
+        ticksSinceCheckpoint = 0;
+        checkpoint();
+    }
+
+    // Keep the configured cadence for complete snapshots, which call plugins.
     if (backupMinutes > 0 && ++ticksSinceAutosave >= 5 * 60 * backupMinutes)
     {
         ticksSinceAutosave = 0;
@@ -2566,6 +2590,8 @@ void MainComponent::showFileMenu()
     m.addItem (item (6, TRANS ("Export audio (WAV, FLAC, MP3)..."), ! exporter.isRunning(), "Ctrl+R"));
     m.addSeparator();
     m.addItem (5, TRANS ("Backups (open one, back up now)..."), canReplace);
+    if (recovery::hasPending())
+        m.addItem (35, TRANS ("Project recovery..."));
     m.addItem (7, currentFile != juce::File() ? TRANS ("Show this project's folder") : TRANS ("Show the Projects folder"));
 
     juce::PopupMenu data;
@@ -2599,6 +2625,7 @@ void MainComponent::showFileMenu()
 
         if (r == 30)       saveAsTemplate();
         else if (r == 34)  importFlTemplate();
+        else if (r == 35)  recovery::showPending (*this);
         else if (r == 32)  newEmptySong();
         else if (r == 33)  { appdata::templatesFolder().createDirectory(); appdata::templatesFolder().startAsProcess(); }
         else if (r == 1)   newSong();
@@ -2984,6 +3011,7 @@ void MainComponent::openSongFile (const juce::File& file)
         }
 
         self.currentFile = appdata::isBackup (file) ? juce::File() : file;   // backups: Save asks for a name
+        self.updateRecoveryProject();
         self.savedHash = self.lastAutosaveHash = self.currentHash();
         self.dirty = false;
         self.state.viewedPattern = self.state.selectedChannel = self.state.placeAudioChannel = self.state.selectedInsert = {};
@@ -3000,7 +3028,7 @@ void MainComponent::openSongFile (const juce::File& file)
 
 void MainComponent::saveSong (bool saveAs, std::function<void (bool)> then)
 {
-    if (session.isBusyWithFile())
+    if (session.isBusyWithManualFile())
     {
         appendLog (TRANS ("Still busy saving or opening the last song..."));
 
@@ -3092,6 +3120,7 @@ void MainComponent::writeSong (const juce::File& file, std::function<void (bool)
         }
 
         self.currentFile = file;
+        self.updateRecoveryProject();
         self.savedHash = result.songHash;
         self.dirty = self.currentHash() != self.savedHash;   // changes made while it was saving stay unsaved
         self.recentFiles.addFile (file);
@@ -3111,6 +3140,47 @@ void MainComponent::writeSong (const juce::File& file, std::function<void (bool)
     });
 }
 
+juce::File MainComponent::checkpointFolder() const
+{
+    return autosaveFolder().getChildFile ("Recovery");
+}
+
+void MainComponent::updateRecoveryProject()
+{
+    const auto recordings = appdata::getRoot().getChildFile ("Recordings")
+                              .getChildFile (session.getAssetStore().getFolder().getFileName());
+    recovery::setProject (session.getSongTitle(), currentFile, autosaveFolder(), checkpointFolder(), recordings);
+}
+
+void MainComponent::checkpoint()
+{
+    if (backupMinutes == 0 || state.getEdit() == nullptr || session.isBusyWithFile() || session.isRecording())
+        return;
+
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (lastCheckpointAttempt != 0 && now - lastCheckpointAttempt < 15000.0)
+        return;
+
+    const auto hash = currentHash();
+    if (hash == savedHash || hash == lastAutosaveHash || hash == lastCheckpointHash)
+        return;
+
+    updateRecoveryProject();
+    lastCheckpointAttempt = now;
+    const auto file = backups::newBackupFile (checkpointFolder(), session.getSongTitle());
+    session.saveProject (file, true, [safe = juce::Component::SafePointer<MainComponent> (this),
+                                    generation = recoveryGeneration] (project::SaveResult result)
+    {
+        if (safe == nullptr || safe->recoveryGeneration != generation)
+            return;
+
+        if (result.ok())
+            safe->lastCheckpointHash = result.songHash;
+        else
+            safe->appendLog (TRANS ("Recovery checkpoint failed") + " · " + result.error);
+    }, true, true, recovery::hasPending());
+}
+
 void MainComponent::autosave (bool byHand)
 {
     auto* edit = state.getEdit();
@@ -3123,14 +3193,6 @@ void MainComponent::autosave (bool byHand)
         return;
     }
 
-    // Another song (new, opened, or a fresh copy from the host): its backups start a new folder.
-    if (edit != backedUpEdit)
-    {
-        backedUpEdit = edit;
-        songStartedAt = juce::Time::getCurrentTime();
-        lastAutosaveHash = 0;
-    }
-
     const auto hash = currentHash();
 
     if (hash == lastAutosaveHash || (hash == savedHash && ! byHand))
@@ -3141,6 +3203,7 @@ void MainComponent::autosave (bool byHand)
         return;   // nothing new since the last save / backup
     }
 
+    updateRecoveryProject();
     auto folder = autosaveFolder();
     folder.createDirectory();
     const auto file = backups::newBackupFile (folder, session.getSongTitle());
@@ -3162,7 +3225,7 @@ void MainComponent::autosave (bool byHand)
 
         if (byHand)
             safe->appendLog (TRANS ("Backed up: {FILE}").replace ("{FILE}", file.getFileName()));
-    }, true);
+    }, true, false, recovery::hasPending());
 }
 
 void MainComponent::showBackups()
@@ -3420,6 +3483,7 @@ void MainComponent::showPluginScanner()
                 settings()->setValue ("lastPluginScanPath_VST", paths.toString());
             }
 
+    recovery::noteScannerOpened();
     auto* scanner = new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList, deadMansPedal,
                                                    settings(), true);
     scanner->setSize (700, 500);

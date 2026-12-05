@@ -12,6 +12,11 @@ static juce::InputStream* streamOf (const juce::String& text)
 
 static juce::String readEntry (juce::ZipFile& zip, const juce::String& name);
 
+static juce::String checksum (const juce::String& text)
+{
+    return juce::SHA256 (text.toRawUTF8(), text.getNumBytesAsUTF8()).toHexString();
+}
+
 std::map<juce::String, juce::String> readAudioList (const juce::File& songFile)
 {
     std::map<juce::String, juce::String> list;
@@ -31,11 +36,11 @@ std::map<juce::String, juce::String> readAudioList (const juce::File& songFile)
 /** Puts the song's audio into Audio\ and Takes\ next to the song file; returns the list for audio.xml. */
 static std::unique_ptr<juce::XmlElement> writeAudioFolder (const juce::File& target, const AssetStore& assets,
                                                             const std::vector<AudioFile>& audio, SaveResult& result,
-                                                            const std::map<juce::String, juce::String>& alreadyThere, bool tidy)
+                                                            const std::map<juce::String, juce::String>& lastSave,
+                                                            const std::map<juce::String, juce::String>& alreadyThere)
 {
     auto list = std::make_unique<juce::XmlElement> ("AUDIO");
     const auto folder = target.getParentDirectory();
-    const auto lastSave = readAudioList (target);   // what the last save put there
     auto before = lastSave;
     before.insert (alreadyThere.begin(), alreadyThere.end());
     std::set<juce::String> used;
@@ -102,12 +107,6 @@ static std::unique_ptr<juce::XmlElement> writeAudioFolder (const juce::File& tar
         e->setAttribute ("name", a.name);
     }
 
-    // Files an earlier save put there that the song doesn't use any more: to the recycle bin.
-    if (tidy)
-        for (auto& [path, hash] : lastSave)
-            if (used.count (path) == 0)
-                folder.getChildFile (path).moveToTrash();
-
     return list;
 }
 
@@ -134,24 +133,31 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
     info.setAttribute ("savedAt", now.toISO8601 (true));
     info.setAttribute ("withAudio", includeAudio);
 
-    zip.addEntry (streamOf (info.toString()), 9, "info.xml", now);
-    zip.addEntry (streamOf (song.toXmlString()), 9, "song.xml", now);
+    const auto songXml = song.toXmlString();
+    info.setAttribute ("songChecksum", checksum (songXml));
+    zip.addEntry (streamOf (songXml), 9, "song.xml", now);
 
+    const auto lastSave = includeAudio ? readAudioList (target) : std::map<juce::String, juce::String>();
     if (includeAudio)
     {
         target.getParentDirectory().createDirectory();
-        auto list = writeAudioFolder (target, assets, audio, result, alreadyThere, tidy);
+        auto list = writeAudioFolder (target, assets, audio, result, lastSave, alreadyThere);
 
         if (! result.ok())
             return result;
 
-        zip.addEntry (streamOf (list->toString()), 9, "audio.xml", now);
+        const auto audioXml = list->toString();
+        info.setAttribute ("audioChecksum", checksum (audioXml));
+        info.setAttribute ("audioMissing", result.audioMissing);
+        zip.addEntry (streamOf (audioXml), 9, "audio.xml", now);
     }
+
+    zip.addEntry (streamOf (info.toString()), 9, "info.xml", now);
 
     // Write next to the target, then swap: a failed save never damages the old file.
     target.getParentDirectory().createDirectory();
-    auto temp = target.getSiblingFile (target.getFileNameWithoutExtension() + ".saving.tmp");
-    temp.deleteFile();
+    juce::TemporaryFile temporary (target.withFileExtension (".tmp"));
+    const auto& temp = temporary.getFile();
 
     {
         juce::FileOutputStream out (temp);
@@ -165,8 +171,6 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
         if (! zip.writeToStream (out, nullptr))
         {
             result.error = "Writing the song file failed (is the disk full?)";
-            out.flush();
-            temp.deleteFile();
             return result;
         }
 
@@ -175,18 +179,30 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
         if (out.getStatus().failed())
         {
             result.error = "Writing the song file failed: " + out.getStatus().getErrorMessage();
-            temp.deleteFile();
             return result;
         }
     }
 
-    if (! temp.moveFileTo (target))
+    if (! isValidRecoveryArchive (temp))
     {
-        temp.deleteFile();
+        result.error = "The new song file did not pass validation";
+        return result;
+    }
+
+    if (! appdata::publishFile (temp, target))
+    {
         result.error = "Can't replace " + target.getFullPathName() + " (is it open somewhere else?)";
         return result;
     }
 
+    // Previous media becomes eligible for cleanup only after the new archive is published.
+    if (includeAudio && tidy && ! lastSave.empty())
+    {
+        const auto kept = readAudioList (target);
+        for (auto& [path, hash] : lastSave)
+            if (kept.count (path) == 0)
+                target.getParentDirectory().getChildFile (path).moveToTrash();
+    }
     result.bytes = target.getSize();
     return result;
 }
@@ -198,6 +214,84 @@ static juce::String readEntry (juce::ZipFile& zip, const juce::String& name)
         if (std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*entry) })
             return in->readEntireStreamAsString();
 
+    return {};
+}
+
+bool isValidRecoveryArchive (const juce::File& file, bool requireCompleteAudio)
+{
+    if (! file.existsAsFile())
+        return false;
+
+    juce::ZipFile zip (file);
+    const auto songXml = readEntry (zip, "song.xml");
+    const auto song = juce::parseXML (songXml);
+    if (song == nullptr || ! song->hasTagName ("EDIT"))
+        return false;
+
+    const auto info = juce::parseXML (readEntry (zip, "info.xml"));
+    if (zip.getEntry ("info.xml") != nullptr && info == nullptr)
+        return false;
+    if (info != nullptr)
+    {
+        if (info->getIntAttribute ("format", 1) > formatVersion
+            || (requireCompleteAudio && info->getIntAttribute ("audioMissing") > 0))
+            return false;
+        if (info->hasAttribute ("songChecksum") && info->getStringAttribute ("songChecksum") != checksum (songXml))
+            return false;
+    }
+
+    const auto audioXml = readEntry (zip, "audio.xml");
+    if (zip.getEntry ("audio.xml") != nullptr || (info != nullptr && info->hasAttribute ("audioChecksum")))
+    {
+        const auto audio = juce::parseXML (audioXml);
+        if (audio == nullptr || ! audio->hasTagName ("AUDIO"))
+            return false;
+        if (info != nullptr && info->hasAttribute ("audioChecksum") && info->getStringAttribute ("audioChecksum") != checksum (audioXml))
+            return false;
+    }
+
+    return true;
+}
+
+juce::String copyForRecovery (const juce::File& source, const juce::File& destination, juce::File& copy)
+{
+    if (! isValidRecoveryArchive (source) || ! destination.createDirectory())
+        return TRANS ("The backup is unreadable or the project folder is unavailable.");
+
+    const auto name = source.getFileNameWithoutExtension().upToFirstOccurrenceOf (" (backup ", false, false);
+    const auto target = destination.getChildFile (name + " (recovered "
+                                                  + juce::Uuid().toString().substring (0, 8) + ")");
+    juce::TemporaryFile staging (target);
+    const auto root = staging.getFile();
+    if (! root.createDirectory())
+        return TRANS ("Could not create the recovery copy.");
+
+    const auto originalFolder = source.getParentDirectory();
+
+    for (const auto& [relative, hash] : readAudioList (source))
+    {
+        // The manifest may come from an older or damaged file. Accept only the
+        // direct Audio/Takes children produced by the project writer.
+        const auto group = relative.upToFirstOccurrenceOf ("/", false, false);
+        const auto leaf = relative.fromFirstOccurrenceOf ("/", false, false);
+        if ((group != "Audio" && group != "Takes") || leaf.isEmpty()
+            || leaf.containsAnyOf ("/\\:") || leaf == "." || leaf == "..")
+            return TRANS ("The backup has an invalid audio path.");
+
+        const auto output = root.getChildFile (relative);
+        if (! output.getParentDirectory().createDirectory()
+            || ! originalFolder.getChildFile (relative).copyFileTo (output)
+            || AssetStore::fingerprint (output) != hash)
+            return TRANS ("Could not verify backup audio") + " · " + relative;
+    }
+
+    const auto filename = name + source.getFileExtension();
+    const auto archive = root.getChildFile (filename);
+    if (! source.copyFileTo (archive) || ! isValidRecoveryArchive (archive) || target.exists()
+        || ! root.moveFileTo (target))
+        return TRANS ("Could not publish the recovery copy.");
+
+    copy = target.getChildFile (filename);
     return {};
 }
 

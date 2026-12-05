@@ -4,6 +4,8 @@
  #include "HardLinkWin.h"
 #else
  #include <unistd.h>
+ #include <fcntl.h>
+ #include <cstdio>
 #endif
 
 namespace appdata
@@ -149,9 +151,31 @@ juce::File projectSongFile (const juce::File& chosen)
 
 bool isBackup (const juce::File& songFile)
 {
-    // <project>\Backups\x, <data>\Backups\x, or <data>\Backups\<song> (started ...)\x
-    return songFile.getParentDirectory().getFileName() == "Backups"
-        || songFile.getParentDirectory().getParentDirectory() == backupsFolder();
+    // Recovery checkpoints are stored under the song's normal backup folder.
+    const auto parent = songFile.getParentDirectory();
+    const auto folder = parent.getFileName() == "Recovery" ? parent.getParentDirectory() : parent;
+    return folder.getFileName() == "Backups" || folder.getParentDirectory() == backupsFolder();
+}
+
+bool publishFile (const juce::File& staged, const juce::File& target)
+{
+    jassert (staged.getParentDirectory() == target.getParentDirectory());
+   #if JUCE_WINDOWS
+    return hardlink::publish (staged.getFullPathName().toWideCharPointer(), target.getFullPathName().toWideCharPointer());
+   #else
+    if (std::rename (staged.getFullPathName().toRawUTF8(), target.getFullPathName().toRawUTF8()) != 0)
+        return false;
+
+    const auto directory = target.getParentDirectory().getFullPathName();
+    const int fd = ::open (directory.toRawUTF8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0)
+    {
+        if (::fsync (fd) != 0)
+            juce::Logger::writeToLog ("Could not sync project directory: " + directory);
+        ::close (fd);
+    }
+    return true;
+   #endif
 }
 
 bool linkOrCopy (const juce::File& source, const juce::File& target)

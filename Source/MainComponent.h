@@ -74,7 +74,13 @@ private:
     /** File > "Backups...": every backup, to open one. */
     void showBackups();
     int backupMinutes = 2;                     // 0 = off (Settings > Automatic backups)
-    te::Edit* backedUpEdit = nullptr;          // the song the backups are for (a new one starts a new folder)
+    void updateRecoveryProject();
+    void checkpoint();
+    juce::File checkpointFolder() const;
+    juce::int64 lastCheckpointHash = 0;
+    double lastCheckpointAttempt = 0;
+    unsigned int recoveryGeneration = 0;
+    int ticksSinceCheckpoint = 0;
     juce::Time songStartedAt;
     /** Browser > Audio > "Delete unused takes...": takes with no clip, out of the song and off this PC (asks first). */
     void deleteUnusedTakes();
