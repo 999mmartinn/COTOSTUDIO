@@ -50,8 +50,8 @@ jobs:
         shell: bash
         run: cmake --build --preset linux-debug --parallel 2 2>&1 | tee build.log
 
-      - name: Run Linux plugin, recovery and safe-mode tests
-        timeout-minutes: 8
+      - name: Run Linux plugin, recovery, safe-mode and watchdog tests
+        timeout-minutes: 9
         shell: bash
         run: |
           {
@@ -83,7 +83,13 @@ jobs:
               2>&1 | tee "safe-mode-$format.txt"
             grep -Fxq '1 passed, 0 failed, 0 skipped' "safe-mode-$format.txt"
           done
-          echo 'VST2, recovery and safe-mode results: 4 passed, 0 failed, 0 skipped.' >> "$GITHUB_STEP_SUMMARY"
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            timeout --kill-after=5s 90 "$exe" --selftest '--only=Watchdog:' 2>&1 | tee watchdog-selftest.txt
+          grep -Fxq '2 passed, 0 failed, 0 skipped' watchdog-selftest.txt
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            timeout --kill-after=5s 90 "$exe" --selftest '--only=Recovery: abandoned' 2>&1 | tee sweep-selftest.txt
+          grep -Fxq '1 passed, 0 failed, 0 skipped' sweep-selftest.txt
+          echo 'VST2, recovery, safe-mode, watchdog and cleanup results: 7 passed, 0 failed, 0 skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Preserve Linux failure logs
         if: failure()
@@ -95,6 +101,8 @@ jobs:
             build.log
             selftest.txt
             recovery-selftest.txt
+            watchdog-selftest.txt
+            sweep-selftest.txt
             safe-mode-*.txt
           retention-days: 7
 

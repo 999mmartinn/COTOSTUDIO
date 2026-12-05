@@ -75,6 +75,7 @@ juce_generate_juce_header(COTOSTUDIO)
 target_sources(COTOSTUDIO PRIVATE
     Source/Main.cpp
     Source/Recovery.cpp
+    Source/Watchdog.cpp
     Source/EditSync.cpp
     Source/Session.cpp
     Source/MainComponent.cpp

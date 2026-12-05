@@ -3,6 +3,8 @@
 //   SyncTest --selftest [--plugin=<path to a VST3 effect>] [--dump=<dir>]
 
 #include "SelfTest.h"
+#include "Recovery.h"
+#include "Watchdog.h"
 #include "Bouncer.h"
 #include "Backups.h"
 #include <iostream>
@@ -320,6 +322,11 @@ private:
     std::vector<Step> steps;
     size_t current = 0;
     bool actionRun = false;
+    // Longest time between two ticks of this timer: how long the message thread was busy in one go.
+    // Evidence for the watchdog threshold (the Watchdog steps sleep on purpose and are left out).
+    juce::uint32 lastTick = 0;
+    int worstGapMs = 0;
+    juce::String worstGapStep;
     juce::uint32 stepStart = 0;
     int passed = 0, failed = 0, skipped = 0;
     juce::StringArray failures;
@@ -6042,6 +6049,136 @@ private:
                 return intact && independent && keptFullAndLatestPartial;
             } });
 
+        steps.push_back ({ "Watchdog: responsive, possible stall, recovery and suspended sampling", {},
+            []
+            {
+                using recovery::Watchdog;
+                using namespace std::chrono_literals;
+                const auto started = Watchdog::Clock::time_point {};
+                const auto at = [started] (Watchdog::Duration elapsed) { return started + elapsed; };
+                Watchdog::Monitor monitor (started, 1500ms, 1000ms, 750ms);
+                for (std::uint64_t beat = 1; beat <= 2400; ++beat)
+                    if (monitor.sample (at (250ms * static_cast<int> (beat)), beat))
+                        return false;
+
+                auto now = at (600000ms);
+                const auto wake = [&] (Watchdog::Duration gap, std::uint64_t beat = 2400)
+                {
+                    now += gap;
+                    return monitor.sample (now, beat);
+                };
+
+                // Near the threshold, then a long scheduling gap (as on suspend).
+                if (wake (500ms) || wake (500ms) || wake (500ms, 2401)
+                    || wake (500ms, 2401) || wake (30000ms, 2401)
+                    || wake (500ms, 2401) || wake (500ms, 2401))
+                    return false;
+
+                const auto suspected = wake (500ms, 2401);
+                if (! suspected || ! suspected->first || suspected->recovered || suspected->duration != 1500ms
+                    || wake (500ms, 2401) || wake (30000ms, 2401))
+                    return false;
+
+                const auto ongoing = wake (500ms, 2401);
+                if (! ongoing || ongoing->first || ongoing->recovered || ongoing->duration != 2500ms)
+                    return false;
+
+                const auto recovered = wake (500ms, 2402);
+                return recovered && recovered->recovered && ! recovered->first && recovered->duration == 3000ms
+                       && ! wake (500ms, 2403);
+            } });
+
+        steps.push_back ({ "Watchdog: a real worker reports a stall and its recovery, and stops cleanly", {},
+            []
+            {
+                using recovery::Watchdog;
+                using namespace std::chrono_literals;
+                std::mutex mutex;
+                std::vector<Watchdog::Report> reports;
+                Watchdog watchdog ([&] (Watchdog::Report report)
+                                   {
+                                       std::lock_guard lock (mutex);
+                                       reports.push_back (report);
+                                       return true;
+                                   },
+                                   { 100ms, 600ms, 400ms });
+
+                const auto count = [&] { std::lock_guard lock (mutex); return reports.size(); };
+
+                // A responsive interface (a pulse every 100 ms) must stay silent.
+                for (int i = 0; i < 20; ++i)
+                {
+                    watchdog.pulse();
+                    juce::Thread::sleep (100);
+                }
+
+                if (count() != 0)
+                    return false;
+
+                // Then a stall: no pulses until the worker reports it.
+                const auto waitFor = [] (const std::function<bool()>& done)
+                {
+                    for (int i = 0; i < 200 && ! done(); ++i)
+                        juce::Thread::sleep (50);
+                    return done();
+                };
+
+                if (! waitFor ([&] { return count() >= 2; }))
+                    return false;
+
+                watchdog.pulse();   // the interface answers again
+                if (! waitFor ([&]
+                               {
+                                   std::lock_guard lock (mutex);
+                                   return reports.back().recovered;
+                               }))
+                    return false;
+
+                watchdog.stop();
+                watchdog.stop();   // stopping twice is harmless
+
+                std::lock_guard lock (mutex);
+                return reports.front().first && ! reports.front().recovered
+                       && reports.front().duration >= 600ms
+                       && ! reports.back().first && reports.back().recovered
+                       && watchdog.peakSilence() >= 600ms && ! watchdog.failedToPersist();
+            } });
+
+        steps.push_back ({ "Recovery: abandoned temporaries and orphan locks are swept, live ones are kept", {},
+            []
+            {
+                const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cotostudio-sweep-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
+                if (! folder.createDirectory())
+                    return false;
+
+                const auto make = [&] (const char* name) { auto f = folder.getChildFile (name); f.replaceWithText ("x"); return f; };
+                const auto staleTemporary = make ("old.json.tmp");
+                const auto freshTemporary = make ("new.json.tmp");
+                const auto marker = make ("live.json");
+                staleTemporary.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::hours (2));
+
+                recovery::sweepAbandonedFiles (folder, juce::RelativeTime::minutes (10));
+                bool ok = ! staleTemporary.exists() && freshTemporary.existsAsFile() && marker.existsAsFile();
+
+               #if JUCE_LINUX
+                const auto orphan = make ("orphan.lock");
+                const auto freshOrphan = make ("starting.lock");   // a session that is starting right now
+                const auto withMarker = make ("live.lock");
+                orphan.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::hours (2));
+                const auto orphanReport = make ("gone.stall");
+                orphanReport.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::hours (2));
+                const auto liveReport = make ("live.stall");
+                // (A lock held by another process is checked with two real instances: fcntl locks
+                // never conflict inside one process, so this test cannot stand in for that.)
+                recovery::sweepAbandonedFiles (folder, juce::RelativeTime::minutes (10));
+                ok = ok && ! orphan.exists() && freshOrphan.existsAsFile() && withMarker.existsAsFile()
+                       && ! orphanReport.exists() && liveReport.existsAsFile();
+               #endif
+
+                folder.deleteRecursively();
+                return ok;
+            } });
+
         steps.push_back (safeModeRoundTrip ("VST2", vst2File));
         steps.push_back (safeModeRoundTrip ("VST3", pluginFile));
 
@@ -7508,6 +7645,7 @@ private:
         if (current >= steps.size())
         {
             stopTimer();
+            std::cout << "\nLongest message-thread gap: " << worstGapMs << " ms (" << worstGapStep << ")" << std::endl;
             std::cout << "\n" << passed << " passed, " << failed << " failed, " << skipped << " skipped" << std::endl;
 
             for (auto& f : failures)
@@ -7532,6 +7670,21 @@ private:
 
         auto& step = steps[current];
         auto now = juce::Time::getMillisecondCounter();
+
+        if (lastTick != 0 && ! step.name.startsWith ("Watchdog:"))
+        {
+            const auto gap = (int) (now - lastTick);
+            if (gap > worstGapMs)
+            {
+                worstGapMs = gap;
+                worstGapStep = step.name;
+            }
+
+            if (gap >= 1000)
+                std::cout << "    note: the message thread was busy for " << gap << " ms" << std::endl;
+        }
+
+        lastTick = now;
 
         if (! actionRun)
         {
