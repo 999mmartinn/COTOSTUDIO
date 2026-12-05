@@ -101,7 +101,8 @@ namespace
                 data->setProperty ("detected", now.toISO8601 (true));
             }
 
-            // The session log is a file logger guarded by its own lock, so writing here is safe.
+            // Safe from this thread: the current logger only changes before start() and after finish(), and
+            // finish() joins this worker first. Where no file logger exists the text goes to stderr.
             if (event.first)
                 juce::Logger::writeToLog ("Watchdog: no interface heartbeat for " + juce::String (event.duration.count() / 1000)
                                           + " s (suspected stall, operation running: "
@@ -146,10 +147,12 @@ namespace
 
     bool clearMarker (const juce::File& file)
     {
+        // The sidecar goes first: if the process dies in between, a marker without a sidecar is harmless,
+        // while a sidecar without a marker would stay forever.
+        stallFile (file).deleteFile();
         if (! file.deleteFile())
             return false;
 
-        stallFile (file).deleteFile();
        #if JUCE_LINUX
         file.withFileExtension (".lock").deleteFile();
        #endif
@@ -316,6 +319,10 @@ namespace
 
 void sweepAbandonedFiles (const juce::File& directory, juce::RelativeTime minimumTemporaryAge)
 {
+    // Precondition: no session of this process exists yet. fcntl locks belong to the process, so the
+    // lock probe below would succeed on, and then release, this process' own session lock.
+    jassert (session == nullptr);
+
     // Staged writes leave a *.tmp behind only when the process died between writing and
     // publishing. A live write takes milliseconds, so anything older than the limit is abandoned.
     const auto cutoff = juce::Time::getCurrentTime() - minimumTemporaryAge;
@@ -323,12 +330,19 @@ void sweepAbandonedFiles (const juce::File& directory, juce::RelativeTime minimu
         if (temporary.getLastModificationTime() < cutoff)
             temporary.deleteFile();
 
+    // A stall report whose marker is gone (the process died while clearing it) is never shown again.
+    for (const auto& report : directory.findChildFiles (juce::File::findFiles, false, "*.stall"))
+        if (! report.withFileExtension (".json").existsAsFile() && report.getLastModificationTime() < cutoff)
+            report.deleteFile();
+
    #if JUCE_LINUX
     // A lock file whose marker is gone can be re-created by a process that raced with clearMarker().
     // Delete it only if nobody holds it, so a live session is never touched.
     for (const auto& lockFile : directory.findChildFiles (juce::File::findFiles, false, "*.lock"))
     {
-        if (lockFile.withFileExtension (".json").existsAsFile())
+        // A lock without a marker is only abandoned once it is old: a session that is starting right now
+        // has created its lock a few microseconds before its marker.
+        if (lockFile.withFileExtension (".json").existsAsFile() || lockFile.getLastModificationTime() >= cutoff)
             continue;
 
         juce::InterProcessLock lock (lockFile.getFullPathName());
@@ -570,6 +584,10 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                      + " · " + juce::translate (action);
             if (plugin.isNotEmpty())
                 message += " (" + plugin + ")";
+
+            const auto operationStart = juce::Time::fromISO8601 (stallOperation.getProperty ("started", {}).toString());
+            if (operationStart.toMilliseconds() > 0)
+                message += " · " + operationStart.formatted ("%d/%m/%Y %H:%M:%S");
         }
     }
 

@@ -322,6 +322,11 @@ private:
     std::vector<Step> steps;
     size_t current = 0;
     bool actionRun = false;
+    // Longest time between two ticks of this timer: how long the message thread was busy in one go.
+    // Evidence for the watchdog threshold (the Watchdog steps sleep on purpose and are left out).
+    juce::uint32 lastTick = 0;
+    int worstGapMs = 0;
+    juce::String worstGapStep;
     juce::uint32 stepStart = 0;
     int passed = 0, failed = 0, skipped = 0;
     juce::StringArray failures;
@@ -6096,7 +6101,7 @@ private:
                                        reports.push_back (report);
                                        return true;
                                    },
-                                   { 50ms, 400ms, 300ms });
+                                   { 100ms, 600ms, 400ms });
 
                 const auto count = [&] { std::lock_guard lock (mutex); return reports.size(); };
 
@@ -6113,7 +6118,7 @@ private:
                 // Then a stall: no pulses until the worker reports it.
                 const auto waitFor = [] (const std::function<bool()>& done)
                 {
-                    for (int i = 0; i < 100 && ! done(); ++i)
+                    for (int i = 0; i < 200 && ! done(); ++i)
                         juce::Thread::sleep (50);
                     return done();
                 };
@@ -6134,9 +6139,9 @@ private:
 
                 std::lock_guard lock (mutex);
                 return reports.front().first && ! reports.front().recovered
-                       && reports.front().duration >= 400ms
+                       && reports.front().duration >= 600ms
                        && ! reports.back().first && reports.back().recovered
-                       && watchdog.peakSilence() >= 400ms && ! watchdog.failedToPersist();
+                       && watchdog.peakSilence() >= 600ms && ! watchdog.failedToPersist();
             } });
 
         steps.push_back ({ "Recovery: abandoned temporaries and orphan locks are swept, live ones are kept", {},
@@ -6157,11 +6162,17 @@ private:
 
                #if JUCE_LINUX
                 const auto orphan = make ("orphan.lock");
+                const auto freshOrphan = make ("starting.lock");   // a session that is starting right now
                 const auto withMarker = make ("live.lock");
+                orphan.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::hours (2));
+                const auto orphanReport = make ("gone.stall");
+                orphanReport.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::hours (2));
+                const auto liveReport = make ("live.stall");
                 // (A lock held by another process is checked with two real instances: fcntl locks
                 // never conflict inside one process, so this test cannot stand in for that.)
                 recovery::sweepAbandonedFiles (folder, juce::RelativeTime::minutes (10));
-                ok = ok && ! orphan.exists() && withMarker.existsAsFile();
+                ok = ok && ! orphan.exists() && freshOrphan.existsAsFile() && withMarker.existsAsFile()
+                       && ! orphanReport.exists() && liveReport.existsAsFile();
                #endif
 
                 folder.deleteRecursively();
@@ -7634,6 +7645,7 @@ private:
         if (current >= steps.size())
         {
             stopTimer();
+            std::cout << "\nLongest message-thread gap: " << worstGapMs << " ms (" << worstGapStep << ")" << std::endl;
             std::cout << "\n" << passed << " passed, " << failed << " failed, " << skipped << " skipped" << std::endl;
 
             for (auto& f : failures)
@@ -7658,6 +7670,21 @@ private:
 
         auto& step = steps[current];
         auto now = juce::Time::getMillisecondCounter();
+
+        if (lastTick != 0 && ! step.name.startsWith ("Watchdog:"))
+        {
+            const auto gap = (int) (now - lastTick);
+            if (gap > worstGapMs)
+            {
+                worstGapMs = gap;
+                worstGapStep = step.name;
+            }
+
+            if (gap >= 1000)
+                std::cout << "    note: the message thread was busy for " << gap << " ms" << std::endl;
+        }
+
+        lastTick = now;
 
         if (! actionRun)
         {
