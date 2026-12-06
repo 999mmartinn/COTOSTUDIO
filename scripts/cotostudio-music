@@ -183,6 +183,16 @@ case $operation in
         log=$(mktemp "$profile/logs/desktop.XXXXXXXX.log")
         ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
         printf 'Modo de escritorio · binario %s · perfil %s\n' "$binary" "$profile_name" >"$log"
+        # The a72de07 launcher also supports a build without the application's
+        # display guard. Check the actual X11 connection before starting it.
+        if command -v xdpyinfo >/dev/null && ! timeout --kill-after=1s 4s xdpyinfo >/dev/null 2>&1 9>&-; then
+            message='No se puede conectar a X11. Comprueba DISPLAY y XWayland.'
+            printf '%s\n' "$message" >>"$log"
+            if command -v notify-send >/dev/null; then
+                timeout --kill-after=1s 3s notify-send 'COTOSTUDIO Experimental' "$message" 9>&- || true
+            fi
+            fail "$message"
+        fi
         cd -- "$data"
         exec "$binary" --data-folder="$data" >>"$log" 2>&1
         ;;

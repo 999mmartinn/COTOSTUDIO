@@ -238,6 +238,18 @@ public:
             return;
         }
 
+       #if JUCE_LINUX
+        // JUCE's window-state restore assumes that a display exists. Check
+        // before any desktop window or recovery session is created.
+        if (juce::Desktop::getInstance().getDisplays().displays.isEmpty())
+        {
+            std::cerr << "COTOSTUDIO cannot connect to an X11 display. Check DISPLAY and XWayland.\n";
+            setApplicationReturnValue (1);
+            quit();
+            return;
+        }
+       #endif
+
         // Only the stable edition using its normal data root can migrate old SyncTest files.
         const auto plan = appdata::canChooseRoot()
                         ? appdata::planMigration (appdata::oldAppDataFolder(), appdata::oldSongsFolder(), appdata::getRoot())
