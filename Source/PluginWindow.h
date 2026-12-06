@@ -171,7 +171,8 @@ public:
         // A hosted editor that says it can be resized (a VST3 view answering canResize) may be resized
         // by the user, within the limits the plugin gives. Every other editor keeps its fixed size.
         auto* hostedEditor = dynamic_cast<juce::AudioProcessorEditor*> (content.get());
-        const bool userCanResize = hostedEditor != nullptr && hostedEditor->isResizable();
+        const bool userCanResize = hostedEditor != nullptr && hostedEditor->isResizable()
+            && dynamic_cast<juce::GenericAudioProcessorEditor*> (hostedEditor) == nullptr;
         setResizable (userCanResize, false);
 
         if (userCanResize)
@@ -179,6 +180,10 @@ public:
                 setConstrainer (limits);
 
         setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
+        if (const auto& bounds = plugin.windowState->lastWindowBounds;
+            userCanResize && bounds && bounds->getWidth() > 1 && bounds->getHeight() > 1)
+            setBoundsConstrained (getBounds().withSize (bounds->getWidth(), bounds->getHeight()));
+
         setVisible (true);
         toFront (true);
 
@@ -225,6 +230,9 @@ public:
         auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin);
         if (ext != nullptr)
         {
+            if (isResizable())
+                plugin.windowState->lastWindowBounds = getBounds();
+
             recovery::Operation closing ("Close plugin editor", &ext->desc);
             if (pluginwindows::beforeExternalEditor)
                 pluginwindows::beforeExternalEditor (plugin.edit);
@@ -234,6 +242,9 @@ public:
                 plugin.edit.flushPluginStateIfNeeded (plugin);
                 capture.complete();
             }
+            // The editor owns the resize constrainer. Detach it without recreating the native window.
+            if (auto* peer = getPeer())
+                peer->setConstrainer (nullptr);
             clearContentComponent();
             content.reset();
             closing.complete();
@@ -242,7 +253,6 @@ public:
 
         collab::EditSync::ScopedPluginStateCommit commit;
         plugin.edit.flushPluginStateIfNeeded (plugin);
-        setConstrainer (nullptr);   // the limits belong to the editor, which goes next
         clearContentComponent();
         content.reset();
     }
