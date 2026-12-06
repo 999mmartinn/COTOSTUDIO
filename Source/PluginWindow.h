@@ -167,7 +167,17 @@ public:
             content = std::make_unique<GenericPluginPanel> (plugin);
 
         setContentNonOwned (content.get(), true);
-        setResizable (false, false);
+
+        // A hosted editor that says it can be resized (a VST3 view answering canResize) may be resized
+        // by the user, within the limits the plugin gives. Every other editor keeps its fixed size.
+        auto* hostedEditor = dynamic_cast<juce::AudioProcessorEditor*> (content.get());
+        const bool userCanResize = hostedEditor != nullptr && hostedEditor->isResizable();
+        setResizable (userCanResize, false);
+
+        if (userCanResize)
+            if (auto* limits = hostedEditor->getConstrainer())
+                setConstrainer (limits);
+
         setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
         setVisible (true);
         toFront (true);
@@ -232,6 +242,7 @@ public:
 
         collab::EditSync::ScopedPluginStateCommit commit;
         plugin.edit.flushPluginStateIfNeeded (plugin);
+        setConstrainer (nullptr);   // the limits belong to the editor, which goes next
         clearContentComponent();
         content.reset();
     }
