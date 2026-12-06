@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+profile_name=${COTOSTUDIO_EXP_PROFILE:-music}
+config="${XDG_CONFIG_HOME:-$HOME/.config}/cotostudio-experimental"
+profile="$HOME/.local/share/cotostudio-experimental-$profile_name"
+data="$profile/data"
+bridge_home="$profile/desktop-bridges"
+bridge="$profile/home/.local/share/yabridge"
+manage=0
+operation=app
+argument=
+extra=()
+
+fail() {
+    printf 'COTOSTUDIO · Música: %s\n' "$*" >&2
+    if [[ $manage == 1 ]]; then
+        zenity --error --no-markup --title='COTOSTUDIO · Plugins' --text="$*" 9>&- || true
+    fi
+    exit 1
+}
+
+while (($#)); do
+    case $1 in
+        --manage-plugins) manage=1; operation=menu ;;
+        --check) operation=check ;;
+        --prepare=*) operation=prepare; argument=${1#*=} ;;
+        --rollback=*) operation=rollback; argument=${1#*=} ;;
+        --sync-plugins) operation=sync ;;
+        --plugin-status) operation=status ;;
+        --add-windows-folder=*) operation=add; argument=${1#*=} ;;
+        --exclude-windows-path=*) operation=exclude; argument=${1#*=} ;;
+        --install-plugin=*) operation=install; argument=${1#*=} ;;
+        --) shift; extra=("$@"); break ;;
+        *) fail "Opción desconocida: $1" ;;
+    esac
+    shift
+done
+
+[[ $profile_name =~ ^[a-z0-9][a-z0-9-]{0,20}$ ]] || fail 'Nombre de perfil no válido.'
+[[ $profile_name != colab ]] || fail 'La colaboración utiliza su propio lanzador.'
+for folder in "$profile" "$profile/home" "$data" "$profile/logs"; do
+    [[ -d $folder && ! -L $folder && -O $folder && $(stat -c '%a' -- "$folder") == 700 ]] ||
+        fail "Falta un directorio privado del perfil: $folder"
+done
+
+export COTOSTUDIO_MUSIC_WINE_HOME="$profile/home"
+export WINEPREFIX="$COTOSTUDIO_MUSIC_WINE_HOME/.wine-music"
+export WINELOADER="$dir/cotostudio-music-wine"
+export PATH="$bridge:$PATH"
+export WINEDEBUG=-all YABRIDGE_DEBUG_LEVEL=0
+unset YABRIDGE_DEBUG_FILE
+[[ -d $WINEPREFIX && ! -L $WINEPREFIX && -O $WINEPREFIX && -x $bridge/yabridgectl ]] ||
+    fail 'Falta el prefijo musical o yabridge.'
+
+ctl() {
+    ctl_in "$bridge_home" "$@"
+}
+
+ctl_in() {
+    local home=$1
+    shift
+    env HOME="$home" XDG_CONFIG_HOME="$bridge_home/.config" \
+        XDG_DATA_HOME="$bridge_home/.local/share" XDG_CACHE_HOME="$bridge_home/.cache" \
+        XDG_STATE_HOME="$bridge_home/.local/state" "$bridge/yabridgectl" "$@" 9>&-
+}
+
+sync_bridges() {
+    local base="$WINEPREFIX/drive_c" folder
+    for folder in "$base"/{Program\ Files,Program\ Files\ \(x86\)}/{Common\ Files/VST2,Common\ Files/VST3,Steinberg/VSTPlugins,VSTPlugins,VstPlugins}; do
+        if [[ -d $folder ]]; then ctl add "$folder"; fi
+    done
+    # Regenerate only our private output. yabridgectl --prune can also delete
+    # orphaned files in registered source directories.
+    local staged old link
+    staged=$(mktemp -d "$bridge_home/.bridges.XXXXXXXX")
+    if ! ctl_in "$staged" sync; then
+        rm -r -- "$staged"
+        return 1
+    fi
+    for folder in .vst .vst3 .clap; do
+        mkdir -p -- "$bridge_home/$folder" "$staged/$folder/yabridge"
+        link="$bridge_home/$folder/yabridge"
+        if [[ ! -L $link ]]; then
+            ln -s -- "../current/$folder/yabridge" "$link"
+        fi
+    done
+    old=$(readlink -- "$bridge_home/current" || true)
+    ln -s -- "${staged##*/}" "$bridge_home/.next-${staged##*/}"
+    mv -Tf -- "$bridge_home/.next-${staged##*/}" "$bridge_home/current"
+    if [[ $old == .bridges.* && $old != */* ]]; then
+        rm -r -- "$bridge_home/$old"
+    fi
+}
+
+if [[ $operation == menu ]]; then
+    command -v zenity >/dev/null || fail 'Zenity es necesario para el gestor gráfico.'
+    operation=$(zenity --list --title='COTOSTUDIO · Plugins y bibliotecas' --width=680 --height=430 \
+        --column=Acción --column=Descripción --hide-column=1 --print-column=1 \
+        install 'Instalar un EXE o MSI de confianza en Wine musical' \
+        add 'Registrar una carpeta de plugins Windows ya instalados' \
+        remove 'Quitar una carpeta del inventario de yabridge' \
+        sync 'Sincronizar los puentes Linux de yabridge' \
+        status 'Ver el estado de yabridge' \
+        winecfg 'Configurar el prefijo Wine musical' \
+        arturia 'Abrir Arturia Software Center (si está instalado)' \
+        waves 'Abrir Waves Central (si está instalado)' \
+        library 'Abrir una biblioteca local en el explorador') || exit 0
+    case $operation in
+        install)
+            argument=$(zenity --file-selection --title='Instalador oficial o de confianza' \
+                --file-filter='Instaladores Windows | *.exe *.EXE *.msi *.MSI') || exit 0 ;;
+        add)
+            argument=$(zenity --file-selection --directory --title='Carpeta fuente de plugins Windows') || exit 0 ;;
+        library)
+            argument=$(zenity --file-selection --directory --title='Abrir biblioteca') || exit 0
+            exec xdg-open "$argument" ;;
+    esac
+fi
+
+# Also used by the legacy sandbox. Keep the lock across DAW execution, but
+# release its inherited descriptor when starting Wine or another maintenance tool.
+[[ ! -L $profile/.lock ]] || fail 'El archivo de bloqueo es un enlace.'
+exec 9>>"$profile/.lock"
+flock -n 9 || fail 'El perfil musical está en uso. Cierra la instancia antes de continuar.'
+if [[ $operation != app && $operation != check && $operation != status ]]; then
+    timeout --kill-after=2s 6s /usr/bin/wineserver -w 9>&- ||
+        fail 'Todavía hay procesos Wine en el prefijo musical. Termina su sesión con normalidad.'
+fi
+
+if [[ $operation == prepare ]]; then
+    [[ -d $argument && -O $argument ]] || fail 'Indica un directorio propio para el respaldo.'
+    argument=$(realpath -e -- "$argument")
+    [[ $argument != "$profile" && $argument != "$profile/"* ]] ||
+        fail 'Guarda el respaldo fuera del perfil musical.'
+    [[ -z $(find "$argument" -mindepth 1 -maxdepth 1 -print -quit) && ! -e $bridge_home ]] ||
+        fail 'Hace falta un respaldo vacío y un perfil aún sin migrar.'
+    mkdir -- "$bridge_home"
+    # A new yabridgectl configuration uses centralized VST2 bridges by default.
+    # Provide its standard lookup path inside this private bridge HOME.
+    mkdir -p -- "$bridge_home/.local/share"
+    ln -s -- "$bridge" "$bridge_home/.local/share/yabridge"
+    # Keep the device label recorded by the old musical profile. The override
+    # is local to COTOSTUDIO and keeps its existing stereo PipeWire route.
+    {
+        printf '</usr/share/alsa/alsa.conf>\n'
+        sed -e 's/^pcm\.!default {/pcm.cotostudio_music {/' \
+            -e 's/^ctl\.!default {/ctl.cotostudio_music {/' "$dir/cotostudio-pipewire.conf"
+    } >"$bridge_home/alsa.conf"
+    if [[ -f $config/profiles/$profile_name/windows ]]; then
+        while IFS= read -r folder || [[ -n $folder ]]; do
+            if [[ -d $folder ]]; then ctl add "$folder"; fi
+        done <"$config/profiles/$profile_name/windows"
+    fi
+    # Extra arguments are specific paths to keep out of the first scan while
+    # their original installations are being repaired. Nothing is removed.
+    for folder in "${extra[@]}"; do ctl blacklist add "$folder"; done
+    sync_bridges
+    python3 "$dir/cotostudio-music-paths.py" migrate "$profile" "$config" "$profile_name" "$argument" 9>&-
+    exit 0
+fi
+if [[ $operation == rollback ]]; then
+    python3 "$dir/cotostudio-music-paths.py" rollback "$profile" "$argument" 9>&-
+    exit 0
+fi
+[[ -f $bridge_home/.ready ]] || fail 'La migración musical aún no está completa.'
+
+case $operation in
+    app|check)
+        binary=${COTOSTUDIO_EXP_BINARY:-"$dir/../build/linux-desktop/COTOSTUDIO_artefacts/Debug/COTOSTUDIO"}
+        [[ -x $binary && -f $binary ]] || fail "No se encuentra el binario: $binary"
+        export VST_PATH="$bridge_home/.vst${VST_PATH:+:$VST_PATH}"
+        export VST3_PATH="$bridge_home/.vst3${VST3_PATH:+:$VST3_PATH}"
+        export ALSA_CONFIG_PATH="${ALSA_CONFIG_PATH:-$bridge_home/alsa.conf}"
+        if [[ $operation == check ]]; then
+            "$WINELOADER" --version
+            printf 'Modo de escritorio · HOME=%s · datos=%s · Wine=%s · puentes=%s\n' \
+                "$HOME" "$data" "$WINEPREFIX" "$bridge_home"
+            exit 0
+        fi
+        log=$(mktemp "$profile/logs/desktop.XXXXXXXX.log")
+        ln -sfnT -- "${log##*/}" "$profile/logs/latest.log"
+        printf 'Modo de escritorio · binario %s · perfil %s\n' "$binary" "$profile_name" >"$log"
+        cd -- "$data"
+        exec "$binary" --data-folder="$data" >>"$log" 2>&1
+        ;;
+    status)
+        if [[ $manage == 1 ]]; then
+            ctl status | zenity --text-info --title='COTOSTUDIO · yabridge' --width=850 --height=610 9>&-
+        else
+            ctl status
+        fi
+        exit 0 ;;
+    add)
+        [[ -d $argument ]] || fail 'Selecciona la carpeta que contiene los plugins Windows instalados.'
+        argument=$(realpath -e -- "$argument")
+        [[ $argument != / && $argument != "$HOME" ]] && ! mountpoint -q -- "$argument" ||
+            fail 'Selecciona una carpeta de plugins concreta, como Common Files/VST3.'
+        ctl add "$argument" ;;
+    remove)
+        mapfile -t roots < <(ctl list)
+        argument=$(zenity --list --title='Quitar carpeta de yabridge' --column=Carpeta \
+            --width=850 --height=415 "${roots[@]}" 9>&-) || exit 0
+        ctl rm "$argument" ;;
+    exclude)
+        [[ -e $argument ]] || fail 'Selecciona un plugin o carpeta existente.'
+        ctl blacklist add "$(realpath -e -- "$argument")" ;;
+    install)
+        [[ -r $argument && -f $argument ]] || fail 'El instalador es ilegible.'
+        installer=$(realpath -e -- "$argument")
+        case ${installer,,} in
+            *.msi) "$WINELOADER" msiexec /i "$installer" "${extra[@]}" || fail 'Falló el instalador MSI.' ;;
+            *.exe) "$WINELOADER" "$installer" "${extra[@]}" || fail 'Falló el instalador EXE.' ;;
+            *) fail 'Selecciona un instalador EXE o MSI.' ;;
+        esac
+        /usr/bin/wineserver -w 9>&- ;;
+    winecfg|arturia|waves)
+        case $operation in
+            winecfg) application=(winecfg) ;;
+            arturia) application=('C:\Program Files (x86)\Arturia\Arturia Software Center\Arturia Software Center.exe') ;;
+            waves) application=('C:\Program Files\Waves Central\Waves Central.exe' --disable-gpu) ;;
+        esac
+        "$WINELOADER" "${application[@]}" >/dev/null 2>&1 || fail 'No se pudo abrir la herramienta en el prefijo musical.'
+        /usr/bin/wineserver -w 9>&-
+        exit 0 ;;
+    sync) ;;
+esac
+sync_bridges
+if [[ $manage == 1 ]]; then
+    zenity --info --no-markup --text='Puentes actualizados. Abre COTOSTUDIO y escanea los plugins nuevos en Ajustes.' 9>&- || true
+fi

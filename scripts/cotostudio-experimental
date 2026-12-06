@@ -140,6 +140,7 @@ manage_music() {
 }
 
 if [[ $manage == 1 ]]; then
+    [[ ! -e $profile/desktop-bridges ]] || fail 'Use the desktop plugin manager for this profile.'
     manage_music
 fi
 
@@ -345,6 +346,8 @@ fi
 # The lock is held by the application (descriptor 9) until it closes.
 exec 9>"$profile/.lock"
 flock -n 9 || fail 'COTOSTUDIO Experimental is already running with this profile.'
+[[ ! -e $profile/desktop-bridges ]] ||
+    fail 'This profile is being migrated or uses the desktop launcher. Roll it back before using it here.'
 
 # No --die-with-parent here: desktop launchers exit right after starting us,
 # and that must not kill the application before it can save its settings.
