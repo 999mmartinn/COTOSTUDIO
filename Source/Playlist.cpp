@@ -3,6 +3,7 @@
 #include "AudioTools.h"
 #include "FileImport.h"
 #include "RemoteCursors.h"
+#include <optional>
 
 using namespace song;
 
@@ -493,6 +494,24 @@ public:
         return { x, (float) owner.laneTop (lane), w, (float) laneHeight };
     }
 
+    void repaintEditArea (juce::Rectangle<float> area)
+    {
+        // Include strokes, antialiasing and the small handles at clip edges.
+        if (! area.isEmpty())
+            repaint (area.getSmallestIntegerContainer().expanded (3).getIntersection (owner.viewport->getViewArea()));
+    }
+
+    void repaintEditAreas (juce::Rectangle<float> before, juce::Rectangle<float> after)
+    {
+        if (before.intersects (after))
+            repaintEditArea (before.getUnion (after));
+        else
+        {
+            repaintEditArea (before);
+            repaintEditArea (after);
+        }
+    }
+
     juce::ValueTree clipAt (juce::Point<float> p) const
     {
         auto* edit = state.getEdit();
@@ -768,11 +787,12 @@ public:
             return it->second;
         };
 
-        for (auto& clip : getClips (*edit))
+        const auto clips = getClips (*edit);
+        for (const auto& clip : clips)
         {
             auto r = clipBounds (clip).reduced (0.5f, 1.5f);
 
-            if (! r.intersects (visible.toFloat()))
+            if (! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
                 continue;
 
             // In a folded group: just a small bar in the clip's colour.
@@ -859,14 +879,14 @@ public:
         // The selection: a bright outline (this PC only).
         if (! selected.isEmpty())
         {
-            for (auto& clip : getClips (*edit))
+            for (const auto& clip : clips)
             {
                 if (! selected.contains (clip[ids::sid].toString()))
                     continue;
 
                 auto r = clipBounds (clip).reduced (0.5f, 1.5f);
 
-                if (! r.intersects (visible.toFloat()))
+                if (! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
                     continue;
 
                 g.setColour (juce::Colours::white.withAlpha (0.22f));
@@ -1149,7 +1169,7 @@ public:
         drawFade (outX, r.getRight(), false);
 
         // The fade handles, while the mouse is over the clip (or a fade is set).
-        const bool hovered = hoverClip == clip[ids::sid].toString();
+        const bool hovered = hoverClip == clip;
 
         for (auto [x, set] : { std::pair<float, bool> { inX, getClipFadeIn (clip) > 0.0 },
                                std::pair<float, bool> { outX, getClipFadeOut (clip) > 0.0 } })
@@ -1195,13 +1215,7 @@ public:
         lastMouse = e.position;
         sendPointer (e.position);
         auto c = clipAt (e.position);
-        const auto hover = isAudioClip (c) ? c[ids::sid].toString() : juce::String();
-
-        if (hover != hoverClip)
-        {
-            hoverClip = hover;
-            repaint();
-        }
+        setHoverClip (isAudioClip (c) ? c : juce::ValueTree());
 
         if (owner.sliceTool)
         {
@@ -1221,11 +1235,7 @@ public:
     {
         state.session.setMyCursor ({}, 0.0, 0.0);   // (the others stop seeing it)
 
-        if (hoverClip.isNotEmpty())
-        {
-            hoverClip = {};
-            repaint();
-        }
+        setHoverClip ({});
     }
 
     bool keyPressed (const juce::KeyPress& key) override
@@ -1234,7 +1244,7 @@ public:
         auto is = [&key] (int code, int mods = 0) { return key == juce::KeyPress (code, mods, 0); };
 
         if (is ('a', cmd))   { selectAll(); return true; }
-        if (is ('d', cmd))   { selected.clear(); repaint(); return true; }
+        if (is ('d', cmd))   { clearSelection(); return true; }
         if (is ('c', cmd))   return copySelection (false);
         if (is ('x', cmd))   return copySelection (true);
         if (is ('v', cmd))   return paste();
@@ -1245,8 +1255,7 @@ public:
 
         if (is (juce::KeyPress::escapeKey) && ! selected.isEmpty())
         {
-            selected.clear();
-            repaint();
+            clearSelection();
             return true;
         }
 
@@ -1332,7 +1341,7 @@ public:
                 if (selected.contains (sid)) selected.removeString (sid);
                 else                         selected.add (sid);
 
-                repaint();
+                repaintEditArea (clipBounds (hit));
                 return;
             }
 
@@ -1342,25 +1351,21 @@ public:
                 marquee = true;
                 marqueeBase = e.mods.isShiftDown() ? selected : juce::StringArray();
                 marqueeArea = { e.position, e.position };
-                selected = marqueeBase;
-                repaint();
+                if (! e.mods.isShiftDown())
+                    clearSelection();
                 return;
             }
 
             // A click on empty space with clips selected only lets go of them.
             if (! hit.isValid() && ! selected.isEmpty())
             {
-                selected.clear();
-                repaint();
+                clearSelection();
                 return;
             }
 
             // A click on a clip that isn't selected: the selection goes, this clip is worked on alone.
             if (hit.isValid() && ! selected.contains (hit[ids::sid].toString()))
-            {
-                selected.clear();
-                repaint();
-            }
+                clearSelection();
         }
 
         if (owner.sliceTool)
@@ -1440,9 +1445,8 @@ public:
             grabLane = -1;   // new: its track decides its insert in any case
             grabBeat = beatAtX (e.position.x);
             clickedExisting = false;
+            repaint();
         }
-
-        repaint();
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
@@ -1454,15 +1458,24 @@ public:
 
         if (marquee)
         {
+            const auto before = marqueeArea;
             marqueeArea = juce::Rectangle<float> (e.mouseDownPosition, e.position);
+            const auto previous = std::move (selected);
             selected = marqueeBase;
 
             if (edit != nullptr)
                 for (auto& c : getClips (*edit))
-                    if (! owner.isLaneHidden (c[ids::lane]) && clipBounds (c).intersects (marqueeArea))
-                        selected.addIfNotAlreadyThere (c[ids::sid].toString());
+                {
+                    const auto bounds = clipBounds (c);
+                    const auto sid = c[ids::sid].toString();
+                    if (! owner.isLaneHidden (c[ids::lane]) && bounds.intersects (marqueeArea))
+                        selected.addIfNotAlreadyThere (sid);
 
-            repaint();
+                    if (previous.contains (sid) != selected.contains (sid))
+                        repaintEditArea (bounds);
+                }
+
+            repaintEditAreas (before, marqueeArea);
             return;
         }
 
@@ -1486,6 +1499,31 @@ public:
         holdCompile (true);
         auto* um = &edit->getUndoManager();
 
+        std::optional<int> oldEndX;
+        const auto songEndX = [&] { return (int) xForBeat (getSongLengthBeats (*edit)); };
+        const juce::ScopeGuard repaintEnd { [&]
+        {
+            if (! oldEndX.has_value())
+                return;
+
+            const int newEndX = songEndX();
+            if (newEndX != *oldEndX)
+            {
+                const auto view = owner.viewport->getViewArea();
+                for (int x : { *oldEndX, newEndX })
+                    repaint (juce::Rectangle<int> (x - 1, view.getY(), 3, view.getHeight()).getIntersection (view));
+            }
+        } };
+        const auto changeClip = [&] (const juce::ValueTree& clip, auto change)
+        {
+            if (! oldEndX.has_value())
+                oldEndX = songEndX();
+
+            const auto before = clipBounds (clip);
+            change();
+            repaintEditAreas (before, clipBounds (clip));
+        };
+
         if (dragMode == DragMode::fadeIn || dragMode == DragMode::fadeOut)
         {
             // Fades follow the mouse freely (no grid), in seconds.
@@ -1498,7 +1536,7 @@ public:
             else
                 setClipFades (*edit, dragClip, getClipFadeIn (dragClip), endSeconds - mouseSeconds);
 
-            repaint();
+            repaintEditArea (clipBounds (dragClip));
             return;
         }
 
@@ -1512,17 +1550,29 @@ public:
             const double speed = juce::jlimit (minClipSpeed, maxClipSpeed, used / newDuration);
 
             if (std::abs (speed - getClipSpeed (dragClip)) > 1.0e-6)
-            {
-                if (std::abs (speed - 1.0) < 1.0e-6) dragClip.removeProperty (ids::speed, um);
-                else                                 dragClip.setProperty (ids::speed, speed, um);
+                changeClip (dragClip, [&]
+                {
+                    if (std::abs (speed - 1.0) < 1.0e-6) dragClip.removeProperty (ids::speed, um);
+                    else                                 dragClip.setProperty (ids::speed, speed, um);
 
-                dragClip.setProperty (ids::duration, used / speed, um);
-                setClipFades (*edit, dragClip, getClipFadeIn (dragClip), getClipFadeOut (dragClip));
-            }
+                    dragClip.setProperty (ids::duration, used / speed, um);
+                    setClipFades (*edit, dragClip, getClipFadeIn (dragClip), getClipFadeOut (dragClip));
+                });
 
-            repaint();
             return;
         }
+
+        const auto moveClip = [&] (juce::ValueTree& clip, double start, int lane)
+        {
+            const bool startChanged = std::abs (start - (double) clip[ids::start]) > 1.0e-6;
+            const bool laneChanged = lane != (int) clip[ids::lane];
+            if (startChanged || laneChanged)
+                changeClip (clip, [&]
+                {
+                    if (startChanged) clip.setProperty (ids::start, start, um);
+                    if (laneChanged)  clip.setProperty (ids::lane, lane, um);
+                });
+        };
 
         if (dragMode == DragMode::move && ! group.empty())
         {
@@ -1532,7 +1582,8 @@ public:
                 copiesMade = true;
 
                 for (auto& g : group)
-                    copyClip (*edit, g.clip, g.lane, g.start);
+                    if (auto copy = copyClip (*edit, g.clip, g.lane, g.start); copy.isValid())
+                        repaintEditArea (clipBounds (copy));
             }
 
             // One shift for the whole group: the grabbed clip snaps, the others keep their distance.
@@ -1551,27 +1602,14 @@ public:
             const int laneShift = mouseLane < 0 ? 0 : juce::jlimit (-minLane, numLanes - 1 - maxLane, mouseLane - grabLane);
 
             for (auto& g : group)
-            {
-                const double start = g.start + shift;
-                const int lane = g.lane + laneShift;
-
-                if (std::abs (start - (double) g.clip[ids::start]) > 1.0e-6)
-                    g.clip.setProperty (ids::start, start, um);
-
-                if (lane != (int) g.clip[ids::lane])
-                    g.clip.setProperty (ids::lane, lane, um);
-            }
+                moveClip (g.clip, g.start + shift, g.lane + laneShift);
         }
         else if (dragMode == DragMode::move)
         {
             const double newStart = juce::jmax (0.0, snapNearest (grabStart + beatAtX (e.position.x) - grabBeat));
             const int newLane = laneAtY (e.position.y);
 
-            if (std::abs (newStart - (double) dragClip[ids::start]) > 1.0e-6)
-                dragClip.setProperty (ids::start, newStart, um);
-
-            if (newLane != (int) dragClip[ids::lane])
-                dragClip.setProperty (ids::lane, newLane, um);
+            moveClip (dragClip, newStart, newLane);
         }
         else if (isAudioClip (dragClip))
         {
@@ -1587,7 +1625,7 @@ public:
                                                       beatsToSeconds (*edit, endBeat) - startSeconds);
 
                 if (std::abs (duration - (double) dragClip[ids::duration]) > 1.0e-6)
-                    dragClip.setProperty (ids::duration, duration, um);
+                    changeClip (dragClip, [&] { dragClip.setProperty (ids::duration, duration, um); });
             }
             else   // trimStart: move the left edge, keeping the right edge where it is
             {
@@ -1600,11 +1638,12 @@ public:
                 const double newStart = secondsToBeats (*edit, newStartSeconds);
 
                 if (std::abs (newStart - (double) dragClip[ids::start]) > 1.0e-6)
-                {
-                    dragClip.setProperty (ids::start, newStart, um);
-                    dragClip.setProperty (ids::offset, juce::jmax (0.0, newOffset), um);
-                    dragClip.setProperty (ids::duration, endSeconds - newStartSeconds, um);
-                }
+                    changeClip (dragClip, [&]
+                    {
+                        dragClip.setProperty (ids::start, newStart, um);
+                        dragClip.setProperty (ids::offset, juce::jmax (0.0, newOffset), um);
+                        dragClip.setProperty (ids::duration, endSeconds - newStartSeconds, um);
+                    });
             }
         }
         else if (dragMode == DragMode::trimStart && ! isAutomationClip (dragClip))
@@ -1616,14 +1655,15 @@ public:
                                                   snapNearest (beatAtX (e.position.x)));
 
             if (std::abs (newStart - (double) dragClip[ids::start]) > 1.0e-6)
-            {
-                const double newOffset = juce::jmax (0.0, grabOffset + (newStart - grabStart));
-                dragClip.setProperty (ids::start, newStart, um);
-                dragClip.setProperty (ids::length, end - newStart, um);
+                changeClip (dragClip, [&]
+                {
+                    const double newOffset = juce::jmax (0.0, grabOffset + (newStart - grabStart));
+                    dragClip.setProperty (ids::start, newStart, um);
+                    dragClip.setProperty (ids::length, end - newStart, um);
 
-                if (newOffset < 1.0e-6) dragClip.removeProperty (ids::poff, um);
-                else                    dragClip.setProperty (ids::poff, newOffset, um);
-            }
+                    if (newOffset < 1.0e-6) dragClip.removeProperty (ids::poff, um);
+                    else                    dragClip.setProperty (ids::poff, newOffset, um);
+                });
         }
         else
         {
@@ -1631,10 +1671,8 @@ public:
             const double end = juce::jmax (start + stepBeats, snapNearest (beatAtX (e.position.x)));
 
             if (std::abs (end - start - getClipLength (*edit, dragClip)) > 1.0e-6)
-                dragClip.setProperty (ids::length, end - start, um);
+                changeClip (dragClip, [&] { dragClip.setProperty (ids::length, end - start, um); });
         }
-
-        repaint();
     }
 
     void mouseUp (const juce::MouseEvent&) override
@@ -1645,20 +1683,25 @@ public:
         if (marquee)
         {
             marquee = false;
-            repaint();
+            repaintEditArea (marqueeArea);
             return;
         }
 
         // A moved group: takes that changed track play through that track's insert.
         if (group.size() > 1 || (group.size() == 1 && copiesMade))
         {
+            bool routed = false;
             for (auto& g : group)
                 if (isAudioClip (g.clip) && (int) g.clip[ids::lane] != g.lane)
+                {
                     routeTakeAndTell (state, g.clip);
+                    routed = true;
+                }
 
             group.clear();
             dragClip = {};
-            repaint();
+            if (routed)
+                repaint();
             return;
         }
 
@@ -1677,7 +1720,10 @@ public:
 
         // A trimmed audio clip keeps its fades inside it.
         if (auto* edit = state.getEdit(); edit != nullptr && dragClip.isValid() && isAudioClip (dragClip) && moved)
+        {
             setClipFades (*edit, dragClip, getClipFadeIn (dragClip), getClipFadeOut (dragClip));
+            repaintEditArea (clipBounds (dragClip));
+        }
 
         // A take put on (or moved to) a track that sends takes to an insert plays through it.
         if (dragClip.isValid() && isAudioClip (dragClip) && (int) dragClip[ids::lane] != grabLane)
@@ -1942,7 +1988,7 @@ private:
     struct DropPreview { int lane = -1; double beat = 0.0; juce::String kind, id; } dropPreview;
     enum class DragMode { move, resize, trimStart, fadeIn, fadeOut, stretch } dragMode = DragMode::move;
     double grabStart = 0.0, grabBeat = 0.0, grabOffset = 0.0, grabDuration = 0.0, grabSpeed = 1.0;
-    juce::String hoverClip;   // the audio clip under the mouse (its fade handles show)
+    juce::ValueTree hoverClip;   // the audio clip under the mouse (its fade handles show)
     int grabLane = -1;
     bool moved = false, clickedExisting = false;
 
@@ -1962,6 +2008,30 @@ private:
     juce::Point<float> lastMouse { -1.0f, -1.0f };
 
     PlaylistClipboard& clipboard = playlistClipboard;
+
+    void setHoverClip (const juce::ValueTree& clip)
+    {
+        if (clip == hoverClip)
+            return;
+
+        if (hoverClip.getParent().isValid())
+            repaintEditArea (clipBounds (hoverClip));
+
+        hoverClip = clip;
+        if (hoverClip.isValid())
+            repaintEditArea (clipBounds (hoverClip));
+    }
+
+    void clearSelection()
+    {
+        if (selected.isEmpty())
+            return;
+
+        for (const auto& clip : selectedClips())
+            repaintEditArea (clipBounds (clip));
+
+        selected.clear();
+    }
 
     juce::Array<juce::ValueTree> selectedClips() const
     {
