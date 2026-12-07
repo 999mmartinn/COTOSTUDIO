@@ -175,9 +175,8 @@ public:
             && dynamic_cast<juce::GenericAudioProcessorEditor*> (hostedEditor) == nullptr;
         setResizable (userCanResize, false);
 
-        if (userCanResize)
-            if (auto* limits = hostedEditor->getConstrainer())
-                setConstrainer (limits);
+        if (userCanResize && hostedEditor->getConstrainer() != nullptr)
+            setConstrainer (&editorBounds);
 
         setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
         if (const auto& bounds = plugin.windowState->lastWindowBounds;
@@ -242,10 +241,10 @@ public:
                 plugin.edit.flushPluginStateIfNeeded (plugin);
                 capture.complete();
             }
-            // The editor owns the resize constrainer. Detach it without recreating the native window.
+            clearContentComponent();
+            // Detach the peer before destroying the editor, without recreating its native window.
             if (auto* peer = getPeer())
                 peer->setConstrainer (nullptr);
-            clearContentComponent();
             content.reset();
             closing.complete();
             return;
@@ -263,6 +262,34 @@ public:
     }
 
 private:
+    class EditorBounds final : public juce::BorderedComponentBoundsConstrainer
+    {
+    public:
+        explicit EditorBounds (juce::DocumentWindow& owner) : window (owner) {}
+
+        juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override
+        {
+            if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (window.getContentComponent()))
+                return editor->getConstrainer();
+
+            return nullptr;
+        }
+
+        juce::BorderSize<int> getAdditionalBorder() const override
+        {
+            auto border = window.getContentComponentBorder();
+            if (auto* peer = window.getPeer())
+                if (auto frame = peer->getFrameSizeIfPresent())
+                    border = border.addedTo (*frame);
+
+            return border;
+        }
+
+    private:
+        juce::DocumentWindow& window;
+    };
+
+    EditorBounds editorBounds { *this };
     te::Plugin& plugin;
     std::unique_ptr<juce::Component> content;
     void* nativeHandle = nullptr;
