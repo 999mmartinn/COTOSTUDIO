@@ -179,11 +179,13 @@ public:
             setConstrainer (&editorBounds);
 
         setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
+        setVisible (true);
+
+        // Showing the window attaches the VST view and gives it the peer's display scale.
         if (const auto& bounds = plugin.windowState->lastWindowBounds;
             userCanResize && bounds && bounds->getWidth() > 1 && bounds->getHeight() > 1)
             setBoundsConstrained (getBounds().withSize (bounds->getWidth(), bounds->getHeight()));
 
-        setVisible (true);
         toFront (true);
 
        #if JUCE_WINDOWS
