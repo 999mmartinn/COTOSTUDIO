@@ -48,11 +48,23 @@ namespace project
 
     enum class PluginFreshness { unknown, captured, changeReported, notLoaded };
 
+    enum class PluginCaptureOutcome { unknown, valid, failed, empty, reused };
+
+    // Keys bind a state to its project instance and plugin identity.
+    struct PluginStateCandidate
+    {
+        juce::String key, chunk;
+    };
+    using RetainedPluginStates = std::map<juce::String, juce::String>;
+    juce::String pluginStateKey (const juce::ValueTree&);
+
     struct PluginStateInfo
     {
         juce::String id, name;
         PluginFreshness freshness = PluginFreshness::unknown;
         juce::Time capturedAt;
+        PluginCaptureOutcome outcome = PluginCaptureOutcome::unknown;
+        bool hasRetainedState = false;
     };
 
     struct PluginCaptureInfo
@@ -72,12 +84,15 @@ namespace project
     SaveResult save (const juce::File& target, const juce::ValueTree& song, const AssetStore&,
                      const std::vector<AudioFile>& audio, bool includeAudio, const juce::String& savedBy,
                      const std::map<juce::String, juce::String>& alreadyThere = {}, bool tidy = true,
-                     PluginCaptureInfo pluginCapture = {});
+                     PluginCaptureInfo pluginCapture = {},
+                     RetainedPluginStates* history = nullptr,
+                     const std::vector<PluginStateCandidate>& previous = {});
 
     struct LoadResult
     {
         juce::String error;
         juce::ValueTree song;
+        RetainedPluginStates retainedPluginStates;
         int audioRestored = 0, audioAlreadyHere = 0, audioDamaged = 0, audioMissing = 0;
         bool ok() const noexcept                   { return error.isEmpty() && song.isValid(); }
     };
@@ -87,7 +102,8 @@ namespace project
 
     bool isValidRecoveryArchive (const juce::File&, bool requireCompleteAudio = false);
     PluginCaptureInfo readPluginCaptureInfo (const juce::File&);
-    juce::String copyForRecovery (const juce::File& source, const juce::File& projectsFolder, juce::File& copy);
+    juce::String copyForRecovery (const juce::File& source, const juce::File& projectsFolder, juce::File& copy,
+                                  bool applyRetainedStates = false);
 
     /** Which audio file is which in a saved song: path (relative to the song file) -> fingerprint. */
     std::map<juce::String, juce::String> readAudioList (const juce::File& songFile);

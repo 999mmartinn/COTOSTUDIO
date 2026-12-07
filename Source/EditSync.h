@@ -1,11 +1,12 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <deque>
 #include <map>
 #include <set>
 
 namespace te = tracktion;
-namespace project { struct PluginStateInfo; }
+namespace project { struct PluginStateInfo; struct PluginStateCandidate; }
 
 namespace collab
 {
@@ -149,6 +150,7 @@ public:
     uint64_t getPluginChangeSequence() const noexcept { return pluginChangeSequence; }
     bool hasPluginChangesSince (uint64_t sequence) const;
     static void notePluginCapture (const juce::ValueTree&);
+    std::vector<project::PluginStateCandidate> takePreviousPluginStates();
 
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload
@@ -195,6 +197,11 @@ private:
     };
     std::map<juce::String, PluginStateRecord> pluginStateRecords;
     uint64_t pluginChangeSequence = 0;
+    // Newest last, at most maxPreviousStatesPerPlugin each, so memory stays bounded between saves.
+    static constexpr size_t maxPreviousStatesPerPlugin = 3;
+    std::map<juce::String, std::deque<juce::String>> previousPluginStates;
+    std::map<juce::String, juce::String> observedPluginStates;
+    void rememberPluginState (const juce::ValueTree&);
     void notePluginChange (const juce::ValueTree&);
     int applyingDepth = 0;
     int tick = 0;

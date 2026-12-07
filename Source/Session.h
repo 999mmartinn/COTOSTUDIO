@@ -498,6 +498,8 @@ private:
     void sendSnapshotTo (PeerConnection&, const juce::String& reason, const juce::ValueTree& premade = {});
     juce::String replaceSong (std::unique_ptr<te::Edit>, const juce::String& announcement);
     juce::File safeModeSource;
+    // Owned by one edit generation, accessed only by the single file worker after handoff.
+    std::shared_ptr<project::RetainedPluginStates> pluginStateHistory;
     juce::ThreadPool fileJobs { 1 };
     std::atomic<int> fileJobsRunning { 0 };
     int backupJobsRunning = 0;  // queued and completed on the message thread

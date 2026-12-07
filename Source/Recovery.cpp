@@ -254,15 +254,15 @@ namespace
     }
 
     void copyPending (Pending pending, juce::Component::SafePointer<juce::Component> owner,
-                      std::function<void (const juce::File&)> openSafely)
+                      std::function<void (const juce::File&)> openSafely, bool useRetainedStates = false)
     {
-        // Copy project and referenced media as bytes. No live edit, plugin or AssetStore is used.
+        // Recovery works on the archive and referenced media, outside the live edit.
         if (session == nullptr || session->copying)
             return;
 
         session->copying = true;
         const auto destination = appdata::projectsFolder();
-        session->copies.addJob ([pending, owner, destination, openSafely = std::move (openSafely)]
+        session->copies.addJob ([pending, owner, destination, openSafely = std::move (openSafely), useRetainedStates]
         {
             juce::InterProcessLock lock (lockName (pending.marker));
             juce::File copy, source;
@@ -272,11 +272,14 @@ namespace
                 error = TRANS ("No readable project backup was found.");
                 for (const auto& candidate : candidates (pending))
                 {
+                    if (useRetainedStates && candidate != pending.source)
+                        continue;
+
                     if (! project::isValidRecoveryArchive (candidate))
                         continue;
 
                     source = candidate;
-                    error = project::copyForRecovery (candidate, destination, copy);
+                    error = project::copyForRecovery (candidate, destination, copy, useRetainedStates);
                     if (error.isEmpty())
                         break;
                 }
@@ -595,6 +598,7 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
     if (recordings.isDirectory())
         message += "\n\n" + TRANS ("Original recordings") + "\n" + recordings.getFullPathName();
 
+    bool offersRetainedStates = false;
     if (pending.source != juce::File())
     {
         message += "\n\n" + TRANS ("Latest saved version available") + " · "
@@ -602,6 +606,8 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                    + "\n" + pending.source.getFullPathName()
                    + "\n" + TRANS ("The copy contains changes and plugin states written before the interruption.");
         const auto pluginCapture = project::readPluginCaptureInfo (pending.source);
+        offersRetainedStates = std::any_of (pluginCapture.plugins.begin(), pluginCapture.plugins.end(),
+                                           [] (const auto& plugin) { return plugin.hasRetainedState; });
         if (pluginCapture.capture == project::PluginCapture::cached)
         {
             message += "\n" + TRANS ("This copy reused the plugin states already available to the project.");
@@ -638,6 +644,25 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                         case project::PluginFreshness::notLoaded:      status = TRANS ("Plugin was not loaded"); break;
                         case project::PluginFreshness::captured:       status = TRANS ("No changes reported since capture"); break;
                     }
+                    switch (plugin.outcome)
+                    {
+                        case project::PluginCaptureOutcome::valid:
+                            status += " / " + TRANS ("State payload recognised");
+                            break;
+                        case project::PluginCaptureOutcome::failed:
+                            status = TRANS ("Plugin state capture failed");
+                            break;
+                        case project::PluginCaptureOutcome::empty:
+                            status = TRANS ("Plugin returned an empty state");
+                            break;
+                        case project::PluginCaptureOutcome::reused:
+                            status += " / " + TRANS ("State reused");
+                            break;
+                        case project::PluginCaptureOutcome::unknown:
+                            break;
+                    }
+                    if (plugin.hasRetainedState)
+                        status += " / " + TRANS ("Previous plugin state retained in the backup");
                     message += "\n" + plugin.name.substring (0, 64) + " [" + plugin.id.substring (0, 32) + "] "
                                + juce::String::fromUTF8 (" · ") + status;
                     if (plugin.capturedAt.toMilliseconds() > 0)
@@ -665,7 +690,8 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
     if (session != nullptr)
         session->dialogVisible = true;
 
-    juce::AlertWindow::showAsync (options, [pending, canCopy, safe = juce::Component::SafePointer<juce::Component> (&owner),
+    juce::AlertWindow::showAsync (options, [pending, canCopy, offersRetainedStates,
+                                             safe = juce::Component::SafePointer<juce::Component> (&owner),
                                              openSafely = std::move (openSafely)] (int button)
     {
         if (session == nullptr)
@@ -673,7 +699,30 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
 
         session->dialogVisible = false;
         if (canCopy && button == 1)
-            copyPending (pending, safe, openSafely);
+        {
+            if (! offersRetainedStates || safe == nullptr)
+            {
+                copyPending (pending, safe, openSafely);
+                return;
+            }
+
+            session->dialogVisible = true;
+            const auto select = juce::MessageBoxOptions()
+                                    .withTitle (TRANS ("Recover plugin states"))
+                                    .withMessage (TRANS ("Choose which plugin states to use in the recovered copy."))
+                                    .withButton (TRANS ("Use states from the backup"), 1)
+                                    .withButton (TRANS ("Use retained previous states"), 2)
+                                    .withButton (TRANS ("Cancel"), 0)
+                                    .withAssociatedComponent (filedialogs::owner (safe.getComponent()));
+            juce::AlertWindow::showAsync (select, [pending, safe, openSafely] (int choice)
+            {
+                if (session == nullptr)
+                    return;
+                session->dialogVisible = false;
+                if (choice == 1 || choice == 2)
+                    copyPending (pending, safe, openSafely, choice == 2);
+            });
+        }
         else if (button == 2)
             forget (pending.marker);
     });

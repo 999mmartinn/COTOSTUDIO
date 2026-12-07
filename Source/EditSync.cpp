@@ -187,6 +187,8 @@ EditSync::EditSync (te::Edit& e)
 {
     trace = juce::SystemStats::getEnvironmentVariable ("SYNCTEST_TRACE", {}).isNotEmpty();
     root.addListener (this);
+    for (auto plugin : te::getAllPlugins (edit, true))
+        rememberPluginState (plugin->state);
     refreshParameterListeners();
     startTimer (30);
 }
@@ -372,6 +374,9 @@ void EditSync::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identif
     // "generated" turns a clip into this PC's own: the hashes leave it out from then on.
     if (prop == generatedProperty || ! (isLocalProperty (v, prop, false) || isInsideLocal (v)))
         songTreeChanged();
+
+    if (v.hasType (te::IDs::PLUGIN) && prop == stateProperty)
+        rememberPluginState (v);
 
     if (v.hasType (te::IDs::PLUGIN))
         if (auto record = pluginStateRecords.find (v[te::IDs::id].toString());
@@ -1229,7 +1234,7 @@ juce::ValueTree EditSync::createSnapshot()
 
         const auto id = node[te::IDs::id].toString();
         const auto chunk = node[stateProperty].toString();
-        if (id.isEmpty() || chunk.isEmpty())
+        if (id.isEmpty())
             continue;
 
         auto& record = pluginStateRecords[id];
@@ -1247,6 +1252,51 @@ void EditSync::notePluginCapture (const juce::ValueTree& node)
 {
     if (pluginCapturePass != nullptr)
         pluginCapturePass->push_back ({ node, juce::Time::getCurrentTime() });
+}
+
+void EditSync::rememberPluginState (const juce::ValueTree& node)
+{
+    const auto key = project::pluginStateKey (node);
+    if (key.isEmpty())
+        return;
+
+    const auto chunk = node[stateProperty].toString();
+    if (auto previous = observedPluginStates.find (key); previous != observedPluginStates.end())
+    {
+        if (previous->second == chunk)
+            return;
+
+        auto& older = previousPluginStates[key];
+        older.push_back (std::move (previous->second));
+        while (older.size() > maxPreviousStatesPerPlugin)
+            older.pop_front();
+
+        observedPluginStates.erase (previous);
+    }
+
+    if (chunk.isNotEmpty())
+        observedPluginStates.emplace (key, chunk);
+}
+
+std::vector<project::PluginStateCandidate> EditSync::takePreviousPluginStates()
+{
+    // Forget plugins that no longer exist, so deleted instances do not hold state forever.
+    std::set<juce::String> present;
+    for (auto plugin : te::getAllPlugins (edit, true))
+        if (const auto key = project::pluginStateKey (plugin->state); key.isNotEmpty())
+            present.insert (key);
+
+    for (auto it = observedPluginStates.begin(); it != observedPluginStates.end();)
+        it = present.count (it->first) != 0 ? std::next (it) : observedPluginStates.erase (it);
+
+    std::vector<project::PluginStateCandidate> result;
+    for (auto& [key, states] : previousPluginStates)
+        if (present.count (key) != 0)
+            for (auto& chunk : states)
+                result.push_back ({ key, std::move (chunk) });
+
+    previousPluginStates.clear();
+    return result;
 }
 
 void EditSync::notePluginChange (const juce::ValueTree& node)
@@ -1290,7 +1340,7 @@ std::vector<project::PluginStateInfo> EditSync::describePluginStates (const juce
                      found != pluginStateRecords.end() && found->second.node.isAChildOf (root))
             {
                 const auto& record = found->second;
-                if (record.capturedChunk.isNotEmpty() && node[stateProperty].toString() == record.capturedChunk)
+                if (node[stateProperty].toString() == record.capturedChunk)
                     info.capturedAt = record.capturedAt;
 
                 if (record.changeSequence > record.captureSequence)

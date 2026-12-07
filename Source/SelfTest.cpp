@@ -6066,6 +6066,80 @@ private:
             },
             [this] { return backupCheck; } });
 
+        steps.push_back ({ "Recovery: retained plugin state survives failed, empty and cached captures",
+            {},
+            [this]
+            {
+                const auto folder = testRoot.getChildFile ("retained-" + juce::Uuid().toString());
+                const auto file = folder.getChildFile ("States.cotosong");
+                juce::ValueTree snapshot ("EDIT"), plugin ("PLUGIN");
+                plugin.setProperty (te::IDs::type, "vst", nullptr);
+                plugin.setProperty (te::IDs::id, "1234", nullptr);
+                plugin.setProperty (te::IDs::uniqueId, "53544731", nullptr);
+                snapshot.appendChild (plugin, nullptr);
+
+                const auto vst3State = [] (const char* encodedComponent)
+                {
+                    juce::XmlElement state ("VST3PluginState");
+                    if (encodedComponent != nullptr)
+                        state.createNewChildElement ("IComponent")->addTextElement (encodedComponent);
+                    juce::MemoryBlock bytes;
+                    juce::AudioProcessor::copyXmlToBinary (state, bytes);
+                    return bytes.toBase64Encoding();
+                };
+                const auto original = vst3State ("1.AA");
+                const auto empty = vst3State ("0.");
+                const auto failed = vst3State (nullptr);
+                const auto key = project::pluginStateKey (plugin);
+                auto& store = fourth.getAssetStore();
+                project::RetainedPluginStates history;
+                using Outcome = project::PluginCaptureOutcome;
+                const auto now = juce::Time::getCurrentTime();
+                const auto save = [&] (const juce::String& chunk, project::PluginCapture mode)
+                {
+                    plugin.setProperty (te::IDs::state, chunk, nullptr);
+                    const project::PluginCaptureInfo capture {
+                        mode, now, { { "1234", "Test VST3", project::PluginFreshness::captured, now } }
+                    };
+                    return project::save (file, snapshot, store, {}, false, "test", {}, false, capture, &history).ok();
+                };
+                const auto hasOutcome = [&] (Outcome expected, bool retained)
+                {
+                    const auto capture = project::readPluginCaptureInfo (file);
+                    return capture.plugins.size() == 1 && capture.plugins.front().outcome == expected
+                        && capture.plugins.front().hasRetainedState == retained;
+                };
+                const auto full = project::PluginCapture::fullPass;
+                const bool valid = save (original, full) && hasOutcome (Outcome::valid, false);
+                const bool keptFailed = save (failed, full) && hasOutcome (Outcome::failed, true);
+                const auto reopened = project::load (file, store);
+                const auto old = reopened.retainedPluginStates.find (key);
+                const bool independent = reopened.ok() && reopened.song.getChild (0)[te::IDs::state].toString() == failed
+                                      && old != reopened.retainedPluginStates.end() && old->second == original;
+                juce::File restored;
+                const auto copied = project::copyForRecovery (file, folder.getChildFile ("Recovered"), restored, true);
+                const auto recover = project::load (restored, store);
+                const bool explicitRestore = copied.isEmpty() && recover.ok()
+                    && recover.song.getChild (0)[te::IDs::state].toString() == original
+                    && project::load (file, store).song.getChild (0)[te::IDs::state].toString() == failed;
+                history = reopened.retainedPluginStates;
+                const bool keptEmpty = save (empty, full) && hasOutcome (Outcome::empty, true);
+                const bool keptCached = save (empty, project::PluginCapture::cached) && hasOutcome (Outcome::reused, true);
+                // Tracktion rewrites these on every flush (a Windows project opened on Linux, a rescan).
+                const auto keyBefore = project::pluginStateKey (plugin);
+                plugin.setProperty (te::IDs::filename, "/usr/lib/vst3/Other.vst3", nullptr);
+                plugin.setProperty (te::IDs::name, "Renamed", nullptr);
+                plugin.setProperty (te::IDs::manufacturer, "Someone else", nullptr);
+                plugin.setProperty (te::IDs::uid, "ffee", nullptr);
+                const bool movedSystem = project::pluginStateKey (plugin) == keyBefore
+                                      && save (failed, full) && hasOutcome (Outcome::failed, true);
+                plugin.setProperty (te::IDs::uniqueId, "aabbcc", nullptr);
+                const bool isolated = save (failed, full) && hasOutcome (Outcome::failed, false);
+                folder.deleteRecursively();
+                return valid && keptFailed && independent && explicitRestore && keptEmpty && keptCached
+                    && movedSystem && isolated;
+            } });
+
         steps.push_back ({ "Recovery: valid backup survives corruption and copies plugin state, automation and audio",
             {},
             [this]
