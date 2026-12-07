@@ -70,5 +70,5 @@ env -i HOME="$trial/home" XDG_RUNTIME_DIR="$trial/run" TMPDIR="$trial/tmp" PATH=
     /usr/bin/timeout --kill-after=2s 10s "$app" --plugin-scan-inspect "$trial/Settings" VST "$trial/first.so" \
     >"$trial/start-failure.log" 2>&1 || status=$?
 test "$status" = 1
-rg -q '^infrastructure .*Could not start the isolated scanner' "$trial/start-failure.log"
+grep -Eq '^infrastructure .*Could not start the isolated scanner' "$trial/start-failure.log"
 printf 'PASS missing sandbox executable fails closed\n'
