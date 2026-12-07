@@ -1,0 +1,41 @@
+#pragma once
+
+#include "PluginScanProcess.h"
+#include <map>
+
+namespace pluginscan
+{
+struct Candidate
+{
+    juce::File module, binary;
+    juce::String format, architecture, key, fingerprint;
+
+    Candidate (const juce::File&, juce::String format, const juce::File& settings);
+};
+
+struct Entry
+{
+    juce::String fingerprint, binary, architecture, duplicateOf;
+    Outcome outcome;
+    juce::String playback, editor, state;
+    juce::String testedAt;
+};
+
+class Catalog
+{
+public:
+    explicit Catalog (const juce::File& settings);
+    const Entry* find (const Candidate&) const;
+    juce::Array<juce::PluginDescription> descriptions() const;
+    juce::Result store (const Candidate&, Outcome);
+    const std::map<juce::String, Entry>& all() const { return entries; }
+    const juce::Result& health() const { return readStatus; }
+
+private:
+    juce::Result save() const;
+
+    juce::File file;
+    juce::Result readStatus { juce::Result::ok() };
+    std::map<juce::String, Entry> entries;
+};
+}
