@@ -64,6 +64,9 @@ Watchdog::Watchdog (std::function<bool (Report)> report, Options options)
           std::condition_variable_any wait;
           std::unique_lock lock (mutex);
           Monitor monitor (Clock::now(), options.stallThreshold, options.reportInterval, 3 * options.sampleInterval);
+          std::optional<Monitor> timeline;
+          if (options.logShortStall)
+              timeline.emplace (Clock::now(), Duration { 1000 }, options.reportInterval, 3 * options.sampleInterval);
 
           while (! stop.stop_requested())
           {
@@ -71,7 +74,9 @@ Watchdog::Watchdog (std::function<bool (Report)> report, Options options)
               if (stop.stop_requested())
                   break;
 
-              const auto event = monitor.sample (Clock::now(), heartbeat.load (std::memory_order_relaxed));
+              const auto now = Clock::now();
+              const auto counter = heartbeat.load (std::memory_order_relaxed);
+              const auto event = monitor.sample (now, counter);
               peak.store (monitor.peakSilence().count(), std::memory_order_relaxed);
 
               if (event)
@@ -87,6 +92,11 @@ Watchdog::Watchdog (std::function<bool (Report)> report, Options options)
                       writeFailed.store (true, std::memory_order_relaxed);
                   }
               }
+
+              if (timeline.has_value())
+                  if (const auto sample = timeline->sample (now, counter); sample && (sample->first || sample->recovered))
+                      try { options.logShortStall (*sample); }
+                      catch (...) {} // An optional measurement cannot stop the watchdog.
           }
       })
 {

@@ -384,7 +384,19 @@ void start()
 
         try
         {
-            session->watchdog = std::make_unique<Watchdog> (StallJournal (file));
+            Watchdog::Options options;
+            if (juce::SystemStats::getEnvironmentVariable ("COTO_TRACE_UI_STALLS", {}) == "1")
+                options.logShortStall = [] (Watchdog::Report event)
+                {
+                    const auto now = juce::Time::getCurrentTime();
+                    const auto started = juce::Time (now.toMilliseconds() - static_cast<juce::int64> (event.duration.count()));
+                    juce::Logger::writeToLog ("UI timeline: " + now.toISO8601 (true)
+                        + (event.recovered ? " resumed" : " no heartbeat")
+                        + " durationMs=" + juce::String (static_cast<juce::int64> (event.duration.count()))
+                        + " estimatedStart=" + started.toISO8601 (true));
+                };
+
+            session->watchdog = std::make_unique<Watchdog> (StallJournal (file), std::move (options));
             session->heartbeat = std::make_unique<HeartbeatTimer> (*session->watchdog);
         }
         catch (const std::system_error&)

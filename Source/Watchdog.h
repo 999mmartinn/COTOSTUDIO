@@ -49,6 +49,7 @@ namespace recovery
             // plugins peaked at 6.5 s. 20 s leaves a wide margin and still catches a real hang.
             Duration stallThreshold { 20000 };
             Duration reportInterval { 5000 };
+            std::function<void (Report)> logShortStall;
         };
 
         explicit Watchdog (std::function<bool (Report)> report);
