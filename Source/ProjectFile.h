@@ -65,7 +65,7 @@ namespace project
 
     /** Most bytes of previous plugin states one backup carries. Mutable only so the self-test
         can reach the limit with small fixtures. */
-    juce::int64& retainedArchiveLimit() noexcept;
+    std::atomic<juce::int64>& retainedArchiveLimit() noexcept;
 
     struct PluginStateInfo
     {

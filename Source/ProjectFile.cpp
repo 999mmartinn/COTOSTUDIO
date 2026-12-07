@@ -146,12 +146,23 @@ static RetainedPluginStates readRetainedStates (juce::ZipFile& zip, const juce::
     if (expected.isEmpty() || info.getStringAttribute ("songChecksum") != checksum (songXml))
         return result;
 
-    // A hostile archive must not make the loader inflate an unbounded entry.
+    // A damaged or hostile archive must not make the loader inflate an unbounded entry. The size
+    // in the ZIP header is not trusted: the stream itself is read only up to the limit.
     constexpr juce::int64 maxRetainedBytes = 256 * 1024 * 1024;
-    if (const auto* entry = zip.getEntry (retainedEntry); entry == nullptr || entry->uncompressedSize > maxRetainedBytes)
-        return result;
+    juce::String statesXml;
+    {
+        const auto* entry = zip.getEntry (retainedEntry);
+        if (entry == nullptr || entry->uncompressedSize > maxRetainedBytes)
+            return result;
 
-    const auto statesXml = readEntry (zip, retainedEntry);
+        std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*entry) };
+        juce::MemoryBlock block;
+        if (in == nullptr || static_cast<juce::int64> (in->readIntoMemoryBlock (block, maxRetainedBytes + 1)) > maxRetainedBytes)
+            return result;
+
+        statesXml = juce::String::createStringFromData (block.getData(), static_cast<int> (block.getSize()));
+    }
+
     if (checksum (statesXml) != expected)
         return result;
 
@@ -273,10 +284,10 @@ static std::unique_ptr<juce::XmlElement> writeAudioFolder (const juce::File& tar
     return list;
 }
 
-juce::int64& retainedArchiveLimit() noexcept
+std::atomic<juce::int64>& retainedArchiveLimit() noexcept
 {
     // Below the 256 MB the loader accepts, so a backup is never written that cannot be read back.
-    static juce::int64 limit = 192 * 1024 * 1024;
+    static std::atomic<juce::int64> limit { 192 * 1024 * 1024 };
     return limit;
 }
 
@@ -612,7 +623,8 @@ static bool copyApplyingRetainedStates (const juce::File& source, const juce::Fi
         auto stream = std::unique_ptr<juce::InputStream> (zip.createStreamForEntry (*entry));
         if (stream == nullptr)
             return false;
-        copy.addEntry (stream.release(), 9, entry->filename, entry->fileTime);
+        // Audio is already compressed, and recompressing it can take minutes on a long project.
+        copy.addEntry (stream.release(), entry->filename.endsWithIgnoreCase (".xml") ? 9 : 0, entry->filename, entry->fileTime);
     }
 
     const auto updated = song.toXmlString();

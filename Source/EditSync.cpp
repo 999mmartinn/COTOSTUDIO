@@ -426,6 +426,19 @@ void EditSync::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identif
 
 void EditSync::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
 {
+    // A plugin can enter the song already carrying a state: undoing a delete, a paste, a duplicate,
+    // a remote add. Its state has to be known before anything replaces it, or a later failed
+    // capture would find no valid state to keep.
+    const auto rememberAdded = [this] (const auto& self, const juce::ValueTree& node) -> void
+    {
+        if (node.hasType (te::IDs::PLUGIN))
+            rememberPluginState (node);
+
+        for (const auto& grandchild : node)
+            self (self, grandchild);
+    };
+    rememberAdded (rememberAdded, child);
+
     if (! isLocalNode (child) && ! isInsideLocal (parent))
         songTreeChanged();
 

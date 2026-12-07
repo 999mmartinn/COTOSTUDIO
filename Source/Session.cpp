@@ -445,10 +445,18 @@ void Session::createLocalEdit()
     installEdit (std::move (newEdit), true);
 }
 
-void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs)
+void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs, bool keepPluginHistory)
 {
     if (onEditAboutToBeReplaced)
         onEditAboutToBeReplaced();
+
+    // A fresh copy of the same song carries the same plugin instances. What this PC last knew to be
+    // valid for them is worth more than whatever state the copy arrives with.
+    const bool keepHistory = keepPluginHistory && pluginStateHistory != nullptr;
+    if (keepHistory && editSync != nullptr)
+        if (auto pending = editSync->takePreviousPluginStates(); ! pending.empty())
+            fileJobs.addJob ([history = pluginStateHistory, pending = std::move (pending)]
+                             { project::absorbPluginStates (*history, pending); });
 
     recorder->attachTo (nullptr);
     router.reset();
@@ -456,7 +464,8 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs
     editSync.reset();
     edit.reset();
     edit = std::move (newEdit);
-    pluginStateHistory = std::make_shared<project::RetainedPluginStates>();
+    if (! keepHistory)
+        pluginStateHistory = std::make_shared<project::RetainedPluginStates>();
     safeModeSource = juce::File();
 
     // Fix this Edit's ID counter now, inside our own range, before any remote
@@ -2668,7 +2677,7 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
     if (edit != nullptr && edit->getTransport().isPlaying())
         edit->getTransport().stop (false, false);
 
-    installEdit (std::move (newEdit));
+    installEdit (std::move (newEdit), false, sameSong);
 
     if (sameSong)
     {

@@ -1452,6 +1452,38 @@ private:
                               << rest.size() << " still pending, none dropped" << std::endl;
                 }
 
+                // A plugin that enters the song already carrying a state (undo of a delete, paste,
+                // duplicate) is known from that moment, so replacing its state keeps the one it came with.
+                {
+                    std::vector<project::PluginStateCandidate> handedLate;
+                    sync->takePreviousPluginStates();
+                    sync->setPreviousStatesOverflow ([&] (std::vector<project::PluginStateCandidate> states)
+                    {
+                        for (auto& state : states)
+                            handedLate.push_back (std::move (state));
+                    });
+
+                    const juce::String arrived = "arrived-with-a-state";
+                    juce::ValueTree late (te::IDs::PLUGIN);
+                    late.setProperty (te::IDs::type, "vst", nullptr);
+                    late.setProperty (te::IDs::id, "late-plugin", nullptr);
+                    late.setProperty (te::IDs::uniqueId, "4c415445", nullptr);
+                    late.setProperty (te::IDs::state, arrived, nullptr);
+                    edit.state.appendChild (late, nullptr);
+                    const juce::String block = juce::String::repeatedString ("B", 9 * 1024 * 1024);
+                    for (int i = 0; i < 4; ++i)
+                        late.setProperty (te::IDs::state, block + juce::String (i), nullptr);
+                    edit.state.removeChild (late, nullptr);
+                    sync->setPreviousStatesOverflow ({});
+                    sync->takePreviousPluginStates();
+
+                    if (handedLate.empty() || handedLate.front().chunk != arrived)
+                    {
+                        std::cout << "    a plugin that arrived with a state lost it when the state was replaced" << std::endl;
+                        return;
+                    }
+                }
+
                 const auto probe = juce::SystemStats::getEnvironmentVariable ("COTO_TEST_STATE_PROBE", {});
                 if (probe.isNotEmpty())
                 {
@@ -6412,6 +6444,9 @@ private:
                     juce::File copy;
                     const auto error = restore (archive, copy);
                     expect (error.isNotEmpty() && ! copy.exists(), what);
+                    expect (folder.getChildFile ("Out" + juce::String (destinations - 1))
+                                .findChildFiles (juce::File::findFiles, true, "*.cotosong").isEmpty(),
+                            "a rejected archive leaves no half-written copy behind");
                     // The loaded history may hold the song's own valid states, but never the retained original.
                     const auto loaded = project::load (archive, store).retainedPluginStates;
                     const auto found = loaded.find (project::pluginStateKey (a));

@@ -484,7 +484,7 @@ private:
     void broadcastSystemChat (const juce::String& text);   // host
     juce::Colour myColour() const;
 
-    void installEdit (std::unique_ptr<te::Edit>, bool assignSyncIDs = false);
+    void installEdit (std::unique_ptr<te::Edit>, bool assignSyncIDs = false, bool keepPluginHistory = false);
     void attachSync();
     void sendLocalOp (const juce::ValueTree& op);
     void flushOutgoing();
