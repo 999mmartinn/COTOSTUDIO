@@ -6579,8 +6579,8 @@ private:
                 plugin.setProperty (te::IDs::uniqueId, "464f4c4c", nullptr);
                 plugin.setProperty (te::IDs::state, first, nullptr);
                 edit.state.appendChild (plugin, nullptr);
-                // Force the add-before-ID-change order on every platform. Tracktion can assign its
-                // own ID during insertion, after EditSync has already observed the initial state.
+                // Force the notification order with a second valid ID. During a real insertion
+                // Tracktion replaces the provisional ID only when it is invalid.
                 edit.createNewItemID().writeID (plugin, nullptr);
 
                 // A backup of the plugin carrying `chunk`, written the way Session writes one.
@@ -6723,20 +6723,9 @@ private:
                         return history.count ("k") != 0;
                     };
 
-                    // Real captures through the bridge.
-                    const auto chunk1 = stateIn (sync.createSnapshot());
-                    expect (chunk1.isNotEmpty() && isValid (chunk1), "the first capture through the bridge is a recognised state");
-                    auto parameters = external->getAutomatableParameters();
-                    if (! parameters.isEmpty())
-                        parameters[0]->setParameter (parameters[0]->getCurrentNormalisedValue() > 0.5f ? 0.1f : 0.9f,
-                                                     juce::sendNotificationSync);
-                    const auto chunk2 = stateIn (sync.createSnapshot());
-                    expect (chunk2.isNotEmpty() && isValid (chunk2), "a second capture is a recognised state");
-                    std::cout << "    bridged " << formatName << " state: " << chunk1.length() << " then " << chunk2.length()
-                              << " characters, " << (chunk1 == chunk2 ? "unchanged" : "changed") << " by a parameter edit" << std::endl;
-
                     // Prefer a global control even when the initial preset has no active bands.
-                    const auto& liveParameters = external->getAudioPluginInstance()->getParameters();
+                    auto& instance = *external->getAudioPluginInstance();
+                    const auto& liveParameters = instance.getParameters();
                     auto selected = std::find_if (liveParameters.begin(), liveParameters.end(), [] (auto* parameter)
                     {
                         const auto name = parameter->getName (64);
@@ -6748,6 +6737,39 @@ private:
                             return parameter->isAutomatable() && ! parameter->isMetaParameter();
                         });
                     auto* liveParameter = selected != liveParameters.end() ? *selected : nullptr;
+
+                    // Capture a non-default value so resetting the active preset cannot pass the test.
+                    constexpr int blockSize = 256;
+                    instance.prepareToPlay (44100.0, blockSize);
+                    juce::AudioBuffer<float> block (juce::jmax (1, instance.getTotalNumInputChannels(),
+                                                                   instance.getTotalNumOutputChannels()), blockSize);
+                    const auto processParameterChange = [&]
+                    {
+                        // VST3 delivers queued parameter changes to its processor in an audio block.
+                        block.clear();
+                        juce::MidiBuffer midi;
+                        instance.processBlock (block, midi);
+                    };
+                    const auto chunk1 = stateIn (sync.createSnapshot());
+                    expect (isValid (chunk1), "the first capture through the bridge is a recognised state");
+                    if (liveParameter != nullptr)
+                    {
+                        const auto defaultValue = liveParameter->getDefaultValue();
+                        const auto initialValue = liveParameter->getValue();
+                        const auto target = defaultValue > 0.5f ? 0.27f : 0.73f;
+                        liveParameter->setValueNotifyingHost (target);
+                        processParameterChange();
+                        expect (std::abs (liveParameter->getValue() - defaultValue) > 0.05f
+                                    && std::abs (liveParameter->getValue() - initialValue) > 0.05f,
+                                "the live parameter is set away from its initial and default values");
+                    }
+                    else
+                        std::cout << "    live parameter check skipped: the plugin exposes no suitable parameter" << std::endl;
+
+                    const auto chunk2 = stateIn (sync.createSnapshot());
+                    expect (isValid (chunk2), "the second capture through the bridge is a recognised state");
+                    if (liveParameter != nullptr)
+                        expect (chunk1 != chunk2, "the parameter edit produces a different state");
                     const auto savedValue = liveParameter != nullptr ? liveParameter->getValue() : 0.0f;
 
                     // A failed capture: what the host wrapper stores when the plugin returns nothing.
@@ -6794,6 +6816,7 @@ private:
                     if (liveParameter != nullptr)
                     {
                         liveParameter->setValueNotifyingHost (savedValue > 0.5f ? 0.1f : 0.9f);
+                        processParameterChange();
                         const auto movedValue = liveParameter->getValue();
                         std::cout << "    bridged " << liveParameter->getName (64) << ": saved " << savedValue
                                   << ", moved to " << movedValue << std::endl;
