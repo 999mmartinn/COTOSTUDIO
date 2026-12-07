@@ -75,6 +75,9 @@ juce::File binaryFor (const juce::File& module)
         const auto pe = contents.getChildFile (platform).getChildFile (name + ".vst3");
         if (pe.existsAsFile())
             return canonical (pe);
+        const auto nested = pe.getChildFile ("Contents").getChildFile (platform).getChildFile (name + ".vst3");
+        if (nested.existsAsFile())
+            return canonical (nested);
     }
 
     for (const auto* platform : { "x86_64-linux", "i386-linux", "aarch64-linux" })
@@ -85,6 +88,22 @@ juce::File binaryFor (const juce::File& module)
     }
 
     return module;
+}
+
+juce::File findBridgeHost (const juce::String& name)
+{
+    const auto paths = juce::SystemStats::getEnvironmentVariable ("PATH", {});
+    for (const auto& directory : juce::StringArray::fromTokens (paths, ":", {}))
+        if (juce::File::isAbsolutePath (directory))
+        {
+            const auto host = juce::File (directory).getChildFile (name);
+            if (host.existsAsFile())
+                return host;
+        }
+
+    const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    const auto data = juce::SystemStats::getEnvironmentVariable ("XDG_DATA_HOME", home.getChildFile (".local/share").getFullPathName());
+    return juce::File (data).getChildFile ("yabridge").getChildFile (name);
 }
 
 bool sameClasses (const juce::Array<juce::PluginDescription>& left,
@@ -109,12 +128,18 @@ bool sameClasses (const juce::Array<juce::PluginDescription>& left,
 }
 }
 
+bool usesWine (const juce::File& module)
+{
+    juce::FileInputStream input (binaryFor (module));
+    return input.openedOk() && input.readShort() == 0x5a4d;
+}
+
 Candidate::Candidate (const juce::File& path, juce::String kind, const juce::File& settings)
     : module (path), binary (binaryFor (path)), format (std::move (kind)), architecture (architectureOf (binary)),
       key (format + "|" + path.getFullPathName())
 {
     juce::String stamp;
-    stamp << "v1|" << canonical (path).getFullPathName() << "|" << metadata (path)
+    stamp << "v2|" << canonical (path).getFullPathName() << "|" << metadata (path)
           << "|" << binary.getFullPathName() << "|" << metadata (binary);
     if (path.isDirectory())
     {
@@ -128,12 +153,12 @@ Candidate::Candidate (const juce::File& path, juce::String kind, const juce::Fil
     const auto wine = juce::SystemStats::getEnvironmentVariable ("WINELOADER", "/usr/bin/wine");
     if (juce::File::isAbsolutePath (wine))
         stamp << "|" << wine << "|" << metadata (juce::File (wine));
-    const auto bridge = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
-                                   .getChildFile (".local/share/yabridge");
-    stamp << "|" << metadata (bridge.getChildFile ("yabridge-host.exe.so"))
-          << "|" << metadata (bridge.getChildFile ("yabridge-host-32.exe.so"))
-          << "|" << settings.getChildFile ("PluginScanWine").getFullPathName()
-          << "|" << metadata (settings.getChildFile ("PluginScanEnvironment"));
+    for (const auto* name : { "yabridge-host.exe", "yabridge-host.exe.so", "yabridge-host-32.exe", "yabridge-host-32.exe.so" })
+    {
+        const auto host = findBridgeHost (name);
+        stamp << "|" << host.getFullPathName() << "|" << metadata (host);
+    }
+    stamp << "|" << settings.getChildFile ("PluginScanWine").getFullPathName();
     fingerprint = juce::SHA256 (stamp.toRawUTF8(), stamp.getNumBytesAsUTF8()).toHexString();
 }
 
@@ -212,8 +237,9 @@ juce::Array<juce::PluginDescription> Catalog::descriptions() const
 {
     juce::Array<juce::PluginDescription> result;
     for (const auto& [key, entry] : entries)
-        for (const auto& type : entry.outcome.types)
-            result.add (type);
+        if (entry.outcome.status == "valid")
+            for (const auto& type : entry.outcome.types)
+                result.add (type);
     return result;
 }
 
@@ -231,6 +257,12 @@ juce::Result Catalog::store (const Candidate& candidate, Outcome outcome)
     entry.playback = entry.editor = entry.state = "untested";
     entry.testedAt = juce::Time::getCurrentTime().toISO8601 (true);
 
+    if (previous && candidate.fingerprint == previous->fingerprint)
+    {
+        entry.playback = previous->playback;
+        entry.editor = previous->editor;
+        entry.state = previous->state;
+    }
     if (previous && outcome.types.isEmpty())
         outcome.types = previous->outcome.types;
 
@@ -260,6 +292,21 @@ juce::Result Catalog::store (const Candidate& candidate, Outcome outcome)
         else
             entries.erase (candidate.key);
     }
+    return result;
+}
+
+juce::Result Catalog::assess (const Assessment& assessment)
+{
+    const auto item = entries.find (assessment.key);
+    if (item == entries.end() || item->second.fingerprint != assessment.fingerprint || item->second.outcome.status != "valid")
+        return juce::Result::fail ("The module must pass the scan before recording a compatibility test");
+
+    auto& field = item->second.*assessment.field;
+    const auto previous = field;
+    field = assessment.value;
+    const auto result = save();
+    if (result.failed())
+        field = previous;
     return result;
 }
 

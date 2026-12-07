@@ -25,13 +25,13 @@ mkdir -p "$profile"/{data,logs}
 exec 9>"$profile/lock"
 flock -n 9 || { printf 'The scanner candidate is already open.\n' >&2; exit 1; }
 
-# The experimental UI uses its own settings and catalog. Only the worker gets
-# a writable Wine prefix, under data/Settings/PluginScanWine.
+# Scan workers use PluginScanWine in their own namespace. Keep playback's Wine
+# registry separate so a live instance and a worker never write the same prefix.
 export VST_PATH="$bridge_home/.vst:$wine_home/.vst${VST_PATH:+:$VST_PATH}"
 export VST3_PATH="$bridge_home/.vst3:$wine_home/.vst3${VST3_PATH:+:$VST3_PATH}"
 export PATH="$wine_home/.local/share/yabridge:$PATH"
 export WINELOADER=/usr/bin/wine
-export WINEPREFIX="$profile/data/Settings/PluginScanWine"
+export WINEPREFIX="$profile/data/Settings/PluginRuntimeWine"
 export COTOSTUDIO_FILE_DIALOGS=builtin
 ulimit -c 0
 log=$(mktemp "$profile/logs/scanner.XXXXXXXX.log")

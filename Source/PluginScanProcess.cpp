@@ -1,4 +1,5 @@
 #include "PluginScanProcess.h"
+#include "PluginScanCatalog.h"
 
 #include <cerrno>
 #include <chrono>
@@ -20,6 +21,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int protocolVersion = 1;
 constexpr int maxResultBytes = 2 * 1024 * 1024;
 constexpr size_t maxLogBytes = 32 * 1024;
+constexpr int resultWriteError = 74;
 
 struct JobDirectory
 {
@@ -59,6 +61,14 @@ struct Process
         int fds[2];
         if (pipe2 (fds, O_CLOEXEC) != 0)
             return errno;
+        const auto flags = fcntl (fds[0], F_GETFL);
+        if (flags == -1 || fcntl (fds[0], F_SETFL, flags | O_NONBLOCK) == -1)
+        {
+            const auto error = errno;
+            close (fds[0]);
+            close (fds[1]);
+            return error;
+        }
 
         std::vector<std::string> strings;
         for (const auto& arg : args)
@@ -94,12 +104,6 @@ struct Process
         }
 
         pipe = fds[0];
-        const auto flags = fcntl (pipe, F_GETFL);
-        if (flags == -1 || fcntl (pipe, F_SETFL, flags | O_NONBLOCK) == -1)
-        {
-            close (pipe);
-            pipe = -1;
-        }
         return 0;
     }
 
@@ -126,6 +130,7 @@ struct Process
         const auto result = waitpid (pid, &status, WNOHANG);
         if (result > 0)
         {
+            hasStatus = true;
             pid = -1;
             return 1;
         }
@@ -173,6 +178,7 @@ struct Process
 
     pid_t pid = -1;
     int pipe = -1, status = 0;
+    bool hasStatus = false;
     std::string output;
 };
 
@@ -219,7 +225,7 @@ bool runWorker (const juce::StringArray& args, int& exitCode)
             for (auto* description : found)
                 reply.addChildElement (description->createXml().release());
 
-            exitCode = reply.writeTo (directory.getChildFile ("result.xml")) ? 0 : 74;
+            exitCode = reply.writeTo (directory.getChildFile ("result.xml")) ? 0 : resultWriteError;
             return true;
         }
 
@@ -240,13 +246,18 @@ Outcome scanModule (const juce::File& module, const juce::String& format,
     if (runtime.createDirectory().failed())
         return failure ("infrastructure", "Could not create a private scan runtime");
 
-    const auto prefix = settings.getChildFile ("PluginScanWine");
+    const auto prefix = (settings != juce::File() ? settings : job.file).getChildFile ("PluginScanWine");
     if (prefix.isSymbolicLink() || prefix.createDirectory().failed())
         return failure ("infrastructure", "The private Wine scan prefix is unavailable");
+    const auto wineModule = usesWine (module);
+    const auto preparingPrefix = wineModule && ! prefix.getChildFile (".cotostudio-wine-initialised").existsAsFile();
 
     juce::StringArray args { "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-net",
                              "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc",
                              "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", "/tmp" };
+    const juce::File desktopRuntime ("/run/user/" + juce::String (static_cast<int64_t> (getuid())));
+    if (desktopRuntime.isDirectory())
+        args.addArray ({ "--tmpfs", desktopRuntime.getFullPathName() });
     const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
     const juce::File privateTmp ("/tmp");
     // The sandbox replaces /tmp. Explicitly mount inputs found there read-only.
@@ -262,6 +273,7 @@ Outcome scanModule (const juce::File& module, const juce::String& format,
     addBind (args, "--bind", prefix);
     args.addArray ({ "--setenv", "XDG_RUNTIME_DIR", runtime.getFullPathName(),
                      "--setenv", "WINEPREFIX", prefix.getFullPathName(),
+                     "--setenv", "COTO_SCAN_WINE", wineModule ? "1" : "0",
                      "--setenv", "TMPDIR", job.file.getFullPathName(),
                      "--setenv", "COTO_SCAN_JOB", job.file.getFileName(),
                      "--unsetenv", "WAYLAND_DISPLAY", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS",
@@ -276,13 +288,33 @@ Outcome scanModule (const juce::File& module, const juce::String& format,
     args.addArray ({ "--", "/bin/sh", "-c", R"sh(
 ulimit -c 0
 mkdir -m 1777 -p /tmp/.X11-unix || exit 70
-Xvfb :77 -screen 0 1280x800x24 -nolisten tcp -noreset -ac &
+Xvfb :77 -displayfd 3 -screen 0 1280x800x24 -nolisten tcp -noreset -ac 3>"$TMPDIR/display-ready" &
 display_pid=$!
-while [ ! -S /tmp/.X11-unix/X77 ]; do
+while [ ! -s "$TMPDIR/display-ready" ]; do
     kill -0 "$display_pid" 2>/dev/null || exit 70
     sleep 0.05
 done
-exec "$@"
+if [ "$COTO_SCAN_WINE" != 1 ]; then
+    exec "$@"
+fi
+wine=${WINELOADER:-wine}
+server=${WINESERVER:-wineserver}
+case "$wine" in
+    /*) if [ -z "$WINESERVER" ] && [ -x "${wine%/*}/wineserver" ]; then server="${wine%/*}/wineserver"; fi ;;
+esac
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+if [ ! -f "$WINEPREFIX/.cotostudio-wine-initialised" ]; then
+    "$wine" wineboot.exe --init || exit 71
+    "$server" -k
+    "$server" -w || exit 71
+    touch "$WINEPREFIX/.cotostudio-wine-initialised" || exit 71
+fi
+"$@"
+status=$?
+touch "$TMPDIR/worker-exited"
+timeout --kill-after=1s 2s "$server" -k
+timeout --kill-after=1s 2s "$server" -w
+exit "$status"
 )sh", "coto-plugin-scan", executable.getFullPathName(),
                      "--plugin-scan-worker", juce::String (protocolVersion), format,
                      module.getFullPathName(), job.file.getFullPathName() });
@@ -294,7 +326,8 @@ exec "$@"
 
     Outcome result;
     bool ready = false;
-    auto deadline = started + std::chrono::seconds (10);
+    auto deadline = started + std::chrono::seconds (preparingPrefix ? 45 : 10);
+    bool windingDown = false;
     for (;;)
     {
         process.collect();
@@ -311,12 +344,20 @@ exec "$@"
             ready = true;
             deadline = Clock::now() + std::chrono::seconds (slow ? 90 : scanSeconds);
         }
+        if (ready && ! windingDown && job.file.getChildFile ("worker-exited").existsAsFile())
+        {
+            windingDown = true;
+            deadline = Clock::now() + std::chrono::seconds (7);
+        }
 
         const auto polled = process.poll();
         if (polled != 0)
         {
             if (polled < 0 || ! ready)
-                result = failure ("infrastructure", "The isolated scanner did not start");
+                result = failure ("infrastructure", preparingPrefix ? "Could not prepare the isolated Wine prefix"
+                                                                    : "The isolated scanner did not start");
+            else if (WIFEXITED (process.status) && WEXITSTATUS (process.status) == resultWriteError)
+                result = failure ("infrastructure", "Could not write the isolated scan result");
             else if (! WIFEXITED (process.status) || WEXITSTATUS (process.status) != 0)
                 result = failure ("failed", "The scanner exited during plugin initialisation");
             break;
@@ -324,8 +365,13 @@ exec "$@"
 
         if (Clock::now() >= deadline)
         {
-            result = ready ? failure ("timeout", "Plugin initialisation timed out")
-                           : failure ("infrastructure", "Scanner startup timed out");
+            if (windingDown)
+                result = failure ("infrastructure", "The isolated Wine server did not stop");
+            else if (ready)
+                result = failure ("timeout", "Plugin initialisation timed out");
+            else
+                result = failure ("infrastructure", preparingPrefix ? "The isolated Wine prefix preparation timed out"
+                                                                    : "Scanner startup timed out");
             if (! process.stop())
                 result = failure ("infrastructure", "Could not confirm termination of the isolated scanner");
             break;
@@ -345,9 +391,9 @@ exec "$@"
         result.log = "Bubblewrap could not start the scan sandbox";
 
     result.elapsedMs = static_cast<int> (std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - started).count());
-    if (WIFEXITED (process.status))
+    if (process.hasStatus && WIFEXITED (process.status))
         result.exitCode = WEXITSTATUS (process.status);
-    else if (WIFSIGNALED (process.status))
+    else if (process.hasStatus && WIFSIGNALED (process.status))
         result.exitCode = 128 + WTERMSIG (process.status);
 
     for (const auto& line : juce::StringArray::fromLines (output))
@@ -374,6 +420,12 @@ exec "$@"
     }
 
     const auto replyFile = job.file.getChildFile ("result.xml");
+    if (! replyFile.exists())
+    {
+        result.status = "failed";
+        result.reason = "The plugin ended the isolated scanner before it returned a result";
+        return result;
+    }
     if (replyFile.getSize() > 0 && replyFile.getSize() <= maxResultBytes)
         if (auto xml = juce::parseXML (replyFile); xml != nullptr && xml->hasTagName ("COTO_PLUGIN_SCAN")
             && xml->getIntAttribute ("version") == protocolVersion

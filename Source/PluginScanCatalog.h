@@ -5,6 +5,8 @@
 
 namespace pluginscan
 {
+bool usesWine (const juce::File& module);
+
 struct Candidate
 {
     juce::File module, binary;
@@ -21,6 +23,13 @@ struct Entry
     juce::String testedAt;
 };
 
+struct Assessment
+{
+    juce::String key, fingerprint;
+    juce::String Entry::* field;
+    juce::String value;
+};
+
 class Catalog
 {
 public:
@@ -28,6 +37,7 @@ public:
     const Entry* find (const Candidate&) const;
     juce::Array<juce::PluginDescription> descriptions() const;
     juce::Result store (const Candidate&, Outcome);
+    juce::Result assess (const Assessment&);
     const std::map<juce::String, Entry>& all() const { return entries; }
     const juce::Result& health() const { return readStatus; }
 
