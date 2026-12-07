@@ -121,6 +121,7 @@ juce::FileSearchPath searchPaths (juce::PropertiesFile& properties, const juce::
 
 constexpr std::array assessmentFields { &Entry::playback, &Entry::editor, &Entry::state };
 constexpr std::array assessmentValues { "untested", "manually validated", "manual test failed" };
+const auto fieldSeparator = juce::String::fromUTF8 ("  ·  ");
 
 class Panel final : public juce::Component, private juce::ListBoxModel, private juce::Timer,
                     public juce::FileDragAndDropTarget
@@ -228,7 +229,7 @@ public:
 
         const auto name = juce::File (row.path).getFileName();
         g.setColour (theme::colours::text);
-        g.drawFittedText (name + "  ·  " + row.format + "  ·  " + row.entry.architecture,
+        g.drawFittedText (name + fieldSeparator + row.format + fieldSeparator + row.entry.architecture,
                           8, 0, width - 190, height, juce::Justification::centredLeft, 1);
         g.drawFittedText (statusText (row.entry.outcome.status), width - 176, 0, 168, height,
                           juce::Justification::centredRight, 1);
@@ -259,9 +260,9 @@ public:
             assessments[i].setSelectedId (id, juce::dontSendNotification);
         }
         auto text = row.path + "\n" + entry.binary + "\n" + statusText (entry.outcome.status)
-                    + " · " + juce::String (entry.outcome.elapsedMs) + " ms";
+                    + fieldSeparator + juce::String (entry.outcome.elapsedMs) + " ms";
         if (entry.outcome.exitCode >= 0)
-            text += " · " + TRANS ("Exit code") + " " + juce::String (entry.outcome.exitCode);
+            text += fieldSeparator + TRANS ("Exit code") + " " + juce::String (entry.outcome.exitCode);
         if (entry.outcome.reason.isNotEmpty())
             text += "\n" + TRANS (entry.outcome.reason);
         if (entry.outcome.log.isNotEmpty())
@@ -446,7 +447,8 @@ bool Scanner::start (Request next, Completion onComplete)
     {
         const std::lock_guard lock (mutex);
         display.finished = false;
-        display.current = request.assessment ? TRANS ("Saving compatibility result…") : TRANS ("Finding plugin modules…");
+        display.current = request.assessment ? TRANS (juce::String::fromUTF8 ("Saving compatibility result…"))
+                                             : TRANS (juce::String::fromUTF8 ("Finding plugin modules…"));
         display.error.clear();
         if (! request.assessment)
             display.total = display.valid = display.failed = display.excluded = 0;
