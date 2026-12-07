@@ -44,6 +44,15 @@ namespace project
         bool ok() const noexcept                   { return error.isEmpty(); }
     };
 
+    enum class PluginCapture { unknown, cached, fullPass };
+
+    struct PluginCaptureInfo
+    {
+        PluginCapture capture = PluginCapture::unknown;
+        // A completed pass can skip unavailable plugins. This does not date individual states.
+        juce::Time lastFullPass;
+    };
+
     /** Writes the song file (replacing the old one only once the new one is complete) and,
         if asked, its audio into the Audio / Takes folders next to it.
         alreadyThere: files in that folder known to hold a sound (path -> fingerprint), so they
@@ -52,7 +61,8 @@ namespace project
         uses go to the recycle bin (off for backups: the other backups may use them). */
     SaveResult save (const juce::File& target, const juce::ValueTree& song, const AssetStore&,
                      const std::vector<AudioFile>& audio, bool includeAudio, const juce::String& savedBy,
-                     const std::map<juce::String, juce::String>& alreadyThere = {}, bool tidy = true);
+                     const std::map<juce::String, juce::String>& alreadyThere = {}, bool tidy = true,
+                     PluginCaptureInfo pluginCapture = {});
 
     struct LoadResult
     {
@@ -66,6 +76,7 @@ namespace project
     LoadResult load (const juce::File& source, AssetStore&);
 
     bool isValidRecoveryArchive (const juce::File&, bool requireCompleteAudio = false);
+    PluginCaptureInfo readPluginCaptureInfo (const juce::File&);
     juce::String copyForRecovery (const juce::File& source, const juce::File& projectsFolder, juce::File& copy);
 
     /** Which audio file is which in a saved song: path (relative to the song file) -> fingerprint. */

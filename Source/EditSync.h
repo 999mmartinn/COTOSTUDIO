@@ -143,6 +143,7 @@ public:
     /** Flushes plugin states and returns a copy of the shared state. */
     juce::ValueTree createSnapshot();
     juce::ValueTree copyPersistableState() const;
+    juce::Time getLastFullCapturePass() const noexcept { return lastFullCapturePass; }
 
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload
@@ -178,6 +179,7 @@ private:
 private:
     te::Edit& edit;
     juce::ValueTree root;
+    juce::Time lastFullCapturePass;
     int applyingDepth = 0;
     int tick = 0;
     juce::int64 pluginSignature = 0;   // cheap fingerprint of which plugins/knobs exist

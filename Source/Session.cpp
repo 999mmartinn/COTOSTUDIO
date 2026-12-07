@@ -2521,8 +2521,12 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         return;
     }
 
-    auto song = checkpoint || isProjectInSafeMode() ? editSync->copyPersistableState()
-                                                   : editSync->createSnapshot();
+    const bool usesCachedState = checkpoint || isProjectInSafeMode();
+    auto song = usesCachedState ? editSync->copyPersistableState() : editSync->createSnapshot();
+    const project::PluginCaptureInfo pluginCapture {
+        usesCachedState ? project::PluginCapture::cached : project::PluginCapture::fullPass,
+        editSync->getLastFullCapturePass()
+    };
     const auto songHash = editSync->computeContentHash();   // what "unsaved changes" compares with
     // Every audio file with the name the song gives it (for readable file names in the project folder).
     std::vector<project::AudioFile> audio;
@@ -2535,11 +2539,13 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         ++backupJobsRunning;
     juce::WeakReference<Session> weak (this);
 
-    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash, asBackup, checkpoint, preserveBackups]
+    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash,
+                      asBackup, checkpoint, preserveBackups, pluginCapture]
     {
         const auto folder = file.getParentDirectory();
-        auto result = asBackup ? project::save (file, song, assets, audio, true, by, backups::knownAudio (folder), false)
-                               : project::save (file, song, assets, audio, includeAudio, by);
+        auto result = asBackup ? project::save (file, song, assets, audio, true, by,
+                                                backups::knownAudio (folder), false, pluginCapture)
+                               : project::save (file, song, assets, audio, includeAudio, by, {}, true, pluginCapture);
         result.songHash = songHash;
 
         if (asBackup && ! preserveBackups && result.ok())

@@ -6008,7 +6008,9 @@ private:
                 auto& store = fourth.getAssetStore();
                 const auto tone = store.importAudioFile (toneFile);
                 const std::vector<project::AudioFile> audio { { tone.hash, "Recorded tone.wav", true } };
-                const auto saved = project::save (backup, snapshot, store, audio, true, "test");
+                const auto previousCapture = juce::Time (2026, 11, 7, 9, 30, 0, 0, false);
+                const project::PluginCaptureInfo capture { project::PluginCapture::cached, previousCapture };
+                const auto saved = project::save (backup, snapshot, store, audio, true, "test", {}, true, capture);
                 const auto bytes = AssetStore::fingerprint (backup);
                 const auto take = backup.getParentDirectory().getChildFile ("Takes/Recorded tone.flac");
                 if (! saved.ok() || saved.audioIncluded != 1 || ! broken.replaceWithText ("PK incomplete")
@@ -6026,10 +6028,13 @@ private:
                 juce::File copy;
                 const auto copied = project::copyForRecovery (backup, original.getParentDirectory().getParentDirectory(), copy);
                 const auto result = project::load (copy, store);
+                const auto copiedCapture = project::readPluginCaptureInfo (copy);
                 const auto copiedTake = copy.getParentDirectory().getChildFile ("Takes/Recorded tone.flac");
                 const bool intact = copied.isEmpty() && result.ok() && result.song.isEquivalentTo (snapshot)
                                  && AssetStore::fingerprint (copy) == bytes && AssetStore::fingerprint (copiedTake) == tone.hash
-                                 && AssetStore::fingerprint (take) == tone.hash && original.loadFileAsString() == "original sentinel";
+                                 && AssetStore::fingerprint (take) == tone.hash && original.loadFileAsString() == "original sentinel"
+                                 && copiedCapture.capture == project::PluginCapture::cached
+                                 && copiedCapture.lastFullPass == previousCapture;
 
                 // The recovered take must have independent bytes even when source and destination share a drive.
                 const bool independent = copiedTake.replaceWithText ("changed copy") && AssetStore::fingerprint (take) == tone.hash;
@@ -6039,12 +6044,15 @@ private:
                 const auto newerPartial = backup.getSiblingFile ("Partial 2.cotosong");
                 const auto p1 = project::save (olderPartial, snapshot, store, unavailable, true, "test");
                 const auto p2 = project::save (newerPartial, snapshot, store, unavailable, true, "test");
+                const auto legacyCapture = project::readPluginCaptureInfo (newerPartial);
                 olderPartial.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
                 backups::prune (backup.getParentDirectory(), 1);
                 const bool keptFullAndLatestPartial = p1.ok() && p2.ok() && p1.audioMissing == 1 && p2.audioMissing == 1
                                                   && ! olderPartial.existsAsFile() && newerPartial.existsAsFile()
                                                   && project::isValidRecoveryArchive (backup, true)
-                                                  && AssetStore::fingerprint (take) == tone.hash;
+                                                  && AssetStore::fingerprint (take) == tone.hash
+                                                  && legacyCapture.capture == project::PluginCapture::unknown
+                                                  && legacyCapture.lastFullPass == juce::Time();
                 folder.deleteRecursively();
                 return intact && independent && keptFullAndLatestPartial;
             } });

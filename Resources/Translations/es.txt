@@ -1129,6 +1129,8 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Possibly interrupted plugin scan" = "Posible escaneo de plugin interrumpido"
 "COTOSTUDIO was interrupted while closing" = "COTOSTUDIO se interrumpió durante el cierre"
 "Plugin settings in this checkpoint can be older than the song changes." = "Los ajustes de plugins de esta copia pueden ser anteriores a los cambios del proyecto."
+"This copy reused the plugin states already available to the project." = "Esta copia reutilizó los estados de plugins que ya estaban disponibles en el proyecto."
+"Last completed plugin capture pass for this project" = "Última consulta general de plugins completada en este proyecto"
 "The backup is unreadable or the project folder is unavailable." = "El respaldo es ilegible o la carpeta de proyectos no está disponible."
 "Could not create the recovery copy." = "No se pudo crear la copia de recuperación."
 "The backup has an invalid audio path." = "El respaldo contiene una ruta de audio no válida."

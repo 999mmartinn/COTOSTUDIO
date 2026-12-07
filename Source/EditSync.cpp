@@ -1181,6 +1181,7 @@ juce::ValueTree EditSync::createSnapshot()
     // to the other peers too, so everyone keeps the same copy.
     recovery::Operation operation ("Capture project plugin states");
     edit.flushState();
+    lastFullCapturePass = juce::Time::getCurrentTime();
     flushNow();
     operation.complete();
 

@@ -112,7 +112,7 @@ static std::unique_ptr<juce::XmlElement> writeAudioFolder (const juce::File& tar
 
 SaveResult save (const juce::File& target, const juce::ValueTree& song, const AssetStore& assets,
                  const std::vector<AudioFile>& audio, bool includeAudio, const juce::String& savedBy,
-                 const std::map<juce::String, juce::String>& alreadyThere, bool tidy)
+                 const std::map<juce::String, juce::String>& alreadyThere, bool tidy, PluginCaptureInfo pluginCapture)
 {
     SaveResult result;
 
@@ -132,6 +132,12 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
     info.setAttribute ("savedBy", savedBy);
     info.setAttribute ("savedAt", now.toISO8601 (true));
     info.setAttribute ("withAudio", includeAudio);
+    if (pluginCapture.capture != PluginCapture::unknown)
+    {
+        info.setAttribute ("pluginCapture", pluginCapture.capture == PluginCapture::cached ? "cached" : "fullPass");
+        if (pluginCapture.lastFullPass.toMilliseconds() > 0)
+            info.setAttribute ("lastFullPluginCapture", pluginCapture.lastFullPass.toISO8601 (true));
+    }
 
     const auto songXml = song.toXmlString();
     info.setAttribute ("songChecksum", checksum (songXml));
@@ -213,6 +219,20 @@ static juce::String readEntry (juce::ZipFile& zip, const juce::String& name)
     if (auto* entry = zip.getEntry (name))
         if (std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*entry) })
             return in->readEntireStreamAsString();
+
+    return {};
+}
+
+PluginCaptureInfo readPluginCaptureInfo (const juce::File& file)
+{
+    juce::ZipFile zip (file);
+    if (const auto info = juce::parseXML (readEntry (zip, "info.xml")))
+    {
+        const auto capture = info->getStringAttribute ("pluginCapture");
+        if (capture == "cached" || capture == "fullPass")
+            return { capture == "cached" ? PluginCapture::cached : PluginCapture::fullPass,
+                     juce::Time::fromISO8601 (info->getStringAttribute ("lastFullPluginCapture")) };
+    }
 
     return {};
 }

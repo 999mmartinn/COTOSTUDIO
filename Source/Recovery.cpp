@@ -601,8 +601,18 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                    + pending.source.getLastModificationTime().formatted ("%d/%m/%Y %H:%M")
                    + "\n" + pending.source.getFullPathName()
                    + "\n" + TRANS ("The copy contains changes and plugin states written before the interruption.");
-        if (pending.source.getParentDirectory() == pending.checkpointsFolder)
+        const auto pluginCapture = project::readPluginCaptureInfo (pending.source);
+        if (pluginCapture.capture == project::PluginCapture::cached)
+        {
+            message += "\n" + TRANS ("This copy reused the plugin states already available to the project.");
             message += "\n" + TRANS ("Plugin settings in this checkpoint can be older than the song changes.");
+        }
+        else if (pending.source.getParentDirectory() == pending.checkpointsFolder)
+            message += "\n" + TRANS ("Plugin settings in this checkpoint can be older than the song changes.");
+
+        if (pluginCapture.lastFullPass.toMilliseconds() > 0)
+            message += "\n" + TRANS ("Last completed plugin capture pass for this project") + juce::String::fromUTF8 (" · ")
+                       + pluginCapture.lastFullPass.formatted ("%d/%m/%Y %H:%M:%S");
     }
     else
         message += "\n\n" + TRANS ("No readable project backup was found.");
