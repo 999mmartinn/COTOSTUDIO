@@ -15,19 +15,23 @@ struct Request
     std::optional<Assessment> assessment;
 };
 
-struct Row
+struct ScanCounts
 {
-    juce::String key, path, format;
-    Entry entry;
+    int total = 0, valid = 0, failed = 0, excluded = 0, reused = 0;
+};
+
+struct InventoryView
+{
+    ScanCounts counts;
+    std::vector<Row> rows;
 };
 
 struct Progress
 {
     juce::String current, error;
-    int total = 0, valid = 0, failed = 0, excluded = 0;
-    bool finished = true;
-    uint64_t inventoryRevision = 0;
-    std::vector<Row> rows;
+    ScanCounts scan;
+    bool finished = true, hasScan = false;
+    std::shared_ptr<const InventoryView> inventory = std::make_shared<InventoryView>();
 };
 
 class Scanner final : private juce::Thread
@@ -41,6 +45,7 @@ public:
     bool start (Request, Completion = {});
     void cancel();
     Progress progress() const;
+    juce::Result exportTo (const juce::File&) const;
 
 private:
     void run() override;

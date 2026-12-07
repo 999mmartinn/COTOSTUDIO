@@ -134,7 +134,25 @@ bool usesWine (const juce::File& module)
     return input.openedOk() && input.readShort() == 0x5a4d;
 }
 
+ScanEnvironment::ScanEnvironment (const juce::File& settings)
+{
+    const auto wine = juce::SystemStats::getEnvironmentVariable ("WINELOADER", "/usr/bin/wine");
+    if (juce::File::isAbsolutePath (wine))
+        stamp << "|" << wine << "|" << metadata (juce::File (wine));
+    for (const auto* name : { "yabridge-host.exe", "yabridge-host.exe.so", "yabridge-host-32.exe", "yabridge-host-32.exe.so" })
+    {
+        const auto host = findBridgeHost (name);
+        stamp << "|" << host.getFullPathName() << "|" << metadata (host);
+    }
+    stamp << "|" << settings.getChildFile ("PluginScanWine").getFullPathName();
+}
+
 Candidate::Candidate (const juce::File& path, juce::String kind, const juce::File& settings)
+    : Candidate (path, std::move (kind), ScanEnvironment (settings))
+{
+}
+
+Candidate::Candidate (const juce::File& path, juce::String kind, const ScanEnvironment& environment)
     : module (path), binary (binaryFor (path)), format (std::move (kind)), architecture (architectureOf (binary)),
       key (format + "|" + path.getFullPathName())
 {
@@ -150,15 +168,7 @@ Candidate::Candidate (const juce::File& path, juce::String kind, const juce::Fil
                                                                + path.getFileNameWithoutExtension() + ".so"));
     }
 
-    const auto wine = juce::SystemStats::getEnvironmentVariable ("WINELOADER", "/usr/bin/wine");
-    if (juce::File::isAbsolutePath (wine))
-        stamp << "|" << wine << "|" << metadata (juce::File (wine));
-    for (const auto* name : { "yabridge-host.exe", "yabridge-host.exe.so", "yabridge-host-32.exe", "yabridge-host-32.exe.so" })
-    {
-        const auto host = findBridgeHost (name);
-        stamp << "|" << host.getFullPathName() << "|" << metadata (host);
-    }
-    stamp << "|" << settings.getChildFile ("PluginScanWine").getFullPathName();
+    stamp << environment.stamp;
     fingerprint = juce::SHA256 (stamp.toRawUTF8(), stamp.getNumBytesAsUTF8()).toHexString();
 }
 

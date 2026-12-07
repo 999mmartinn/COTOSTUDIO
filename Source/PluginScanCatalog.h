@@ -7,12 +7,19 @@ namespace pluginscan
 {
 bool usesWine (const juce::File& module);
 
+struct ScanEnvironment
+{
+    explicit ScanEnvironment (const juce::File& settings);
+    juce::String stamp;
+};
+
 struct Candidate
 {
     juce::File module, binary;
     juce::String format, architecture, key, fingerprint;
 
     Candidate (const juce::File&, juce::String format, const juce::File& settings);
+    Candidate (const juce::File&, juce::String format, const ScanEnvironment&);
 };
 
 struct Entry
@@ -22,6 +29,14 @@ struct Entry
     juce::String playback, editor, state;
     juce::String playbackTestedAt, editorTestedAt, stateTestedAt;
     juce::String testedAt;
+};
+
+struct Row
+{
+    juce::String key, path, format;
+    Entry entry;
+    juce::StringArray manufacturers;
+    juce::String manufacturerSource;
 };
 
 struct Assessment
@@ -50,4 +65,7 @@ private:
     juce::Result readStatus { juce::Result::ok() };
     std::map<juce::String, Entry> entries;
 };
+
+std::vector<Row> inventoryRows (const Catalog&);
+juce::Result exportInventory (const std::vector<Row>&, const juce::File& settings, const juce::File& destination);
 }

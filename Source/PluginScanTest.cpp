@@ -10,6 +10,23 @@ namespace pluginscan
 {
 bool runScanTests (const juce::StringArray& args, int& exitCode)
 {
+    if (! args.isEmpty() && args[0] == "--plugin-scan-export")
+    {
+        exitCode = 64;
+        if (args.size() != 3 || ! juce::File::isAbsolutePath (args[1]) || ! juce::File::isAbsolutePath (args[2]))
+            return true;
+        const juce::File settings (args[1]);
+        if (! settings.getChildFile ("PluginScanInventory.xml").existsAsFile())
+            return true;
+        const Catalog catalog (settings);
+        const auto result = catalog.health().wasOk()
+            ? exportInventory (inventoryRows (catalog), settings, juce::File (args[2])) : catalog.health();
+        if (result.failed())
+            std::cerr << result.getErrorMessage() << std::endl;
+        exitCode = result.wasOk() ? 0 : 1;
+        return true;
+    }
+
     if (! args.isEmpty() && args[0] == "--plugin-scan-inspect")
     {
         exitCode = 64;
@@ -52,6 +69,33 @@ bool runScanTests (const juce::StringArray& args, int& exitCode)
         std::cout << (condition ? "PASS " : "FAIL ") << message << std::endl;
         passed = passed && condition;
     };
+
+    {
+        Row row { "VST|/fixture/module.so", "/fixture/module.so", "VST", {}, { "Vendor" }, "plugin description" };
+        row.entry.outcome.status = "valid";
+        row.entry.outcome.log = "First line, with \"quotes\"\nSecond line";
+        row.entry.outcome.exitCode = 0;
+        row.entry.playback = "manually validated";
+        juce::PluginDescription classA, classB;
+        classA.name = "=example";
+        classB.name = "Second class";
+        row.entry.outcome.types.add (classA);
+        row.entry.outcome.types.add (classB);
+        const auto csv = directory.getChildFile ("inventory.csv");
+        const auto json = directory.getChildFile ("inventory.json");
+        expect (exportInventory ({ row }, settings, csv).wasOk()
+                    && exportInventory ({ row }, settings, json).wasOk(), "exports a multi-class inventory as CSV and JSON");
+        const auto document = juce::JSON::parse (json);
+        const auto modules = document.getProperty ("modules", {});
+        const auto exported = modules.isArray() && modules.size() == 1 ? (*modules.getArray())[0] : juce::var();
+        expect (exported.getProperty ("classes", {}).size() == 2
+                    && exported.getProperty ("playback", {}).toString() == row.entry.playback
+                    && exported.getProperty ("log", {}).toString() == row.entry.outcome.log,
+                "JSON preserves classes, musical assessment and multiline diagnostics");
+        const auto contents = csv.loadFileAsString();
+        expect (contents.contains ("\"'=example\"") && contents.contains ("First line, with \"\"quotes\"\"\nSecond line"),
+                "CSV escapes multiline fields and prefixes spreadsheet formula cells");
+    }
 
     Request sharedDirectory;
     sharedDirectory.discover = true;
