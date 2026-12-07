@@ -152,6 +152,10 @@ public:
     static void notePluginCapture (const juce::ValueTree&);
     std::vector<project::PluginStateCandidate> takePreviousPluginStates();
 
+    /** The replaced states plus the state each plugin has now, oldest first. For the moment this song
+        is about to be replaced by a fresh copy of itself. */
+    std::vector<project::PluginStateCandidate> takePluginStatesForHandover();
+
     /** Called on the message thread when replaced plugin states pile up between backups. The
         receiver must keep the valid ones (see project::absorbPluginStates). */
     void setPreviousStatesOverflow (std::function<void (std::vector<project::PluginStateCandidate>)> handler)
@@ -212,6 +216,7 @@ private:
     std::function<void (std::vector<project::PluginStateCandidate>)> previousStatesOverflow;
     std::map<juce::String, juce::String> observedPluginStates;
     void rememberPluginState (const juce::ValueTree&);
+    std::set<juce::String> presentPluginKeys() const;
     void notePluginChange (const juce::ValueTree&);
     int applyingDepth = 0;
     int tick = 0;

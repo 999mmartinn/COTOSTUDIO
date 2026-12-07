@@ -1303,10 +1303,7 @@ void EditSync::rememberPluginState (const juce::ValueTree& node)
 std::vector<project::PluginStateCandidate> EditSync::takePreviousPluginStates()
 {
     // Forget plugins that no longer exist, so deleted instances do not hold state forever.
-    std::set<juce::String> present;
-    for (auto plugin : te::getAllPlugins (edit, true))
-        if (const auto key = project::pluginStateKey (plugin->state); key.isNotEmpty())
-            present.insert (key);
+    const auto present = presentPluginKeys();
 
     for (auto it = observedPluginStates.begin(); it != observedPluginStates.end();)
         it = present.count (it->first) != 0 ? std::next (it) : observedPluginStates.erase (it);
@@ -1318,6 +1315,47 @@ std::vector<project::PluginStateCandidate> EditSync::takePreviousPluginStates()
 
     previousPluginStates.clear();
     pendingPreviousBytes = 0;
+    return result;
+}
+
+std::set<juce::String> EditSync::presentPluginKeys() const
+{
+    std::set<juce::String> keys;
+    const auto visit = [&keys] (const auto& self, const juce::ValueTree& node) -> void
+    {
+        if (node.hasType (te::IDs::PLUGIN))
+            if (const auto key = project::pluginStateKey (node); key.isNotEmpty())
+                keys.insert (key);
+
+        if (node.hasType (te::IDs::NOTE))
+            return;
+
+        for (const auto& child : node)
+            self (self, child);
+    };
+    visit (visit, root);
+    return keys;
+}
+
+std::vector<project::PluginStateCandidate> EditSync::takePluginStatesForHandover()
+{
+    auto result = takePreviousPluginStates();
+
+    // The current state comes after everything the plugin replaced. Without it, a fresh copy of
+    // this song that arrives with a failed or empty state would leave an older state as the last valid.
+    const auto visit = [&] (const auto& self, const juce::ValueTree& node) -> void
+    {
+        if (node.hasType (te::IDs::PLUGIN))
+            if (const auto key = project::pluginStateKey (node); key.isNotEmpty())
+                result.push_back ({ key, node[stateProperty].toString() });
+
+        if (node.hasType (te::IDs::NOTE))
+            return;
+
+        for (const auto& child : node)
+            self (self, child);
+    };
+    visit (visit, root);
     return result;
 }
 
