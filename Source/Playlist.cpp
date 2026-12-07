@@ -792,7 +792,7 @@ public:
         {
             auto r = clipBounds (clip).reduced (0.5f, 1.5f);
 
-            if (! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
+            if (r.isEmpty() || ! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
                 continue;
 
             // In a folded group: just a small bar in the clip's colour.
@@ -886,7 +886,7 @@ public:
 
                 auto r = clipBounds (clip).reduced (0.5f, 1.5f);
 
-                if (! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
+                if (r.isEmpty() || ! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
                     continue;
 
                 g.setColour (juce::Colours::white.withAlpha (0.22f));
