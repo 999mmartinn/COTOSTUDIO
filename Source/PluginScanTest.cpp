@@ -99,6 +99,52 @@ bool runScanTests (const juce::StringArray& args, int& exitCode)
             "reuses a failed result as long as its fingerprint is unchanged");
 
     const auto first = directory.getChildFile ("first.so");
+    const Candidate firstCandidate (first, "VST", settings);
+    const auto* previous = reloaded.find (firstCandidate);
+    if (previous != nullptr && ! previous->outcome.types.isEmpty())
+    {
+        const auto addCopy = [&] (const char* name, bool changeVersion, bool changeChannels)
+        {
+            const auto file = directory.getChildFile (name);
+            expect (first.copyFileTo (file), "copies a fixture for duplicate detection");
+            const Candidate candidate (file, "VST", settings);
+            auto result = previous->outcome;
+            for (auto& type : result.types)
+            {
+                type.fileOrIdentifier = file.getFullPathName();
+                if (changeVersion)
+                    type.version += ".1";
+                if (changeChannels)
+                    ++type.numInputChannels;
+            }
+            expect (reloaded.store (candidate, std::move (result)).wasOk(), "stores a fixture for duplicate detection");
+            const auto* stored = reloaded.find (candidate);
+            return stored != nullptr ? stored->duplicateOf : juce::String();
+        };
+        expect (addCopy ("identical.so", false, false) == firstCandidate.key, "marks an identical copy as a duplicate");
+        expect (addCopy ("version.so", true, false).isEmpty(), "keeps a different version separate");
+        expect (addCopy ("channels.so", false, true).isEmpty(), "keeps a different channel variant separate");
+    }
+    const auto earlyExit = scanModule (directory.getChildFile ("early-exit.so"), "VST", settings, false, cancel);
+    expect (earlyExit.status == "failed" && earlyExit.exitCode == 0, "quarantines a plugin that exits without returning a result");
+    const auto writeFailure = scanModule (directory.getChildFile ("write-fail.so"), "VST", settings, false, cancel);
+    expect (writeFailure.status == "infrastructure" && writeFailure.exitCode == 74, "distinguishes an unwritable result from plugin failure");
+
+    const auto previousTypes = previous != nullptr ? previous->outcome.types.size() : 0;
+    expect (reloaded.assess ({ firstCandidate.key, firstCandidate.fingerprint, &Entry::playback, "manually validated" }).wasOk(),
+            "records a manual playback result separately from scan results");
+    const Catalog withAssessment (settings);
+    const auto* manual = withAssessment.find (firstCandidate);
+    expect (manual != nullptr && manual->playback == "manually validated" && manual->editor == "untested"
+            && manual->state == "untested" && manual->outcome.status == "valid", "persists the four independent compatibility results");
+    expect (previousTypes > 0 && reloaded.store (firstCandidate, earlyExit).wasOk(), "records a failure after an earlier valid result");
+    const Catalog afterFailure (settings);
+    const auto* archived = afterFailure.find (firstCandidate);
+    const auto available = afterFailure.descriptions();
+    expect (archived != nullptr && archived->outcome.types.size() == previousTypes && previousTypes > 0
+            && std::none_of (available.begin(), available.end(), [&] (const auto& type) { return type.fileOrIdentifier == first.getFullPathName(); }),
+            "keeps the previous description out of the available plugin list when quarantined");
+
     const auto alias = directory.getChildFile ("alias.so");
     expect (first.createSymbolicLink (alias, false), "creates a test alias");
     expect (Candidate (first, "VST", settings).fingerprint == Candidate (alias, "VST", settings).fingerprint,

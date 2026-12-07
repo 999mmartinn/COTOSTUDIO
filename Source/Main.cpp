@@ -451,6 +451,7 @@ private:
         auto& plugins = engine->getPluginManager();
         plugins.abortCurrentPluginScan = [] {};
         plugins.knownPluginList.setCustomScanner (std::make_unique<IsolatedDiscoveryOnly>());
+        pluginscan::restorePluginCatalog (plugins, appdata::settingsFolder());
        #endif
         engine->getPluginManager().createBuiltInType<DrumSynthPlugin>();
         engine->getPluginManager().createBuiltInType<SamplerPlugin>();

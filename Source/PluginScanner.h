@@ -2,6 +2,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 #include "PluginScanCatalog.h"
+#include <optional>
 
 namespace pluginscan
 {
@@ -11,6 +12,7 @@ struct Request
     juce::Array<juce::File> files;
     juce::String format;
     bool discover = false, force = false, slow = false, allow32 = false;
+    std::optional<Assessment> assessment;
 };
 
 struct Row
@@ -42,7 +44,7 @@ public:
 
 private:
     void run() override;
-    void publishTypes (juce::Array<juce::PluginDescription>);
+    void publishOutcome (juce::String key, juce::String status, juce::Array<juce::PluginDescription>);
 
     tracktion::PluginManager& manager;
     const juce::File settings;
@@ -56,5 +58,6 @@ private:
 };
 
 bool runScanTests (const juce::StringArray&, int& exitCode);
+void restorePluginCatalog (tracktion::PluginManager&, const juce::File& settings);
 juce::DialogWindow* createPanel (Scanner&, juce::PropertiesFile&, juce::Component* owner);
 }

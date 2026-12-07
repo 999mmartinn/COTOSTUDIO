@@ -30,7 +30,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libfreetype-dev libfontconfig1-dev libgl-dev libegl-dev \
-            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev libxi-dev
+            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxrender-dev libxcomposite-dev libxi-dev \
+            bubblewrap xvfb apparmor-profiles
+          if ! bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / /bin/true; then
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / /bin/true
+          fi
           cmake --version
           ninja --version
           pkg-config --version
@@ -69,6 +74,7 @@ jobs:
           test -s "$vst2"
           test -d "$vst3"
           test -s "$vst3/Contents/x86_64-linux/SyncTestGain.so"
+          timeout --kill-after=5s 90 scripts/test-linux-plugin-scanner "$exe" "$vst2" "$vst3" 2>&1 | tee scanner-selftest.txt
           fixture_root=$(mktemp -d "$RUNNER_TEMP/cotostudio.XXXXXXXX")
           mkdir "$fixture_root/home" "$fixture_root/tmp"
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
@@ -99,6 +105,7 @@ jobs:
           path: |
             configure.log
             build.log
+            scanner-selftest.txt
             selftest.txt
             recovery-selftest.txt
             watchdog-selftest.txt

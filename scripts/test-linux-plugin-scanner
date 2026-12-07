@@ -17,6 +17,7 @@ cat > "$trial/fault.c" <<'SRC'
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 __attribute__((constructor)) static void fault(void)
@@ -25,7 +26,7 @@ __attribute__((constructor)) static void fault(void)
     raise(SIGABRT);
 #elif FAULT == 2
     raise(SIGSEGV);
-#else
+#elif FAULT == 3
     pid_t pid = fork();
     if (pid == 0)
     {
@@ -42,12 +43,20 @@ __attribute__((constructor)) static void fault(void)
 
     for (;;)
         pause();
+#elif FAULT == 4
+    _exit(0);
+#elif FAULT == 5
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/result.xml", getenv("TMPDIR"));
+    mkdir(path, 0700);
 #endif
 }
 SRC
 cc -shared -fPIC -DFAULT=1 "$trial/fault.c" -o "$trial/abort.so"
 cc -shared -fPIC -DFAULT=2 "$trial/fault.c" -o "$trial/segfault.so"
 cc -shared -fPIC -DFAULT=3 "$trial/fault.c" -o "$trial/hang.so"
+cc -shared -fPIC -DFAULT=4 "$trial/fault.c" -o "$trial/early-exit.so"
+cc -shared -fPIC -DFAULT=5 "$trial/fault.c" -o "$trial/write-fail.so"
 ulimit -c 0
 env -i HOME="$trial/home" XDG_RUNTIME_DIR="$trial/run" TMPDIR="$trial/tmp" PATH=/usr/bin LANG=C.UTF-8 \
     timeout --kill-after=5s 45s "$app" --plugin-scan-selftest "$trial" 2>&1 | tee "$trial/result.log"

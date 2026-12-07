@@ -2961,11 +2961,22 @@ void MainComponent::importFlTemplate()
                 request.allow32 = settings()->getBoolValue ("linuxPluginScanAllow32");
                 if (! getPluginScanner().start (std::move (request), [safe, performImport] (bool completed)
                 {
-                    if (safe != nullptr && completed)
+                    if (safe == nullptr)
+                        return;
+                    if (completed)
                         safe->askToSaveChanges (performImport);
+                    else
+                    {
+                        const auto error = safe->getPluginScanner().progress().error;
+                        auto message = TRANS ("FL import stopped during plugin discovery.");
+                        if (error.isNotEmpty())
+                            message += " " + TRANS (error);
+                        safe->appendLog (message);
+                    }
                 }))
                 {
-                    appendLog (TRANS ("A plugin scan is already running"));
+                    const auto error = getPluginScanner().progress().error;
+                    appendLog (error.isNotEmpty() ? TRANS (error) : TRANS ("A plugin scan is already running"));
                     return;
                 }
                 showPluginScanner();

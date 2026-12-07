@@ -15,7 +15,7 @@ juce::File moduleRoot (juce::File file)
 
 juce::String formatOf (const juce::File& file)
 {
-    return file.hasFileExtension ("vst3") ? "VST3" : file.hasFileExtension ("so;dll") ? "VST" : juce::String();
+    return file.hasFileExtension ("vst3") ? "VST3" : file.hasFileExtension ("so") ? "VST" : juce::String();
 }
 
 std::vector<Row> rowsFor (const Catalog& catalog)
@@ -29,6 +29,27 @@ std::vector<Row> rowsFor (const Catalog& catalog)
 bool failed (const juce::String& status)
 {
     return status == "failed" || status == "timeout";
+}
+
+void setAvailability (juce::KnownPluginList& list, const juce::String& key, const juce::String& status,
+                      const juce::Array<juce::PluginDescription>& types)
+{
+    const auto path = key.fromFirstOccurrenceOf ("|", false, false);
+    const auto format = key.upToFirstOccurrenceOf ("|", false, false);
+    const bool valid = status == "valid";
+    for (const auto& known : list.getTypes())
+        if (known.pluginFormatName == format && known.fileOrIdentifier == path
+            && (! valid || std::none_of (types.begin(), types.end(), [&] (const auto& type) { return known.isDuplicateOf (type); })))
+            list.removeType (known);
+
+    if (valid)
+    {
+        list.removeFromBlacklist (path);
+        for (const auto& type : types)
+            list.addType (type);
+    }
+    else if (failed (status))
+        list.addToBlacklist (path);
 }
 
 void addResult (Progress& progress, const juce::String& status)
@@ -98,6 +119,9 @@ juce::FileSearchPath searchPaths (juce::PropertiesFile& properties, const juce::
     return {};
 }
 
+constexpr std::array assessmentFields { &Entry::playback, &Entry::editor, &Entry::state };
+constexpr std::array assessmentValues { "untested", "manually validated", "manual test failed" };
+
 class Panel final : public juce::Component, private juce::ListBoxModel, private juce::Timer,
                     public juce::FileDragAndDropTarget
 {
@@ -129,6 +153,19 @@ public:
         detail.setReadOnly (true);
         detail.setMultiLine (true);
         detail.setScrollbarsShown (true);
+        const std::array assessmentNames { TRANS ("Playback"), TRANS ("Editor"), TRANS ("State restoration") };
+        for (size_t i = 0; i < assessments.size(); ++i)
+        {
+            auto& box = assessments[i];
+            addAndMakeVisible (assessmentLabels[i]);
+            assessmentLabels[i].setText (assessmentNames[i], juce::dontSendNotification);
+            addAndMakeVisible (box);
+            box.setTitle (assessmentNames[i]);
+            box.setEnabled (false);
+            for (size_t value = 0; value < assessmentValues.size(); ++value)
+                box.addItem (TRANS (assessmentValues[value]), static_cast<int> (value + 1));
+            box.onChange = [this, i] { recordAssessment (i); };
+        }
         addAndMakeVisible (progressLabel);
         addAndMakeVisible (currentLabel);
         addAndMakeVisible (progressBar);
@@ -167,6 +204,14 @@ public:
         currentLabel.setBounds (body.removeFromTop (24));
         progressBar.setBounds (body.removeFromTop (8));
         filter.setBounds (body.removeFromTop (30).reduced (0, 3));
+        auto assessmentRow = body.removeFromBottom (50);
+        const auto columnWidth = assessmentRow.getWidth() / static_cast<int> (assessments.size());
+        for (size_t i = 0; i < assessments.size(); ++i)
+        {
+            auto column = assessmentRow.removeFromLeft (columnWidth).reduced (4, 2);
+            assessmentLabels[i].setBounds (column.removeFromTop (20));
+            assessments[i].setBounds (column);
+        }
         detail.setBounds (body.removeFromBottom (125).withTrimmedTop (5));
         list.setBounds (body);
     }
@@ -194,12 +239,25 @@ public:
         if (index < 0 || index >= getNumRows())
         {
             selectedKey.clear();
+            selectedIsValid = false;
+            for (auto& box : assessments)
+                box.setSelectedId (0, juce::dontSendNotification);
             detail.clear();
             return;
         }
         const auto& row = snapshot.rows[visible[static_cast<size_t> (index)]];
         selectedKey = row.key;
         const auto& entry = row.entry;
+        selectedIsValid = entry.outcome.status == "valid";
+        for (size_t i = 0; i < assessments.size(); ++i)
+        {
+            const auto value = std::find_if (assessmentValues.begin(), assessmentValues.end(), [&] (const auto* option)
+            {
+                return entry.*assessmentFields[i] == juce::String (option);
+            });
+            const auto id = value != assessmentValues.end() ? static_cast<int> (value - assessmentValues.begin() + 1) : 1;
+            assessments[i].setSelectedId (id, juce::dontSendNotification);
+        }
         auto text = row.path + "\n" + entry.binary + "\n" + statusText (entry.outcome.status)
                     + " · " + juce::String (entry.outcome.elapsedMs) + " ms";
         if (entry.outcome.exitCode >= 0)
@@ -210,9 +268,6 @@ public:
             text += "\n" + entry.outcome.log;
         if (entry.duplicateOf.isNotEmpty())
             text += "\n" + TRANS ("Duplicate of") + " " + entry.duplicateOf.fromFirstOccurrenceOf ("|", false, false);
-        text += "\n" + TRANS ("Playback") + ": " + TRANS (entry.playback)
-                + " · " + TRANS ("Editor") + ": " + TRANS (entry.editor)
-                + " · " + TRANS ("State restoration") + ": " + TRANS (entry.state);
         detail.setText (text, false);
     }
 
@@ -235,6 +290,20 @@ public:
     }
 
 private:
+    void recordAssessment (size_t axis)
+    {
+        const auto index = list.getSelectedRow();
+        const auto value = assessments[axis].getSelectedId();
+        if (index < 0 || index >= getNumRows() || value <= 0 || ! selectedIsValid)
+            return;
+
+        const auto& row = snapshot.rows[visible[static_cast<size_t> (index)]];
+        Request request;
+        request.assessment = Assessment { row.key, row.entry.fingerprint, assessmentFields[axis], assessmentValues[static_cast<size_t> (value - 1)] };
+        if (! service.start (std::move (request)))
+            selectedRowsChanged (index);
+    }
+
     void startScan (bool force)
     {
         properties.setValue ("lastPluginScanPath_VST", paths2.getText());
@@ -291,6 +360,8 @@ private:
 
     void timerCallback() override
     {
+        if (! isShowing())
+            return;
         auto next = service.progress();
         const bool changed = next.inventoryRevision != snapshot.inventoryRevision;
         snapshot = std::move (next);
@@ -309,6 +380,8 @@ private:
                               juce::dontSendNotification);
         if (changed || visible.empty())
             refreshRows();
+        for (auto& box : assessments)
+            box.setEnabled (snapshot.finished && selectedIsValid);
     }
 
     Scanner& service;
@@ -319,12 +392,23 @@ private:
     juce::TextButton scan { TRANS ("Scan changes") }, rescan { TRANS ("Rescan all") },
                      retry { TRANS ("Retry selected") }, cancelButton { TRANS ("Cancel") };
     juce::ListBox list;
+    std::array<juce::Label, 3> assessmentLabels;
+    std::array<juce::ComboBox, 3> assessments;
     double fraction = 0.0;
     juce::ProgressBar progressBar { fraction };
     Progress snapshot;
     juce::String selectedKey;
+    bool selectedIsValid = false;
     std::vector<size_t> visible;
 };
+}
+
+void restorePluginCatalog (tracktion::PluginManager& manager, const juce::File& settings)
+{
+    const Catalog catalog (settings);
+    for (const auto& [key, entry] : catalog.all())
+        if (entry.outcome.status != "previous failure")
+            setAvailability (manager.knownPluginList, key, entry.outcome.status, entry.outcome.types);
 }
 
 Scanner::Scanner (tracktion::PluginManager& pm, juce::File folder, std::function<bool()> allowed)
@@ -332,12 +416,11 @@ Scanner::Scanner (tracktion::PluginManager& pm, juce::File folder, std::function
 {
     Catalog catalog (settings);
     display.rows = rowsFor (catalog);
+    display.total = static_cast<int> (catalog.all().size());
+    for (const auto& [key, entry] : catalog.all())
+        addResult (display, entry.outcome.status);
     ++display.inventoryRevision;
     display.error = catalog.health().getErrorMessage();
-    const auto known = manager.knownPluginList.getTypes();
-    for (const auto& type : catalog.descriptions())
-        if (std::none_of (known.begin(), known.end(), [&] (const auto& existing) { return type.isDuplicateOf (existing); }))
-            manager.knownPluginList.addType (type);
 }
 
 Scanner::~Scanner()
@@ -363,9 +446,10 @@ bool Scanner::start (Request next, Completion onComplete)
     {
         const std::lock_guard lock (mutex);
         display.finished = false;
-        display.current = TRANS ("Finding plugin modules…");
+        display.current = request.assessment ? TRANS ("Saving compatibility result…") : TRANS ("Finding plugin modules…");
         display.error.clear();
-        display.total = display.valid = display.failed = display.excluded = 0;
+        if (! request.assessment)
+            display.total = display.valid = display.failed = display.excluded = 0;
     }
     if (startThread())
         return true;
@@ -384,18 +468,14 @@ Progress Scanner::progress() const
     return display;
 }
 
-void Scanner::publishTypes (juce::Array<juce::PluginDescription> types)
+void Scanner::publishOutcome (juce::String key, juce::String status, juce::Array<juce::PluginDescription> types)
 {
     const std::weak_ptr<int> active (lifetime);
-    juce::MessageManager::callAsync ([active, list = &manager.knownPluginList, types = std::move (types)]
+    juce::MessageManager::callAsync ([active, list = &manager.knownPluginList, key = std::move (key),
+                                    status = std::move (status), types = std::move (types)]
     {
-        if (active.expired())
-            return;
-        for (const auto& type : types)
-        {
-            list->removeFromBlacklist (type.fileOrIdentifier);
-            list->addType (type);
-        }
+        if (! active.expired())
+            setAvailability (*list, key, status, types);
     });
 }
 
@@ -409,7 +489,15 @@ void Scanner::run()
     if (! acquired)
         error = juce::Result::fail ("Another scanner is already using this profile");
 
-    if (acquired)
+    if (acquired && request.assessment)
+    {
+        Catalog catalog (settings);
+        error = catalog.health().wasOk() ? catalog.assess (*request.assessment) : catalog.health();
+        const std::lock_guard lock (mutex);
+        display.rows = rowsFor (catalog);
+        ++display.inventoryRevision;
+    }
+    else if (acquired)
     {
         Catalog catalog (settings);
         error = catalog.health();
@@ -435,8 +523,6 @@ void Scanner::run()
                 && ((exclude && cached->outcome.status == "excluded")
                     || (! exclude && (cached->outcome.status == "valid" || failed (cached->outcome.status)))))
             {
-                if (cached->outcome.status == "valid")
-                    publishTypes (cached->outcome.types);
                 const std::lock_guard lock (mutex);
                 addResult (display, cached->outcome.status);
                 continue;
@@ -471,8 +557,8 @@ void Scanner::run()
             auto types = outcome.types;
             const auto status = outcome.status;
             error = catalog.store (candidate, std::move (outcome));
-            if (error.wasOk() && status == "valid")
-                publishTypes (std::move (types));
+            if (error.wasOk())
+                publishOutcome (candidate.key, status, std::move (types));
             {
                 const std::lock_guard lock (mutex);
                 addResult (display, status);
@@ -480,14 +566,16 @@ void Scanner::run()
                 ++display.inventoryRevision;
             }
         }
-        exclusive.exit();
     }
+    if (acquired)
+        exclusive.exit();
 
     const bool completed = ! cancelled.load() && error.wasOk();
     {
         const std::lock_guard lock (mutex);
         display.error = error.getErrorMessage();
-        display.current = cancelled.load() ? TRANS ("Scan cancelled") : TRANS ("Scan finished");
+        display.current = request.assessment ? TRANS ("Compatibility result saved")
+                                             : cancelled.load() ? TRANS ("Scan cancelled") : TRANS ("Scan finished");
         display.finished = true;
     }
     if (onComplete)

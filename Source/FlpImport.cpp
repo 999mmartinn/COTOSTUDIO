@@ -7,6 +7,9 @@
 #include "ReverbPlugin.h"
 #include "SamplerPlugin.h"
 #include "MoreFx.h"
+#if JUCE_LINUX
+ #include "PluginScanCatalog.h"
+#endif
 #include <cmath>
 #include <map>
 #include <set>
@@ -1311,6 +1314,27 @@ juce::String dryRun (te::Engine& engine, const juce::File& file, const juce::Str
         if (! skip.contains (p.inserts[n].displayName(), true))
             options.inserts.add (n);
 
+    juce::StringArray lines;
+   #if JUCE_LINUX
+    // CLI diagnostics have no running project or UI. Their workers use disposable prefixes.
+    const std::atomic<bool> cancelled { false };
+    for (const auto& module : localVST2sToScan (engine, p))
+    {
+        const pluginscan::Candidate candidate (module, "VST", module.getParentDirectory());
+        if (candidate.architecture == "x86")
+        {
+            lines.add (module.getFileName() + ": 32-bit module excluded");
+            continue;
+        }
+        const auto result = pluginscan::scanModule (module, "VST", {}, false, cancelled);
+        if (result.status == "valid")
+            for (const auto& type : result.types)
+                engine.getPluginManager().knownPluginList.addType (type);
+        else
+            lines.add (module.getFileName() + ": " + result.reason);
+    }
+   #endif
+
     auto edit = te::createEmptyEdit (engine, juce::File());
 
     for (auto* t : te::getAudioTracks (*edit))
@@ -1318,7 +1342,6 @@ juce::String dryRun (te::Engine& engine, const juce::File& file, const juce::Str
 
     // (No sounds are copied in a dry run: no song audio store here.)
     const auto report = apply (*edit, p, options);
-    juce::StringArray lines;
     lines.add (report.toText());
 
     if (p.hasBeat())
@@ -1462,7 +1485,7 @@ juce::Array<juce::File> localVST2sToScan (te::Engine& engine, const Project& pro
             return;
 
         const juce::File file (effect.file);
-        if (file.existsAsFile())
+        if (file.hasFileExtension ("so") && file.existsAsFile())
             files.addIfNotAlreadyThere (file);
     };
     for (const auto& insert : project.inserts)

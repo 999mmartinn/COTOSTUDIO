@@ -35,6 +35,9 @@
 #include "NoteTools.h"
 #include "AudioTools.h"
 #include "SelfTestMp3.h"
+#if JUCE_LINUX
+ #include "PluginScanProcess.h"
+#endif
 
 namespace
 {
@@ -6395,6 +6398,22 @@ private:
 
                 flimport::Project project;
                 const auto parseError = flimport::parse (w.finish(), project);
+               #if JUCE_LINUX
+                // Linux prepares the FLP's local VST2s before apply(), using the same
+                // isolated discovery as the interactive import. This test has no UI.
+                const std::atomic<bool> cancelled { false };
+                for (const auto& module : flimport::localVST2sToScan (engine, project))
+                {
+                    auto scan = pluginscan::scanModule (module, "VST", testRoot, false, cancelled);
+                    if (scan.status != "valid")
+                    {
+                        std::cout << "    isolated FLP preflight: " << scan.reason << " " << scan.log << std::endl;
+                        return false;
+                    }
+                    for (const auto& type : scan.types)
+                        pm.knownPluginList.addType (type);
+                }
+               #endif
                 auto edit = te::createEmptyEdit (engine, juce::File());
                 for (auto* t : te::getAudioTracks (*edit))
                     edit->deleteTrack (t);
