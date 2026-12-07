@@ -116,6 +116,8 @@ namespace theme
         void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
         juce::Font getComboBoxFont (juce::ComboBox&) override;
         void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+        juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;
+        void drawResizableFrame (juce::Graphics&, int w, int h, const juce::BorderSize<int>&) override;
         void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
         void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
                                 bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,

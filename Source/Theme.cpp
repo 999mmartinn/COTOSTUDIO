@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "PopupMenuOptions.h"
 #include "BinaryData.h"
 
 namespace theme
@@ -682,6 +683,21 @@ void Look::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
     label.setBounds (4, 1, box.getWidth() - 26, box.getHeight() - 2);
     label.setFont (getComboBoxFont (box));
+}
+
+juce::Component* Look::getParentComponentForMenuOptions (const juce::PopupMenu::Options& options)
+{
+    return menus::parentWindow (options);
+}
+
+void Look::drawResizableFrame (juce::Graphics& g, int w, int h, const juce::BorderSize<int>& border)
+{
+    // Embedded PopupMenus call drawResizableFrame with their uniform menu border size;
+    // skip it so rounded Nocturno menus don't get a square frame drawn over their corners.
+    if (border.getTop() > 0)
+        return;
+
+    juce::LookAndFeel_V4::drawResizableFrame (g, w, h, border);
 }
 
 void Look::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
