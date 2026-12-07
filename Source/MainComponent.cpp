@@ -1,4 +1,7 @@
 #include "Recovery.h"
+#if JUCE_LINUX
+ #include "PluginScanner.h"
+#endif
 #include "MainComponent.h"
 #include "FileDialogs.h"
 #include "Backups.h"
@@ -1172,6 +1175,10 @@ MainComponent::MainComponent (te::Engine& e)
 
 MainComponent::~MainComponent()
 {
+   #if JUCE_LINUX
+    pluginScannerDialog.reset();
+    pluginScanner.reset();
+   #endif
     pluginwindows::forwardKey = nullptr;
     pluginwindows::beforeExternalEditor = nullptr;
     bottomTabs.getTabbedButtonBar().removeChangeListener (&tabWatcher);
@@ -2902,7 +2909,7 @@ void MainComponent::importFlTemplate()
             auto options = chosenOptions;
             options.assets = &session.getAssetStore();
 
-            askToSaveChanges ([this, project, file, options]
+            auto performImport = [this, project, file, options]
             {
                 flimport::Report report;
                 const auto name = file.getFileNameWithoutExtension();
@@ -2941,7 +2948,31 @@ void MainComponent::importFlTemplate()
                                            report.toText() + "\n\n"
                                            + (beat ? TRANS ("Next: press Play (SONG mode) to hear it, then save it (Ctrl+S). Sounds and plugins listed above need your attention.")
                                                    : TRANS ("Next: in the mixer, pick the input of the insert you record on and arm it, then File > Templates > Save this song as a template.")));
-            });
+            };
+
+           #if JUCE_LINUX
+            auto files = flimport::localVST2sToScan (engine, *project);
+            if (! session.isProjectInSafeMode() && ! files.isEmpty())
+            {
+                auto safe = juce::Component::SafePointer<MainComponent> (this);
+                pluginscan::Request request;
+                request.files = std::move (files);
+                request.format = "VST";
+                request.allow32 = settings()->getBoolValue ("linuxPluginScanAllow32");
+                if (! getPluginScanner().start (std::move (request), [safe, performImport] (bool completed)
+                {
+                    if (safe != nullptr && completed)
+                        safe->askToSaveChanges (performImport);
+                }))
+                {
+                    appendLog (TRANS ("A plugin scan is already running"));
+                    return;
+                }
+                showPluginScanner();
+                return;
+            }
+           #endif
+            askToSaveChanges (std::move (performImport));
         });
     });
 }
@@ -3003,6 +3034,14 @@ void MainComponent::openSongFile (const juce::File& file, bool safeMode)
         return;
     }
 
+   #if JUCE_LINUX
+    if (safeMode && pluginScanner != nullptr)
+    {
+        pluginScanner->cancel();
+        if (pluginScannerDialog != nullptr)
+            pluginScannerDialog->setVisible (false);
+    }
+   #endif
     appendLog (TRANS ("Opening {FILE}...").replace ("{FILE}", file.getFileName()));
     expectingOwnSong = true;
 
@@ -3497,6 +3536,16 @@ void MainComponent::showRecovery()
     });
 }
 
+#if JUCE_LINUX
+pluginscan::Scanner& MainComponent::getPluginScanner()
+{
+    if (pluginScanner == nullptr)
+        pluginScanner = std::make_unique<pluginscan::Scanner> (engine.getPluginManager(), appdata::settingsFolder(),
+                                                               [this] { return ! session.isProjectInSafeMode(); });
+    return *pluginScanner;
+}
+#endif
+
 void MainComponent::showPluginScanner()
 {
     if (session.isProjectInSafeMode())
@@ -3505,6 +3554,12 @@ void MainComponent::showPluginScanner()
         return;
     }
 
+   #if JUCE_LINUX
+    if (pluginScannerDialog == nullptr)
+        pluginScannerDialog.reset (pluginscan::createPanel (getPluginScanner(), *settings(), filedialogs::owner (this)));
+    pluginScannerDialog->setVisible (true);
+    pluginScannerDialog->toFront (true);
+   #else
     auto& pm = engine.getPluginManager();
     auto deadMansPedal = appdata::settingsFolder().getChildFile ("PluginScanCrashes.txt");
 
@@ -3541,6 +3596,7 @@ void MainComponent::showPluginScanner()
     o.useNativeTitleBar = true;
     o.resizable = true;
     o.launchAsync();
+   #endif
 }
 
 void MainComponent::showAudioSettings()

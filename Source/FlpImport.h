@@ -236,6 +236,9 @@ namespace flimport
 
     /** Builds the chosen parts of the FL project into an (empty) song: inserts,
         effects, routing, sends, faders, tempo, playlist track names. Message thread. */
+   #if JUCE_LINUX
+    juce::Array<juce::File> localVST2sToScan (te::Engine&, const Project&);
+   #endif
     Report apply (te::Edit&, const Project&, const Options&);
 
     /** A readable summary of what an .flp holds (developer option --flp-info=<file>). */

@@ -1,0 +1,129 @@
+#include "PluginScanner.h"
+
+#include <chrono>
+#include <fcntl.h>
+#include <iostream>
+#include <sys/file.h>
+#include <unistd.h>
+
+namespace pluginscan
+{
+bool runScanTests (const juce::StringArray& args, int& exitCode)
+{
+    if (! args.isEmpty() && args[0] == "--plugin-scan-inspect")
+    {
+        exitCode = 64;
+        if (args.size() != 4 || ! juce::File::isAbsolutePath (args[1])
+            || ! juce::File::isAbsolutePath (args[3]) || (args[2] != "VST" && args[2] != "VST3"))
+            return true;
+
+        const juce::File module (args[3]);
+        const juce::File settings (args[1]);
+        if (settings.createDirectory().failed())
+            return true;
+        const Candidate candidate (module, args[2], settings);
+        std::atomic<bool> cancel { false };
+        const auto result = scanModule (candidate.module, candidate.format, settings, true, cancel);
+        std::cout << result.status << " (" << result.exitCode << ", " << result.elapsedMs << " ms)"
+                  << " " << result.reason << " " << result.log << std::endl;
+        for (const auto& type : result.types)
+            std::cout << type.pluginFormatName << " " << type.name << " " << type.version << std::endl;
+        exitCode = result.status == "valid" ? 0 : 1;
+        return true;
+    }
+
+    if (args.isEmpty() || args[0] != "--plugin-scan-selftest")
+        return false;
+
+    exitCode = 1;
+    if (args.size() != 2 || ! juce::File::isAbsolutePath (args[1]))
+        return true;
+
+    const juce::File directory (args[1]);
+    const auto settings = directory.getChildFile ("Settings");
+    if (settings.createDirectory().failed())
+        return true;
+
+    Catalog inventory (settings);
+    std::atomic<bool> cancel { false };
+    bool passed = true;
+    const auto expect = [&] (bool condition, const char* message)
+    {
+        std::cout << (condition ? "PASS " : "FAIL ") << message << std::endl;
+        passed = passed && condition;
+    };
+
+    for (const auto& test : { "first.so", "abort.so", "segfault.so", "hang.so", "last.vst3" })
+    {
+        const auto module = directory.getChildFile (test);
+        const auto format = module.hasFileExtension ("vst3") ? "VST3" : "VST";
+        Candidate candidate (module, format, settings);
+        auto result = scanModule (module, format, settings, false, cancel, 2);
+        std::cout << test << ": " << result.status << " (" << result.exitCode << ", " << result.elapsedMs << " ms)"
+                  << " " << result.reason << " " << result.log << std::endl;
+        if (candidate.module.hasFileExtension ("vst3") || candidate.module.getFileName() == "first.so")
+            expect (result.status == "valid" && result.types.size() > 0, "enumerates a valid plug-in");
+        else if (candidate.module.getFileName() == "abort.so")
+            expect (result.status == "failed" && result.exitCode == 134, "contains SIGABRT");
+        else if (candidate.module.getFileName() == "segfault.so")
+            expect (result.status == "failed" && result.exitCode == 139, "contains SIGSEGV");
+        else
+            expect (result.status == "timeout", "ends a blocked scan at its deadline");
+
+        expect (inventory.store (candidate, std::move (result)).wasOk(), "persists the module outcome");
+    }
+
+    const auto lockPath = settings.getChildFile ("PluginScanWine/descendant.lock");
+    const auto fd = open (lockPath.getFullPathName().toRawUTF8(), O_RDWR | O_CLOEXEC);
+    expect (fd >= 0 && flock (fd, LOCK_EX | LOCK_NB) == 0, "reaps a descendant that called setsid");
+    if (fd >= 0)
+        close (fd);
+
+    const auto hang = directory.getChildFile ("hang.so");
+    std::jthread requestStop ([&] { juce::Thread::sleep (350); cancel.store (true); });
+    const auto cancelled = scanModule (hang, "VST", settings, false, cancel);
+    requestStop.join();
+    expect (cancelled.status == "cancelled", "cancels the worker without quarantining it");
+
+    auto badSettings = directory.getChildFile ("blocked-settings");
+    badSettings.replaceWithText ("not a directory");
+    cancel.store (false);
+    const auto cannotStart = scanModule (hang, "VST", badSettings, false, cancel);
+    expect (cannotStart.status == "infrastructure", "reports a scanner startup failure");
+
+    Catalog reloaded (settings);
+    expect (reloaded.health().wasOk() && reloaded.all().size() == 5 && reloaded.descriptions().size() >= 2,
+            "restores outcomes and valid descriptions after reopening the inventory");
+    const Candidate same (hang, "VST", settings);
+    expect (reloaded.find (same) != nullptr && reloaded.find (same)->outcome.status == "timeout",
+            "reuses a failed result as long as its fingerprint is unchanged");
+
+    const auto first = directory.getChildFile ("first.so");
+    const auto alias = directory.getChildFile ("alias.so");
+    expect (first.createSymbolicLink (alias, false), "creates a test alias");
+    expect (Candidate (first, "VST", settings).fingerprint == Candidate (alias, "VST", settings).fingerprint,
+            "aliases of the same native binary share the scan fingerprint");
+
+    auto bridge = directory.getChildFile ("bitbridge.so");
+    auto pe = bridge.withFileExtension ("dll");
+    expect (first.copyFileTo (bridge), "creates a test bridge wrapper");
+    juce::MemoryBlock peBytes (256, true);
+    auto* peHeader = static_cast<unsigned char*> (peBytes.getData());
+    peHeader[0] = 'M';
+    peHeader[1] = 'Z';
+    peHeader[0x3c] = 0x80;
+    peHeader[0x80] = 'P';
+    peHeader[0x81] = 'E';
+    peHeader[0x84] = 0x4c;
+    peHeader[0x85] = 0x01;
+    expect (pe.replaceWithData (peBytes.getData(), peBytes.getSize()), "writes a test PE header");
+    const Candidate bridged (bridge, "VST", settings);
+    expect (bridged.architecture == "x86", "uses the Windows target architecture behind an ELF wrapper");
+    expect (pe.appendText ("changed"), "changes the PE without touching its wrapper");
+    expect (Candidate (bridge, "VST", settings).fingerprint != bridged.fingerprint,
+            "invalidates the scan when only the target changes");
+
+    exitCode = passed ? 0 : 1;
+    return true;
+}
+}

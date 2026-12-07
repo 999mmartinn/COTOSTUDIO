@@ -1444,6 +1444,35 @@ void applyBeat (te::Edit&, const Project&, const Options&, const std::map<int, t
 
 /** VST2s FL used that haven't been scanned here: if their file is where FL had it, they
     are added to the plugin list (so a beat with Omnisphere loads without a full scan). */
+#if JUCE_LINUX
+juce::Array<juce::File> localVST2sToScan (te::Engine& engine, const Project& project)
+{
+    const auto known = engine.getPluginManager().knownPluginList.getTypes();
+    juce::Array<juce::File> files;
+    const auto add = [&] (const Effect& effect)
+    {
+        if (! effect.isVST || effect.isVST3 || ! juce::File::isAbsolutePath (effect.file))
+            return;
+
+        if (std::any_of (known.begin(), known.end(), [&] (const auto& type)
+            {
+                return type.pluginFormatName == "VST"
+                    && (type.uniqueId == effect.vst2ID || type.fileOrIdentifier == effect.file);
+            }))
+            return;
+
+        const juce::File file (effect.file);
+        if (file.existsAsFile())
+            files.addIfNotAlreadyThere (file);
+    };
+    for (const auto& insert : project.inserts)
+        for (const auto& effect : insert.effects)
+            add (effect);
+    for (const auto& channel : project.channels)
+        add (channel.plugin);
+    return files;
+}
+#else
 static void scanFlVST2s (te::Engine& engine, const Project& project)
 {
     auto& pm = engine.getPluginManager();
@@ -1486,6 +1515,8 @@ static void scanFlVST2s (te::Engine& engine, const Project& project)
         check (c.plugin);
 }
 
+#endif
+
 /** COTOSTUDIO's own effect standing in for one of FL's: { type, name }, or empty. */
 static std::pair<juce::String, juce::String> ourVersionOf (const juce::String& flKind)
 {
@@ -1503,7 +1534,9 @@ static std::pair<juce::String, juce::String> ourVersionOf (const juce::String& f
 Report apply (te::Edit& edit, const Project& project, const Options& options)
 {
     Report report;
+   #if ! JUCE_LINUX
     scanFlVST2s (edit.engine, project);
+   #endif
     const auto known = edit.engine.getPluginManager().knownPluginList.getTypes();
     std::map<int, te::AudioTrack*> made;   // FL insert number -> our insert
 

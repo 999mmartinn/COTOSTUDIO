@@ -178,6 +178,7 @@ else()
 endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(COTOSTUDIO PRIVATE Source/PluginScanProcess.cpp Source/PluginScanCatalog.cpp Source/PluginScanner.cpp Source/PluginScanTest.cpp)
     option(COTOSTUDIO_LINUX_DESKTOP "Enable the Linux desktop and ALSA device backend" OFF)
     option(COTOSTUDIO_LINUX_JACK "Enable the JUCE JACK device backend on Linux" OFF)
     # The experimental desktop launcher isolates IPC from the host XWayland server.

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+app=$(realpath -- "${1:?COTOSTUDIO executable}")
+vst2=$(realpath -- "${2:?SyncTestGain VST2}")
+vst3=$(realpath -- "${3:?SyncTestGain VST3 bundle}")
+trial=$(mktemp -d /tmp/cotostudio-scan-test.XXXXXXXX)
+printf 'Scan test evidence: %s\n' "$trial"
+mkdir -p "$trial"/{home,run,tmp}
+cp -- "$vst2" "$trial/first.so"
+# A VST3 bundle uses its own name to locate the ELF under Contents.
+cp -a -- "$vst3" "$trial/last.vst3"
+mv -- "$trial/last.vst3/Contents/x86_64-linux/$(basename "$vst3" .vst3).so" "$trial/last.vst3/Contents/x86_64-linux/last.so"
+cat > "$trial/fault.c" <<'SRC'
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+__attribute__((constructor)) static void fault(void)
+{
+#if FAULT == 1
+    raise(SIGABRT);
+#elif FAULT == 2
+    raise(SIGSEGV);
+#else
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        setsid();
+        char path[4096];
+        snprintf(path, sizeof(path), "%s/descendant.lock", getenv("WINEPREFIX"));
+        int fd = open(path, O_CREAT | O_RDWR, 0600);
+        if (fd < 0 || flock(fd, LOCK_EX) != 0)
+            _exit(1);
+
+        for (;;)
+            pause();
+    }
+
+    for (;;)
+        pause();
+#endif
+}
+SRC
+cc -shared -fPIC -DFAULT=1 "$trial/fault.c" -o "$trial/abort.so"
+cc -shared -fPIC -DFAULT=2 "$trial/fault.c" -o "$trial/segfault.so"
+cc -shared -fPIC -DFAULT=3 "$trial/fault.c" -o "$trial/hang.so"
+ulimit -c 0
+env -i HOME="$trial/home" XDG_RUNTIME_DIR="$trial/run" TMPDIR="$trial/tmp" PATH=/usr/bin LANG=C.UTF-8 \
+    timeout --kill-after=5s 45s "$app" --plugin-scan-selftest "$trial" 2>&1 | tee "$trial/result.log"
+mkdir "$trial/empty-path"
+status=0
+env -i HOME="$trial/home" XDG_RUNTIME_DIR="$trial/run" TMPDIR="$trial/tmp" PATH="$trial/empty-path" LANG=C.UTF-8 \
+    /usr/bin/timeout --kill-after=2s 10s "$app" --plugin-scan-inspect "$trial/Settings" VST "$trial/first.so" \
+    >"$trial/start-failure.log" 2>&1 || status=$?
+test "$status" = 1
+rg -q '^infrastructure .*Could not start the isolated scanner' "$trial/start-failure.log"
+printf 'PASS missing sandbox executable fails closed\n'

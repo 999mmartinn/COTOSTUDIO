@@ -19,9 +19,24 @@
 #include "FlpImportDialog.h"
 #include <iostream>
 #include "PatternCompiler.h"
+#if JUCE_LINUX
+ #include "PluginScanner.h"
+#endif
 
 #if COTOSTUDIO_EXPERIMENTAL
  #include "CotoRevision.h"
+#endif
+
+#if JUCE_LINUX
+struct IsolatedDiscoveryOnly final : juce::KnownPluginList::CustomScanner
+{
+    bool findPluginTypesFor (juce::AudioPluginFormat&, juce::OwnedArray<juce::PluginDescription>&,
+                             const juce::String&) override
+    {
+        juce::Logger::writeToLog ("Plugin discovery requires the isolated Linux scanner");
+        return true;
+    }
+};
 #endif
 
 /** Engine settings: raw recordings go to this copy's own folder (see Recorder). */
@@ -172,6 +187,17 @@ public:
     void initialise (const juce::String&) override
     {
         auto args = getCommandLineParameterArray();
+       #if JUCE_LINUX
+        int scanExitCode = 0;
+        if (pluginscan::runWorker (args, scanExitCode) || pluginscan::runScanTests (args, scanExitCode))
+        {
+            isPluginScanWorker = true;
+            setApplicationReturnValue (scanExitCode);
+            quit();
+            return;
+        }
+       #endif
+
 
        #if ! (JUCE_WINDOWS && COTOSTUDIO_EXPERIMENTAL)
         for (auto& a : args)
@@ -277,6 +303,10 @@ public:
 
     void shutdown() override
     {
+       #if JUCE_LINUX
+        if (isPluginScanWorker)
+            return;
+       #endif
         recovery::beginShutdown();
         migrationWindow.reset();
         selfTest.reset();
@@ -404,6 +434,9 @@ private:
    #if COTOSTUDIO_EXPERIMENTAL && JUCE_WINDOWS
     std::unique_ptr<juce::FileLogger> fileLogger;
    #endif
+   #if JUCE_LINUX
+    bool isPluginScanWorker = false;
+   #endif
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<SelfTest> selfTest;
@@ -413,6 +446,12 @@ private:
     {
         engine = std::make_unique<te::Engine> (std::make_unique<AppPropertyStorage>(), std::make_unique<AppUIBehaviour>(),
                                                std::make_unique<AppEngineBehaviour>());
+       #if JUCE_LINUX
+        // Tracktion's stock scanner can fall back to loading in this process.
+        auto& plugins = engine->getPluginManager();
+        plugins.abortCurrentPluginScan = [] {};
+        plugins.knownPluginList.setCustomScanner (std::make_unique<IsolatedDiscoveryOnly>());
+       #endif
         engine->getPluginManager().createBuiltInType<DrumSynthPlugin>();
         engine->getPluginManager().createBuiltInType<SamplerPlugin>();
         engine->getPluginManager().createBuiltInType<ParametricEQPlugin>();

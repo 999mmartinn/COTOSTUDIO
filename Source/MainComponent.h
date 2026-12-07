@@ -14,6 +14,10 @@
 #include "Chrome.h"
 
 //==============================================================================
+#if JUCE_LINUX
+namespace pluginscan { class Scanner; }
+#endif
+
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
                        private juce::Timer,
@@ -244,6 +248,11 @@ private:
     void selectPattern (const juce::String& sid);
     void showPatternMenu();
     void showPluginScanner();
+   #if JUCE_LINUX
+    pluginscan::Scanner& getPluginScanner();
+    std::unique_ptr<pluginscan::Scanner> pluginScanner;
+    std::unique_ptr<juce::DialogWindow> pluginScannerDialog;
+   #endif
     void showAudioSettings();
     void undo (bool redo);
 
