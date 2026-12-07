@@ -1,21 +1,24 @@
 diff --git a/src/wine-host/editor.cpp b/src/wine-host/editor.cpp
-index f555514..e551594 100644
+index f555514..3ea05ca 100644
 --- a/src/wine-host/editor.cpp
 +++ b/src/wine-host/editor.cpp
-@@ -686,6 +686,33 @@ void Editor::handle_x11_events() noexcept {
-                     });
-                     xcb_map_window(x11_connection_.get(), wine_window_);
- 
+@@ -692,6 +692,36 @@ void Editor::handle_x11_events() noexcept {
+                         x11_connection_.get(), XCB_PROP_MODE_REPLACE,
+                         wine_window_, xcb_wm_state_property_,
+                         xcb_wm_state_property_, 32, 2, values.data());
++
 +                    // Hosts can attach an editor to an already positioned
 +                    // parent. Wine needs its root position even when the host
 +                    // has not moved or resized since we started listening.
 +                    if (event->window == wine_window_) {
 +                        const auto geometry_cookie = xcb_get_geometry(
 +                            x11_connection_.get(), wine_window_);
-+                        const std::unique_ptr<xcb_get_geometry_reply_t> geometry(
++                        xcb_generic_error_t* geometry_error = nullptr;
++                        const std::unique_ptr<xcb_get_geometry_reply_t, decltype(&free)> geometry(
 +                            xcb_get_geometry_reply(x11_connection_.get(),
-+                                                   geometry_cookie, nullptr));
-+                        if (geometry) {
++                                                   geometry_cookie, &geometry_error), free);
++                        const std::unique_ptr<xcb_generic_error_t, decltype(&free)> error(geometry_error, free);
++                        if (geometry && !error) {
 +                            const auto [x, y] = get_parent_window_offset();
 +                            xcb_configure_notify_event_t initial{};
 +                            initial.response_type = XCB_CONFIGURE_NOTIFY;
@@ -33,6 +36,6 @@ index f555514..e551594 100644
 +                        }
 +                    }
 +
-                     const std::array<uint32_t, 2> values{icccm_wm_state_normal,
-                                                          0};
-                     xcb_change_property(
+                     xcb_flush(x11_connection_.get());
+                 } break;
+                 // We want to grab keyboard input focus when the user hovers

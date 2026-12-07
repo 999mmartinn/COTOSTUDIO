@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build the private Linux host for the experimental editor checkpoint.
+set -euo pipefail
+umask 077
+
+scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source_repo=${1:?Usage: build-experimental-yabridge YABRIDGE_CHECKOUT NEW_OUTPUT_DIR}
+out=${2:?Usage: build-experimental-yabridge YABRIDGE_CHECKOUT NEW_OUTPUT_DIR}
+revision=ba7022df0aee1e91cde62d7f0e940d3bc43a82b0
+patch="$scripts/patches/yabridge-ba7022d-initial-editor-geometry.patch"
+
+[[ $(git -C "$source_repo" rev-parse HEAD) == "$revision" ]]
+[[ $(wine --version) == wine-11.23 ]]
+mkdir -- "$out"
+out=$(realpath -- "$out")
+git clone --no-hardlinks --no-checkout -- "$source_repo" "$out/source"
+git -C "$out/source" checkout --detach "$revision"
+git -C "$out/source" apply --check "$patch"
+git -C "$out/source" apply "$patch"
+timeout --kill-after=10s 12m meson setup "$out/build" "$out/source" \
+    --cross-file "$out/source/cross-wine.conf" --buildtype release -Dbitbridge=false -Dclap=false
+timeout --kill-after=15s 25m meson compile -C "$out/build" -j 4 yabridge-host
+
+mkdir -- "$out/host"
+cp -- "$out/build/yabridge-host.exe.so" "$out/host/"
+(cd "$out/host" && sha256sum yabridge-host.exe.so > SHA256SUMS)
+{
+    printf 'yabridge=%s\n' "$revision"
+    wine --version
+    sha256sum "$patch"
+} > "$out/host/PROVENANCE"
