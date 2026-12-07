@@ -445,10 +445,21 @@ void Session::createLocalEdit()
     installEdit (std::move (newEdit), true);
 }
 
-void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs)
+void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs, bool keepPluginHistory)
 {
     if (onEditAboutToBeReplaced)
         onEditAboutToBeReplaced();
+
+    // A fresh copy of the same song carries the same plugin instances. What this PC last knew to be
+    // valid for them is worth more than whatever state the copy arrives with.
+    const bool keepHistory = keepPluginHistory && pluginStateHistory != nullptr;
+    if (keepHistory && editSync != nullptr && edit != nullptr)
+    {
+        auto pending = editSync->takePluginStatesForHandover();
+        if (! pending.empty())
+            fileJobs.addJob ([history = pluginStateHistory, pending = std::move (pending)]
+                             { project::absorbPluginStates (*history, pending); });
+    }
 
     recorder->attachTo (nullptr);
     router.reset();
@@ -456,6 +467,8 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs
     editSync.reset();
     edit.reset();
     edit = std::move (newEdit);
+    if (! keepHistory)
+        pluginStateHistory = std::make_shared<project::RetainedPluginStates>();
     safeModeSource = juce::File();
 
     // Fix this Edit's ID counter now, inside our own range, before any remote
@@ -497,6 +510,20 @@ void Session::attachSync()
     editSync = std::make_unique<EditSync> (*edit);
     editSync->onLocalOp = [this] (const juce::ValueTree& op) { sendLocalOp (op); };
     editSync->onLog = [this] (const juce::String& s) { log (s); };
+    // Replaced plugin states that pile up between backups go to the file worker, which keeps the
+    // newest valid one per plugin. The history is only touched on that single worker thread.
+    editSync->setPreviousStatesOverflow ([weak = juce::WeakReference<Session> (this)]
+                                         (std::vector<project::PluginStateCandidate> states)
+    {
+        if (weak == nullptr)
+            return;
+
+        weak->fileJobs.addJob ([history = weak->pluginStateHistory, states = std::move (states)]
+        {
+            if (history != nullptr)
+                project::absorbPluginStates (*history, states);
+        });
+    });
 }
 
 //==============================================================================
@@ -2449,7 +2476,7 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
     {
         auto result = project::load (file, assets);   // reads the file, restores its audio (background)
 
-        juce::MessageManager::callAsync ([weak, result, file, onDone, titleOverride, safeMode]
+        juce::MessageManager::callAsync ([weak, result = std::move (result), file, onDone, titleOverride, safeMode]() mutable
         {
             if (weak == nullptr)
                 return;
@@ -2486,6 +2513,7 @@ void Session::openProject (const juce::File& file, std::function<void (juce::Str
 
             if (error.isEmpty())
             {
+                self.pluginStateHistory = std::make_shared<project::RetainedPluginStates> (std::move (result.retainedPluginStates));
                 if (safeMode)
                     self.safeModeSource = file;
 
@@ -2521,8 +2549,15 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         return;
     }
 
-    auto song = checkpoint || isProjectInSafeMode() ? editSync->copyPersistableState()
-                                                   : editSync->createSnapshot();
+    const bool usesCachedState = checkpoint || isProjectInSafeMode();
+    auto song = usesCachedState ? editSync->copyPersistableState() : editSync->createSnapshot();
+    const project::PluginCaptureInfo pluginCapture {
+        usesCachedState ? project::PluginCapture::cached : project::PluginCapture::fullPass,
+        editSync->getLastFullCapturePass(),
+        asBackup ? editSync->describePluginStates (song) : std::vector<project::PluginStateInfo> {}
+    };
+    // Retention belongs to recovery backups. Project files and templates do not carry it.
+    auto previous = asBackup ? editSync->takePreviousPluginStates() : std::vector<project::PluginStateCandidate> {};
     const auto songHash = editSync->computeContentHash();   // what "unsaved changes" compares with
     // Every audio file with the name the song gives it (for readable file names in the project folder).
     std::vector<project::AudioFile> audio;
@@ -2535,11 +2570,14 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         ++backupJobsRunning;
     juce::WeakReference<Session> weak (this);
 
-    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash, asBackup, checkpoint, preserveBackups]
+    fileJobs.addJob ([this, weak, file, song, audio, includeAudio, by = peerName, onDone, songHash,
+                      asBackup, checkpoint, preserveBackups, pluginCapture, history = pluginStateHistory,
+                      previous = std::move (previous)]
     {
         const auto folder = file.getParentDirectory();
-        auto result = asBackup ? project::save (file, song, assets, audio, true, by, backups::knownAudio (folder), false)
-                               : project::save (file, song, assets, audio, includeAudio, by);
+        auto result = asBackup ? project::save (file, song, assets, audio, true, by,
+                                                backups::knownAudio (folder), false, pluginCapture, history.get(), previous)
+                               : project::save (file, song, assets, audio, includeAudio, by, {}, true, pluginCapture);
         result.songHash = songHash;
 
         if (asBackup && ! preserveBackups && result.ok())
@@ -2642,7 +2680,7 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
     if (edit != nullptr && edit->getTransport().isPlaying())
         edit->getTransport().stop (false, false);
 
-    installEdit (std::move (newEdit));
+    installEdit (std::move (newEdit), false, sameSong);
 
     if (sameSong)
     {

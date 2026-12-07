@@ -260,6 +260,7 @@ public:
             if (a.startsWith ("--dump="))     dumpDir = juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted());
             if (a.startsWith ("--only="))     onlySteps = a.fromFirstOccurrenceOf ("=", false, false).unquoted();
             if (a.startsWith ("--plugin2="))  vst2File = juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted());
+            if (a.startsWith ("--bridged="))  bridgedFile = juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted());
             if (a.startsWith ("--flp="))      probeFlp = juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted());
         }
 
@@ -313,7 +314,7 @@ public:
 private:
     te::Engine& engine;
     std::function<void (int)> finished;
-    juce::File pluginFile, vst2File, dumpDir, probeFlp;
+    juce::File pluginFile, vst2File, dumpDir, probeFlp, bridgedFile;   // bridgedFile: a real plugin behind yabridge
     int probeResyncs = 0;
     juce::String onlySteps;
     std::unique_ptr<SimulatedSoundCard> soundCard;   // declared first: outlives the sessions
@@ -1377,11 +1378,191 @@ private:
                 trial->takeHash = take.hash;
                 song::addRecordedTake (edit, take, insert->itemID.toString(), 0.0, 0.0, 1.0);
 
-                auto snapshot = fourth.getSync()->createSnapshot();
+                // Construct the observer after the fixture's synchronous plugin load. In
+                // the application its timer attaches listeners as new instances appear.
+                collab::EditSync observer (edit);
+                auto snapshot = observer.createSnapshot();
                 auto savedInsert = snapshot.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id]);
                 auto savedPlugin = savedInsert.getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
                 if (! savedPlugin.isValid() || gainID.isEmpty())
                     return;
+
+                auto* sync = &observer;
+                const auto captured = sync->describePluginStates (snapshot);
+                const auto sequence = sync->getPluginChangeSequence();
+                auto gain = external->getAutomatableParameterByID (gainID);
+                if (captured.size() != 1 || captured.front().freshness != project::PluginFreshness::captured
+                    || captured.front().capturedAt.toMilliseconds() <= 0 || gain == nullptr)
+                {
+                    std::cout << "    did not record the fixture's plugin capture" << std::endl;
+                    return;
+                }
+
+                gain->setParameter (0.61f, juce::sendNotificationSync);
+                const auto cached = sync->copyPersistableState();
+                const auto cachedPlugin = cached.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id])
+                                                .getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
+                const auto reported = sync->describePluginStates (cached);
+                if (! sync->hasPluginChangesSince (sequence) || reported.size() != 1
+                    || reported.front().freshness != project::PluginFreshness::changeReported
+                    || reported.front().capturedAt != captured.front().capturedAt
+                    || cachedPlugin[te::IDs::state] != savedPlugin[te::IDs::state])
+                {
+                    std::cout << "    cached checkpoint did not keep both the old chunk and the new change report" << std::endl;
+                    return;
+                }
+
+                const auto capturedAgain = sync->describePluginStates (sync->createSnapshot());
+                if (capturedAgain.size() != 1 || capturedAgain.front().freshness != project::PluginFreshness::captured
+                    || ! sync->hasPluginChangesSince (sequence))
+                {
+                    std::cout << "    capturing for export must not acknowledge a change as backed up" << std::endl;
+                    return;
+                }
+
+                // Replaced states that pile up past the limit are handed to the file worker, never dropped.
+                {
+                    std::vector<project::PluginStateCandidate> handed;
+                    int handovers = 0;
+                    sync->takePreviousPluginStates();
+                    sync->setPreviousStatesOverflow ([&] (std::vector<project::PluginStateCandidate> states)
+                    {
+                        ++handovers;
+                        for (auto& state : states)
+                            handed.push_back (std::move (state));
+                    });
+
+                    const auto original = external->state[te::IDs::state].toString();
+                    const juce::String block = juce::String::repeatedString ("A", 9 * 1024 * 1024);
+                    constexpr int replacements = 6;
+                    for (int i = 0; i < replacements; ++i)
+                        external->state.setProperty (te::IDs::state, block + juce::String (i), nullptr);
+                    external->state.setProperty (te::IDs::state, original, nullptr);
+
+                    // The last replacement sat in the pending list. Everything is accounted for.
+                    const auto rest = sync->takePreviousPluginStates();
+                    sync->setPreviousStatesOverflow ({});
+                    const auto replaced = replacements + 1;   // the original chunk and every block but the restored one
+                    const bool accounted = handed.size() + rest.size() == static_cast<size_t> (replaced)
+                                        && ! handed.empty() && handed.front().chunk == original;
+                    if (handovers == 0 || ! accounted)
+                    {
+                        std::cout << "    replaced plugin states were dropped or never handed over (" << handed.size() << " handed in "
+                                  << handovers << " calls, " << rest.size() << " pending)" << std::endl;
+                        return;
+                    }
+
+                    std::cout << "    " << handed.size() << " replaced states handed over in " << handovers << " calls, "
+                              << rest.size() << " still pending, none dropped" << std::endl;
+                }
+
+                // A plugin that enters the song already carrying a state (undo of a delete, paste,
+                // duplicate) is known from that moment, so replacing its state keeps the one it came with.
+                {
+                    std::vector<project::PluginStateCandidate> handedLate;
+                    sync->takePreviousPluginStates();
+                    sync->setPreviousStatesOverflow ([&] (std::vector<project::PluginStateCandidate> states)
+                    {
+                        for (auto& state : states)
+                            handedLate.push_back (std::move (state));
+                    });
+
+                    const juce::String arrived = "arrived-with-a-state";
+                    juce::ValueTree late (te::IDs::PLUGIN);
+                    late.setProperty (te::IDs::type, "vst", nullptr);
+                    late.setProperty (te::IDs::id, "late-plugin", nullptr);
+                    late.setProperty (te::IDs::uniqueId, "4c415445", nullptr);
+                    late.setProperty (te::IDs::state, arrived, nullptr);
+                    edit.state.appendChild (late, nullptr);
+                    const juce::String block = juce::String::repeatedString ("B", 9 * 1024 * 1024);
+                    for (int i = 0; i < 4; ++i)
+                        late.setProperty (te::IDs::state, block + juce::String (i), nullptr);
+                    edit.state.removeChild (late, nullptr);
+                    sync->setPreviousStatesOverflow ({});
+                    sync->takePreviousPluginStates();
+
+                    if (handedLate.empty() || handedLate.front().chunk != arrived)
+                    {
+                        std::cout << "    a plugin that arrived with a state lost it when the state was replaced" << std::endl;
+                        return;
+                    }
+                }
+
+                const auto probe = juce::SystemStats::getEnvironmentVariable ("COTO_TEST_STATE_PROBE", {});
+                if (probe.isNotEmpty())
+                {
+                    const juce::File probeFolder (probe);
+                    const auto captures = probeFolder.getChildFile ("captures");
+                    const auto marker = probeFolder.getChildFile ("return-empty");
+                    const auto beforeCopy = captures.getSize();
+                    sync->copyPersistableState();
+                    if (beforeCopy <= 0 || captures.getSize() != beforeCopy || ! marker.create())
+                    {
+                        std::cout << "    could not verify the zero-capture checkpoint" << std::endl;
+                        return;
+                    }
+
+                    const auto stateBefore = external->state[te::IDs::state].toString();
+                    const auto emptyCapture = sync->createSnapshot();
+                    const auto calls = (captures.getSize() - beforeCopy) / 8;
+                    if (! marker.deleteFile() || calls <= 0)
+                    {
+                        std::cout << "    full pass did not reach the instrumented plugin" << std::endl;
+                        return;
+                    }
+
+                    const auto emptyPlugin = emptyCapture.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id])
+                                                         .getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
+                    juce::MemoryBlock hostState;
+                    hostState.fromBase64Encoding (emptyPlugin[te::IDs::state].toString());
+                    const auto trace = probeFolder.getChildFile ("host-state-after-empty-return.bin");
+                    if (! trace.replaceWithData (hostState.getData(), hostState.getSize()))
+                        return;
+
+                    // A4 end to end with the real plugin: EditSync tracked the state it replaced, the
+                    // backup keeps it, and recovery restores it into a copy.
+                    {
+                        const auto retention = testRoot.getChildFile ("retention-real-" + juce::Uuid().toString());
+                        const auto file = retention.getChildFile ("Real.cotosong");
+                        project::RetainedPluginStates history;
+                        const auto previous = sync->takePreviousPluginStates();
+                        const auto infos = sync->describePluginStates (emptyCapture);
+                        const auto saved = project::save (file, emptyCapture, store, {}, false, "test", {}, false,
+                                                          { project::PluginCapture::fullPass, sync->getLastFullCapturePass(), infos },
+                                                          &history, previous);
+                        const auto described = project::readPluginCaptureInfo (file);
+                        juce::File copy;
+                        const auto copied = project::copyForRecovery (file, retention.getChildFile ("Recovered"), copy, true);
+                        juce::String restoredState;
+                        if (copied.isEmpty())
+                        {
+                            std::function<void (const juce::ValueTree&)> find = [&] (const juce::ValueTree& node)
+                            {
+                                if (node.hasType (te::IDs::PLUGIN) && node[te::IDs::id] == external->state[te::IDs::id])
+                                    restoredState = node[te::IDs::state].toString();
+                                for (const auto& child : node)
+                                    find (child);
+                            };
+                            find (project::load (copy, store).song);
+                        }
+
+                        const bool kept = saved.ok() && described.plugins.size() == 1 && described.plugins.front().hasRetainedState
+                                       && described.plugins.front().outcome != project::PluginCaptureOutcome::valid;
+                        const bool restored = copied.isEmpty() && stateBefore.isNotEmpty() && restoredState == stateBefore;
+                        retention.deleteRecursively();
+                        if (! kept || ! restored)
+                        {
+                            std::cout << "    retention through EditSync did not keep and restore the state before the empty capture (kept "
+                                      << (kept ? 1 : 0) << ", restored " << (restored ? 1 : 0) << ")" << std::endl;
+                            return;
+                        }
+
+                        std::cout << "    retention: the state before an empty capture was kept and restored" << std::endl;
+                    }
+
+                    std::cout << "    cached checkpoint made 0 captures; full pass made " << calls << " and stored "
+                              << hostState.getSize() << " bytes after the plugin returned empty" << std::endl;
+                }
 
                 // Simulate an existing project whose portable path differs from the local catalog.
                 savedPlugin.setProperty (te::IDs::filename, "/other-system/" + module.getFileName(), nullptr);
@@ -1444,6 +1625,14 @@ private:
                     if (error.isNotEmpty() || ! noExternalInstances())
                     {
                         std::cout << "    safe opening failed: " << error << std::endl;
+                        return;
+                    }
+
+                    const auto* sync = fourth.getSync();
+                    const auto states = sync->describePluginStates (sync->copyPersistableState());
+                    if (states.size() != 1 || states.front().freshness != project::PluginFreshness::notLoaded)
+                    {
+                        std::cout << "    a safe-mode instance was not marked as unloaded" << std::endl;
                         return;
                     }
 
@@ -5991,6 +6180,670 @@ private:
             },
             [this] { return backupCheck; } });
 
+        steps.push_back ({ "Recovery: retained plugin state survives failed, empty and cached captures",
+            {},
+            [this]
+            {
+                const auto folder = testRoot.getChildFile ("retained-" + juce::Uuid().toString());
+                const auto file = folder.getChildFile ("States.cotosong");
+                juce::ValueTree snapshot ("EDIT"), plugin ("PLUGIN");
+                plugin.setProperty (te::IDs::type, "vst", nullptr);
+                plugin.setProperty (te::IDs::id, "1234", nullptr);
+                plugin.setProperty (te::IDs::uniqueId, "53544731", nullptr);
+                snapshot.appendChild (plugin, nullptr);
+
+                const auto vst3State = [] (const char* encodedComponent)
+                {
+                    juce::XmlElement state ("VST3PluginState");
+                    if (encodedComponent != nullptr)
+                        state.createNewChildElement ("IComponent")->addTextElement (encodedComponent);
+                    juce::MemoryBlock bytes;
+                    juce::AudioProcessor::copyXmlToBinary (state, bytes);
+                    return bytes.toBase64Encoding();
+                };
+                const auto original = vst3State ("1.AA");
+                const auto empty = vst3State ("0.");
+                const auto failed = vst3State (nullptr);
+                const auto key = project::pluginStateKey (plugin);
+                auto& store = fourth.getAssetStore();
+                project::RetainedPluginStates history;
+                using Outcome = project::PluginCaptureOutcome;
+                const auto now = juce::Time::getCurrentTime();
+                const auto save = [&] (const juce::String& chunk, project::PluginCapture mode)
+                {
+                    plugin.setProperty (te::IDs::state, chunk, nullptr);
+                    const project::PluginCaptureInfo capture {
+                        mode, now, { { "1234", "Test VST3", project::PluginFreshness::captured, now } }
+                    };
+                    return project::save (file, snapshot, store, {}, false, "test", {}, false, capture, &history).ok();
+                };
+                const auto hasOutcome = [&] (Outcome expected, bool retained)
+                {
+                    const auto capture = project::readPluginCaptureInfo (file);
+                    return capture.plugins.size() == 1 && capture.plugins.front().outcome == expected
+                        && capture.plugins.front().hasRetainedState == retained;
+                };
+                const auto full = project::PluginCapture::fullPass;
+                const bool valid = save (original, full) && hasOutcome (Outcome::valid, false);
+                const bool keptFailed = save (failed, full) && hasOutcome (Outcome::failed, true);
+                const auto reopened = project::load (file, store);
+                const auto old = reopened.retainedPluginStates.find (key);
+                const bool independent = reopened.ok() && reopened.song.getChild (0)[te::IDs::state].toString() == failed
+                                      && old != reopened.retainedPluginStates.end() && old->second == original;
+                juce::File restored;
+                const auto copied = project::copyForRecovery (file, folder.getChildFile ("Recovered"), restored, true);
+                const auto recover = project::load (restored, store);
+                const bool explicitRestore = copied.isEmpty() && recover.ok()
+                    && recover.song.getChild (0)[te::IDs::state].toString() == original
+                    && project::load (file, store).song.getChild (0)[te::IDs::state].toString() == failed;
+                history = reopened.retainedPluginStates;
+                const bool keptEmpty = save (empty, full) && hasOutcome (Outcome::empty, true);
+                const bool keptCached = save (empty, project::PluginCapture::cached) && hasOutcome (Outcome::reused, true);
+                // Tracktion rewrites these on every flush (a Windows project opened on Linux, a rescan).
+                const auto keyBefore = project::pluginStateKey (plugin);
+                plugin.setProperty (te::IDs::filename, "/usr/lib/vst3/Other.vst3", nullptr);
+                plugin.setProperty (te::IDs::name, "Renamed", nullptr);
+                plugin.setProperty (te::IDs::manufacturer, "Someone else", nullptr);
+                plugin.setProperty (te::IDs::uid, "ffee", nullptr);
+                const bool movedSystem = project::pluginStateKey (plugin) == keyBefore
+                                      && save (failed, full) && hasOutcome (Outcome::failed, true);
+                plugin.setProperty (te::IDs::uniqueId, "aabbcc", nullptr);
+                const bool isolated = save (failed, full) && hasOutcome (Outcome::failed, false);
+                folder.deleteRecursively();
+                return valid && keptFailed && independent && explicitRestore && keptEmpty && keptCached
+                    && movedSystem && isolated;
+            } });
+
+        steps.push_back ({ "Recovery: retention rejects tampered archives, keeps instances apart and reports its limits",
+            {},
+            [this]
+            {
+                const auto folder = testRoot.getChildFile ("retention-hardening-" + juce::Uuid().toString());
+                auto& store = fourth.getAssetStore();
+                using Outcome = project::PluginCaptureOutcome;
+                const auto full = project::PluginCapture::fullPass;
+                const auto now = juce::Time::getCurrentTime();
+                juce::StringArray problems;
+                const auto expect = [&] (bool ok, const char* what) { if (! ok) problems.add (what); };
+
+                // Synthetic plugin states, built from the layouts the wrappers write.
+                const auto fxb = [] (const char* magic, size_t offset, const juce::MemoryBlock& payload, int declared = -1)
+                {
+                    juce::MemoryBlock header (offset, true);
+                    std::memcpy (header.getData(), "CcnK", 4);
+                    std::memcpy (static_cast<char*> (header.getData()) + 8, magic, 4);
+                    juce::MemoryOutputStream out;
+                    out.write (header.getData(), header.getSize());
+                    out.writeIntBigEndian (declared >= 0 ? declared : static_cast<int> (payload.getSize()));
+                    out.write (payload.getData(), payload.getSize());
+                    return out.getMemoryBlock().toBase64Encoding();
+                };
+                const auto component = [] (const juce::MemoryBlock& processor)
+                {
+                    juce::MemoryOutputStream out;
+                    out.write (processor.getData(), processor.getSize());
+                    out.write ("PRIV", 4);
+                    out.writeInt64 (0);
+                    out.writeInt64 (4);
+                    out.write ("JUCEPrivateData", 15);
+                    return out.getMemoryBlock().toBase64Encoding();
+                };
+                const auto vst3 = [] (const juce::String& encodedComponent, bool withComponent = true)
+                {
+                    juce::XmlElement state ("VST3PluginState");
+                    if (withComponent)
+                        state.createNewChildElement ("IComponent")->addTextElement (encodedComponent);
+                    juce::MemoryBlock bytes;
+                    juce::AudioProcessor::copyXmlToBinary (state, bytes);
+                    return bytes.toBase64Encoding();
+                };
+                const auto bytes = [] (const char* text) { return juce::MemoryBlock (text, std::strlen (text)); };
+                const auto isValid = [] (const juce::String& chunk)
+                {
+                    project::RetainedPluginStates history;
+                    project::absorbPluginStates (history, { { "k", chunk } });
+                    return history.count ("k") != 0;
+                };
+
+                const auto fxbBank = fxb ("FBCh", 156, bytes ("DDDD"));
+                expect (isValid (fxbBank), "an FXB bank with chunk data is valid");
+                expect (isValid (fxb ("FPCh", 56, bytes ("PPPP"))), "an FXB program with chunk data is valid");
+                expect (! isValid (fxb ("FBCh", 156, {})), "an FXB bank with a zero length chunk is not valid");
+                expect (! isValid (fxb ("FBCh", 156, bytes ("DDDD"), 9)), "an FXB length that disagrees with its size is not valid");
+                expect (! isValid (fxb ("FxBk", 156, bytes ("DDDD"))), "an FXB bank without chunk data is not valid");
+                expect (! isValid (fxbBank.dropLastCharacters (6)), "a truncated FXB state is not valid");
+                expect (isValid (vst3 (component (bytes ("processor")))), "a VST3 state with processor bytes is valid");
+                expect (! isValid (vst3 (component ({}))), "a VST3 state with only JUCE private data is not valid");
+                expect (! isValid (vst3 ({}, false)), "a VST3 state without its component is not valid");
+                expect (! isValid ("3.AAAA") && ! isValid ("garbage") && ! isValid ({}), "unrecognised bytes are never valid");
+
+                // Newest valid wins. A failed, empty or unrecognised candidate never replaces it.
+                {
+                    const auto first = vst3 (component (bytes ("one"))), second = vst3 (component (bytes ("two")));
+                    project::RetainedPluginStates history;
+                    project::absorbPluginStates (history, { { "k", first }, { "k", vst3 ({}, false) }, { "k", "garbage" } });
+                    expect (history["k"] == first, "invalid candidates do not replace a valid state");
+                    project::absorbPluginStates (history, { { "k", second }, { "k", component ({}) } });
+                    expect (history["k"] == second, "the newest valid candidate is kept");
+                }
+
+                // Five instances: two of the same plugin, one legitimately empty, one unrecognised after a valid state.
+                juce::ValueTree snapshot ("EDIT");
+                const auto addPlugin = [&] (const char* id, const char* uniqueId)
+                {
+                    juce::ValueTree plugin ("PLUGIN");
+                    plugin.setProperty (te::IDs::type, "vst", nullptr);
+                    plugin.setProperty (te::IDs::id, id, nullptr);
+                    plugin.setProperty (te::IDs::uniqueId, uniqueId, nullptr);
+                    plugin.setProperty (te::IDs::name, id, nullptr);
+                    snapshot.appendChild (plugin, nullptr);
+                    return plugin;
+                };
+                auto a = addPlugin ("A", "53544731"), b = addPlugin ("B", "53544731"), c = addPlugin ("C", "43434343"),
+                     d = addPlugin ("D", "44444444"), e = addPlugin ("E", "53544731");
+                expect (project::pluginStateKey (a) != project::pluginStateKey (e), "instances of one plugin have different keys");
+
+                const auto aOriginal = vst3 (component (bytes ("state of A"))), eOriginal = vst3 (component (bytes ("state of E")));
+                const auto bFirst = vst3 (component (bytes ("B first"))), bSecond = vst3 (component (bytes ("B second")));
+                const auto emptyState = vst3 ("0.");
+                const auto failedState = vst3 ({}, false);
+                const auto save = [&] (const juce::File& file, project::RetainedPluginStates& history, project::PluginCapture mode)
+                {
+                    std::vector<project::PluginStateInfo> infos;
+                    for (auto child : snapshot)
+                        infos.push_back ({ child[te::IDs::id].toString(), child[te::IDs::name].toString(),
+                                           project::PluginFreshness::captured, now });
+                    return project::save (file, snapshot, store, {}, false, "test", {}, false, { mode, now, infos }, &history).ok();
+                };
+                const auto info = [] (const juce::File& file, const char* id)
+                {
+                    for (const auto& plugin : project::readPluginCaptureInfo (file).plugins)
+                        if (plugin.id == id)
+                            return plugin;
+                    return project::PluginStateInfo {};
+                };
+
+                const auto file1 = folder.getChildFile ("First.cotosong"), file2 = folder.getChildFile ("Second.cotosong"),
+                           limited = folder.getChildFile ("Limited.cotosong");
+                project::RetainedPluginStates history;
+                a.setProperty (te::IDs::state, aOriginal, nullptr);
+                b.setProperty (te::IDs::state, bFirst, nullptr);
+                c.setProperty (te::IDs::state, emptyState, nullptr);
+                d.setProperty (te::IDs::state, fxbBank, nullptr);
+                e.setProperty (te::IDs::state, eOriginal, nullptr);
+                expect (save (file1, history, full), "the first backup is written");
+                expect (info (file1, "C").outcome == Outcome::empty && ! info (file1, "C").hasRetainedState,
+                        "a legitimately empty first capture claims no retained state");
+                const auto afterFirst = history;
+
+                b.setProperty (te::IDs::state, bSecond, nullptr);
+                a.setProperty (te::IDs::state, failedState, nullptr);
+                d.setProperty (te::IDs::state, "3.AAAA", nullptr);
+                e.setProperty (te::IDs::state, failedState, nullptr);
+                expect (save (file2, history, full), "the second backup is written");
+                expect (info (file2, "A").outcome == Outcome::failed && info (file2, "A").hasRetainedState, "a failed capture keeps the valid state");
+                expect (info (file2, "D").outcome == Outcome::unknown && info (file2, "D").hasRetainedState, "an unrecognised capture keeps the valid state");
+                expect (info (file2, "B").outcome == Outcome::valid && ! info (file2, "B").hasRetainedState, "a valid capture needs no retained state");
+                expect (info (file2, "C").outcome == Outcome::empty && ! info (file2, "C").hasRetainedState, "an empty state stays empty");
+
+                // Restoring replaces only the instances that retained a state, each with its own.
+                const auto songOf = [&] (const juce::File& archive) { return project::load (archive, store).song; };
+                const auto stateOf = [] (const juce::ValueTree& song, const char* id)
+                {
+                    for (auto child : song)
+                        if (child[te::IDs::id].toString() == id)
+                            return child[te::IDs::state].toString();
+                    return juce::String();
+                };
+                const auto readText = [] (const juce::File& archive, const juce::String& name) -> juce::String
+                {
+                    juce::ZipFile zip (archive);
+                    if (auto* entry = zip.getEntry (name))
+                        if (std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*entry) })
+                            return in->readEntireStreamAsString();
+                    return {};
+                };
+                int destinations = 0;
+                const auto restore = [&] (const juce::File& archive, juce::File& copy)
+                {
+                    return project::copyForRecovery (archive, folder.getChildFile ("Out" + juce::String (destinations++)), copy, true);
+                };
+                {
+                    juce::File copy;
+                    const auto error = restore (file2, copy);
+                    const auto song = error.isEmpty() ? songOf (copy) : juce::ValueTree();
+                    expect (error.isEmpty() && song.isValid(), "an intact archive restores");
+                    expect (stateOf (song, "A") == aOriginal && stateOf (song, "E") == eOriginal,
+                            "two instances of one plugin each get their own retained state");
+                    expect (stateOf (song, "D") == fxbBank, "a VST2 state is restored");
+                    expect (stateOf (song, "B") == bSecond && stateOf (song, "C") == emptyState, "other instances keep the backup's state");
+                    const auto applied = juce::parseXML (readText (copy, "info.xml"));
+                    const auto* list = applied != nullptr ? applied->getChildByName ("RESTOREDPLUGINS") : nullptr;
+                    expect (list != nullptr && list->getNumChildElements() == 3, "the copy records which plugins were restored");
+                    expect (stateOf (songOf (file2), "A") == failedState, "the backup itself is untouched");
+                }
+
+                // The same archive after tampering: nothing is restored and nothing is half-applied.
+                const auto sha = [] (const juce::String& text) { return juce::SHA256 (text.toRawUTF8(), text.getNumBytesAsUTF8()).toHexString(); };
+                const auto rewrite = [&] (const juce::File& source, const juce::File& out,
+                                          const std::function<void (const juce::String&, juce::String&)>& change)
+                {
+                    juce::ZipFile zip (source);
+                    juce::ZipFile::Builder builder;
+                    for (int i = 0; i < zip.getNumEntries(); ++i)
+                    {
+                        const auto* entry = zip.getEntry (i);
+                        std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*entry) };
+                        auto text = in->readEntireStreamAsString();
+                        change (entry->filename, text);
+                        builder.addEntry (new juce::MemoryInputStream (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9,
+                                          entry->filename, entry->fileTime);
+                    }
+                    out.deleteFile();
+                    juce::FileOutputStream stream (out);
+                    return stream.openedOk() && builder.writeToStream (stream, nullptr);
+                };
+                const auto rejected = [&] (const juce::File& archive, const char* what)
+                {
+                    juce::File copy;
+                    const auto error = restore (archive, copy);
+                    expect (error.isNotEmpty() && ! copy.exists(), what);
+                    expect (folder.getChildFile ("Out" + juce::String (destinations - 1))
+                                .findChildFiles (juce::File::findFiles, true, "*.cotosong").isEmpty(),
+                            "a rejected archive leaves no half-written copy behind");
+                    // The loaded history may hold the song's own valid states, but never the retained original.
+                    const auto loaded = project::load (archive, store).retainedPluginStates;
+                    const auto found = loaded.find (project::pluginStateKey (a));
+                    expect (found == loaded.end() || found->second != aOriginal, what);
+                };
+                const auto retainedXml = readText (file2, "retained-plugin-states.xml");
+                expect (retainedXml.isNotEmpty(), "the archive carries a retained entry");
+
+                // 1. A byte of the retained entry changes, the checksum in info.xml no longer matches.
+                expect (rewrite (file2, folder.getChildFile ("T1.cotosong"), [&] (const juce::String& name, juce::String& text)
+                        { if (name == "retained-plugin-states.xml") text += " "; }), "T1 is built");
+                // 2. The entry is replaced by garbage and info.xml agrees with it.
+                expect (rewrite (file2, folder.getChildFile ("T2.cotosong"), [&] (const juce::String& name, juce::String& text)
+                        {
+                            if (name == "retained-plugin-states.xml")
+                                text = "<RETAINEDPLUGINSTATES><PLUGIN key=\"x\" replaces=\"y\">garbage</PLUGIN></RETAINEDPLUGINSTATES>";
+                            if (name == "info.xml")
+                                text = text.replace (sha (retainedXml), sha ("<RETAINEDPLUGINSTATES><PLUGIN key=\"x\" replaces=\"y\">garbage</PLUGIN></RETAINEDPLUGINSTATES>"));
+                        }), "T2 is built");
+                // 3. The state to replace is no longer the one the entry was written for.
+                juce::String replaced;
+                expect (rewrite (file2, folder.getChildFile ("T3.cotosong"), [&] (const juce::String& name, juce::String& text)
+                        {
+                            if (name == "retained-plugin-states.xml")
+                            {
+                                text = text.replaceFirstOccurrenceOf ("replaces=\"", "replaces=\"0");
+                                replaced = text;
+                            }
+                        }), "T3 is built");
+                expect (rewrite (folder.getChildFile ("T3.cotosong"), folder.getChildFile ("T3b.cotosong"),
+                                 [&] (const juce::String& name, juce::String& text)
+                                 { if (name == "info.xml") text = text.replace (sha (retainedXml), sha (replaced)); }), "T3b is built");
+                // 4. song.xml changes and info.xml is not updated.
+                expect (rewrite (file2, folder.getChildFile ("T4.cotosong"), [&] (const juce::String& name, juce::String& text)
+                        { if (name == "song.xml") text += "\n"; }), "T4 is built");
+                // 5. A truncated file.
+                {
+                    juce::MemoryBlock all;
+                    expect (file2.loadFileAsData (all), "the archive can be read");
+                    all.setSize (all.getSize() / 2, false);
+                    expect (folder.getChildFile ("T5.cotosong").replaceWithData (all.getData(), all.getSize()), "T5 is built");
+                }
+                rejected (folder.getChildFile ("T1.cotosong"), "a retained entry that fails its checksum restores nothing");
+                rejected (folder.getChildFile ("T2.cotosong"), "an entry with unrecognised or unmatched states restores nothing");
+                {
+                    // One entry written for a different state is skipped alone. The others still apply.
+                    juce::File copy;
+                    const auto error = restore (folder.getChildFile ("T3b.cotosong"), copy);
+                    const auto song = error.isEmpty() ? songOf (copy) : juce::ValueTree();
+                    expect (error.isEmpty() && stateOf (song, "A") == failedState && stateOf (song, "E") == eOriginal
+                                && stateOf (song, "D") == fxbBank,
+                            "a state written for another captured state is skipped and only that one");
+                }
+                rejected (folder.getChildFile ("T4.cotosong"), "a song changed behind info.xml is not a valid recovery source");
+                rejected (folder.getChildFile ("T5.cotosong"), "a truncated archive is not a valid recovery source");
+
+                // Size limit: what does not fit is reported, stays in memory and is kept by the next backup.
+                {
+                    struct Restore
+                    {
+                        ~Restore() { project::retainedArchiveLimit() = value; }
+                        juce::int64 value = project::retainedArchiveLimit();
+                    } guard;
+                    project::retainedArchiveLimit() = aOriginal.getNumBytesAsUTF8() + 1;
+                    auto smaller = afterFirst;
+                    b.setProperty (te::IDs::state, bSecond, nullptr);
+                    expect (save (limited, smaller, full), "a backup over the size limit is still written");
+                    const auto kept = info (limited, "A"), droppedD = info (limited, "D"), droppedE = info (limited, "E");
+                    const int fitted = (kept.hasRetainedState ? 1 : 0) + (droppedD.hasRetainedState ? 1 : 0) + (droppedE.hasRetainedState ? 1 : 0);
+                    const int omitted = (kept.retentionOmitted ? 1 : 0) + (droppedD.retentionOmitted ? 1 : 0) + (droppedE.retentionOmitted ? 1 : 0);
+                    expect (fitted == 1 && omitted == 2, "one state fits and the others are reported as omitted");
+                    expect (smaller.count (project::pluginStateKey (a)) == 1 && smaller.count (project::pluginStateKey (d)) == 1
+                                && smaller.count (project::pluginStateKey (e)) == 1,
+                            "the states that did not fit stay in memory");
+                    const auto raw = juce::parseXML (readText (limited, "info.xml"));
+                    expect (raw != nullptr && raw->getIntAttribute ("retainedPluginStatesOmitted") == 2, "info.xml counts the omitted states");
+                    project::retainedArchiveLimit() = guard.value;
+                    const auto again = folder.getChildFile ("Again.cotosong");
+                    expect (save (again, smaller, full) && info (again, "A").hasRetainedState && info (again, "D").hasRetainedState
+                                && info (again, "E").hasRetainedState && ! info (again, "E").retentionOmitted,
+                            "the next backup keeps every state that did not fit before");
+                }
+
+                folder.deleteRecursively();
+                for (const auto& problem : problems)
+                    std::cout << "    retention: " << problem << std::endl;
+                return problems.isEmpty();
+            } });
+
+        auto followPassed = std::make_shared<bool> (false);
+        steps.push_back ({ "Recovery: retention follows a plugin through a resync and through delete, undo and an empty capture",
+            [this, followPassed]
+            {
+                auto& store = fourth.getAssetStore();
+                if (fourth.newProject().isNotEmpty() || fourth.getEdit() == nullptr)
+                {
+                    std::cout << "    could not start a project for the retention test" << std::endl;
+                    return;
+                }
+
+                auto& edit = *fourth.getEdit();
+                collab::EditSync sync (edit);
+                const auto folder = testRoot.getChildFile ("retention-follow-" + juce::Uuid().toString());
+                const auto now = juce::Time::getCurrentTime();
+                juce::StringArray problems;
+                const auto expect = [&] (bool ok, const char* what) { if (! ok) problems.add (what); };
+
+                const auto vst3 = [] (const char* text, bool withComponent)
+                {
+                    juce::MemoryOutputStream component;
+                    component.write (text, std::strlen (text));
+                    component.write ("PRIV", 4);
+                    component.writeInt64 (0);
+                    component.writeInt64 (4);
+                    component.write ("JUCEPrivateData", 15);
+                    juce::XmlElement state ("VST3PluginState");
+                    if (withComponent)
+                        state.createNewChildElement ("IComponent")->addTextElement (component.getMemoryBlock().toBase64Encoding());
+                    juce::MemoryBlock bytes;
+                    juce::AudioProcessor::copyXmlToBinary (state, bytes);
+                    return bytes.toBase64Encoding();
+                };
+                const auto first = vst3 ("state one", true), second = vst3 ("state two", true), failed = vst3 ("", false);
+
+                juce::ValueTree plugin (te::IDs::PLUGIN);
+                plugin.setProperty (te::IDs::type, "vst", nullptr);
+                plugin.setProperty (te::IDs::id, "follow-plugin", nullptr);
+                plugin.setProperty (te::IDs::name, "Follow", nullptr);
+                plugin.setProperty (te::IDs::uniqueId, "464f4c4c", nullptr);
+                plugin.setProperty (te::IDs::state, first, nullptr);
+                edit.state.appendChild (plugin, nullptr);
+                // Force the notification order with a second valid ID. During a real insertion
+                // Tracktion replaces the provisional ID only when it is invalid.
+                edit.createNewItemID().writeID (plugin, nullptr);
+
+                // A backup of the plugin carrying `chunk`, written the way Session writes one.
+                const auto backup = [&] (const juce::File& file, const juce::String& chunk, project::RetainedPluginStates& history,
+                                         const std::vector<project::PluginStateCandidate>& previous)
+                {
+                    juce::ValueTree snapshot ("EDIT");
+                    auto copy = plugin.createCopy();
+                    copy.setProperty (te::IDs::state, chunk, nullptr);
+                    snapshot.appendChild (copy, nullptr);
+                    // Tracktion can rewrite a node's id when it joins the edit, so describe the id it really has.
+                    const project::PluginCaptureInfo capture {
+                        project::PluginCapture::fullPass, now,
+                        { { copy[te::IDs::id].toString(), "Follow", project::PluginFreshness::captured, now } }
+                    };
+                    return project::save (file, snapshot, store, {}, false, "test", {}, false, capture, &history, previous).ok();
+                };
+                int destinations = 0;
+                const auto restoredState = [&] (const juce::File& file)
+                {
+                    juce::File copy;
+                    if (project::copyForRecovery (file, folder.getChildFile ("Out" + juce::String (destinations++)), copy, true).isNotEmpty())
+                        return juce::String ("<not restored>");
+
+                    return project::load (copy, store).song.getChild (0)[te::IDs::state].toString();
+                };
+                const auto retained = [] (const juce::File& file)
+                {
+                    const auto info = project::readPluginCaptureInfo (file);
+                    const bool ok = info.plugins.size() == 1 && info.plugins.front().hasRetainedState
+                                 && info.plugins.front().outcome != project::PluginCaptureOutcome::valid;
+                    if (! ok)
+                        std::cout << "    " << file.getFileName() << ": " << info.plugins.size() << " plugins described"
+                                  << (info.plugins.empty() ? juce::String()
+                                                           : ", retained " + juce::String (info.plugins.front().hasRetainedState ? 1 : 0)
+                                                             + ", outcome " + juce::String (static_cast<int> (info.plugins.front().outcome)))
+                                  << std::endl;
+                    return ok;
+                };
+
+                // 1. The song is replaced by a fresh copy of itself (a resync). The plugin went from
+                //    one valid state to another, and the copy arrives with a failed capture.
+                project::RetainedPluginStates history;
+                expect (backup (folder.getChildFile ("One.cotosong"), first, history, sync.takePreviousPluginStates()),
+                        "the first backup is written");
+                plugin.setProperty (te::IDs::state, second, nullptr);
+                const auto handover = sync.takePluginStatesForHandover();
+                expect (handover.size() == 2 && handover[0].chunk == first && handover[1].chunk == second,
+                        "the handover carries the replaced state and then the current one");
+                project::absorbPluginStates (history, handover);   // what Session::installEdit queues for the file worker
+                const auto afterResync = folder.getChildFile ("AfterResync.cotosong");
+                expect (backup (afterResync, failed, history, {}) && retained (afterResync),
+                        "a failed capture after a resync keeps a state");
+                expect (restoredState (afterResync) == second,
+                        "the last valid state survives a resync, not only the one before it");
+
+                // 2. Delete the plugin, undo the delete, then an empty capture arrives.
+                auto& undo = edit.getUndoManager();
+                undo.beginNewTransaction();
+                edit.state.removeChild (plugin, &undo);
+                sync.takePreviousPluginStates();   // the plugin is gone, so the tracker forgets it
+                undo.undo();
+                expect (plugin.getParent() == edit.state, "undo brings the plugin back");
+                plugin.setProperty (te::IDs::state, failed, nullptr);
+                const auto previous = sync.takePreviousPluginStates();
+                expect (previous.size() == 1 && previous.front().chunk == second,
+                        "the state a plugin came back with is known when it is replaced");
+                project::RetainedPluginStates fresh;
+                const auto afterUndo = folder.getChildFile ("AfterUndo.cotosong");
+                expect (backup (afterUndo, failed, fresh, previous) && retained (afterUndo),
+                        "an empty capture after delete and undo keeps a state");
+                expect (restoredState (afterUndo) == second, "the state from before the delete is restored");
+
+                edit.state.removeChild (plugin, nullptr);
+                folder.deleteRecursively();
+                for (const auto& problem : problems)
+                    std::cout << "    retention: " << problem << std::endl;
+                *followPassed = problems.isEmpty();
+            },
+            [followPassed] { return *followPassed; }, 15000 });
+
+        // A real plugin behind yabridge (--bridged=<module>): real captures through the bridge, a failed
+        // capture simulated with the empty wrapper the host writes, and the state restored into the plugin.
+        auto bridgedPassed = std::make_shared<bool> (false);
+        if (bridgedFile.exists())
+            steps.push_back ({ "Recovery: retention with a bridged plugin",
+                [this, bridgedPassed]
+                {
+                    auto& pm = engine.getPluginManager();
+                    const juce::String formatName = bridgedFile.hasFileExtension ("vst3") ? "VST3" : "VST";
+                    juce::OwnedArray<juce::PluginDescription> found;
+                    for (auto* candidate : pm.pluginFormatManager.getFormats())
+                        if (candidate->getName() == formatName)
+                            candidate->findAllTypesForFile (found, bridgedFile.getFullPathName());
+
+                    if (found.isEmpty() || fourth.newProject().isNotEmpty())
+                    {
+                        std::cout << "    could not scan " << bridgedFile.getFullPathName() << std::endl;
+                        return;
+                    }
+
+                    pm.knownPluginList.addType (*found[0]);
+                    auto& edit = *fourth.getEdit();
+                    auto* insert = song::addInsert (edit, "Bridged bus");
+                    te::Plugin::Ptr plugin;
+                    if (insert != nullptr)
+                        plugin = song::addInsertEffect (*insert, *found[0]);
+
+                    auto* external = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+                    if (external == nullptr || external->getAudioPluginInstance() == nullptr)
+                    {
+                        std::cout << "    the bridged plugin did not load" << std::endl;
+                        return;
+                    }
+
+                    auto& store = fourth.getAssetStore();
+                    collab::EditSync sync (edit);
+                    const auto folder = testRoot.getChildFile ("retention-bridged-" + juce::Uuid().toString());
+                    const auto now = juce::Time::getCurrentTime();
+                    juce::StringArray problems;
+                    const auto expect = [&] (bool ok, const char* what) { if (! ok) problems.add (what); };
+                    const auto id = external->state[te::IDs::id].toString();
+                    const auto stateIn = [&] (const juce::ValueTree& song)
+                    {
+                        juce::String result;
+                        const auto find = [&] (const auto& self, const juce::ValueTree& node) -> void
+                        {
+                            if (node.hasType (te::IDs::PLUGIN) && node[te::IDs::id].toString() == id)
+                                result = node[te::IDs::state].toString();
+                            for (const auto& child : node)
+                                self (self, child);
+                        };
+                        find (find, song);
+                        return result;
+                    };
+                    const auto isValid = [] (const juce::String& chunk)
+                    {
+                        project::RetainedPluginStates history;
+                        project::absorbPluginStates (history, { { "k", chunk } });
+                        return history.count ("k") != 0;
+                    };
+
+                    // Prefer a global control even when the initial preset has no active bands.
+                    auto& instance = *external->getAudioPluginInstance();
+                    const auto& liveParameters = instance.getParameters();
+                    auto selected = std::find_if (liveParameters.begin(), liveParameters.end(), [] (auto* parameter)
+                    {
+                        const auto name = parameter->getName (64);
+                        return name.equalsIgnoreCase ("Output Level") || name.equalsIgnoreCase ("Output Gain");
+                    });
+                    if (selected == liveParameters.end())
+                        selected = std::find_if (liveParameters.begin(), liveParameters.end(), [] (auto* parameter)
+                        {
+                            return parameter->isAutomatable() && ! parameter->isMetaParameter();
+                        });
+                    auto* liveParameter = selected != liveParameters.end() ? *selected : nullptr;
+
+                    // Capture a non-default value so resetting the active preset cannot pass the test.
+                    constexpr int blockSize = 256;
+                    instance.prepareToPlay (44100.0, blockSize);
+                    juce::AudioBuffer<float> block (juce::jmax (1, instance.getTotalNumInputChannels(),
+                                                                   instance.getTotalNumOutputChannels()), blockSize);
+                    const auto processParameterChange = [&]
+                    {
+                        // VST3 delivers queued parameter changes to its processor in an audio block.
+                        block.clear();
+                        juce::MidiBuffer midi;
+                        instance.processBlock (block, midi);
+                    };
+                    const auto chunk1 = stateIn (sync.createSnapshot());
+                    expect (isValid (chunk1), "the first capture through the bridge is a recognised state");
+                    if (liveParameter != nullptr)
+                    {
+                        const auto defaultValue = liveParameter->getDefaultValue();
+                        const auto initialValue = liveParameter->getValue();
+                        const auto target = defaultValue > 0.5f ? 0.27f : 0.73f;
+                        liveParameter->setValueNotifyingHost (target);
+                        processParameterChange();
+                        expect (std::abs (liveParameter->getValue() - defaultValue) > 0.05f
+                                    && std::abs (liveParameter->getValue() - initialValue) > 0.05f,
+                                "the live parameter is set away from its initial and default values");
+                    }
+                    else
+                        std::cout << "    live parameter check skipped: the plugin exposes no suitable parameter" << std::endl;
+
+                    const auto chunk2 = stateIn (sync.createSnapshot());
+                    expect (isValid (chunk2), "the second capture through the bridge is a recognised state");
+                    if (liveParameter != nullptr)
+                        expect (chunk1 != chunk2, "the parameter edit produces a different state");
+                    const auto savedValue = liveParameter != nullptr ? liveParameter->getValue() : 0.0f;
+
+                    // A failed capture: what the host wrapper stores when the plugin returns nothing.
+                    juce::String failed;
+                    if (formatName == "VST3")
+                    {
+                        juce::XmlElement empty ("VST3PluginState");
+                        juce::MemoryBlock bytes;
+                        juce::AudioProcessor::copyXmlToBinary (empty, bytes);
+                        failed = bytes.toBase64Encoding();
+                    }
+                    else
+                    {
+                        juce::MemoryBlock header (156, true), bank;
+                        std::memcpy (header.getData(), "CcnK", 4);
+                        std::memcpy (static_cast<char*> (header.getData()) + 8, "FBCh", 4);
+                        bank = header;
+                        const char zeroLength[4] = { 0, 0, 0, 0 };
+                        bank.append (zeroLength, 4);
+                        failed = bank.toBase64Encoding();
+                    }
+
+                    external->state.setProperty (te::IDs::state, failed, nullptr);
+                    const auto previous = sync.takePreviousPluginStates();
+                    expect (! previous.empty() && previous.back().chunk == chunk2, "the state before the failure is tracked");
+
+                    const auto cached = sync.copyPersistableState();
+                    expect (stateIn (cached) == failed && ! isValid (failed), "the failed capture is not mistaken for a valid state");
+                    project::RetainedPluginStates history;
+                    const auto file = folder.getChildFile ("Bridged.cotosong");
+                    const auto saved = project::save (file, cached, store, {}, false, "test", {}, false,
+                                                      { project::PluginCapture::fullPass, now, sync.describePluginStates (cached) },
+                                                      &history, previous);
+                    const auto described = project::readPluginCaptureInfo (file);
+                    expect (saved.ok() && described.plugins.size() == 1 && described.plugins.front().hasRetainedState,
+                            "the backup keeps the last valid state of the bridged plugin");
+
+                    juce::File copy;
+                    const auto copied = project::copyForRecovery (file, folder.getChildFile ("Recovered"), copy, true);
+                    const auto restored = copied.isEmpty() ? stateIn (project::load (copy, store).song) : juce::String();
+                    expect (restored == chunk2, "the recovered copy holds the state from before the failure");
+
+                    // Move a live parameter to prove that reapplying the block changes the instance.
+                    if (liveParameter != nullptr)
+                    {
+                        liveParameter->setValueNotifyingHost (savedValue > 0.5f ? 0.1f : 0.9f);
+                        processParameterChange();
+                        const auto movedValue = liveParameter->getValue();
+                        std::cout << "    bridged " << liveParameter->getName (64) << ": saved " << savedValue
+                                  << ", moved to " << movedValue << std::endl;
+                        expect (std::abs (movedValue - savedValue) > 0.05f, "a live parameter changes before restoring");
+                    }
+
+                    external->state.setProperty (te::IDs::state, restored, nullptr);
+                    external->restorePluginStateFromValueTree (external->state);
+                    const auto again = stateIn (sync.createSnapshot());
+                    expect (again.isNotEmpty() && isValid (again), "the plugin accepts the restored state and captures it again");
+                    if (liveParameter != nullptr)
+                    {
+                        const auto restoredValue = liveParameter->getValue();
+                        std::cout << "    bridged " << liveParameter->getName (64) << ": restored " << restoredValue << std::endl;
+                        expect (std::abs (restoredValue - savedValue) < 0.005f, "the live parameter returns to its saved value");
+                    }
+
+                    folder.deleteRecursively();
+                    for (const auto& problem : problems)
+                        std::cout << "    retention: " << problem << std::endl;
+                    *bridgedPassed = problems.isEmpty();
+                },
+                [bridgedPassed] { return *bridgedPassed; }, 90000 });
+
         steps.push_back ({ "Recovery: valid backup survives corruption and copies plugin state, automation and audio",
             {},
             [this]
@@ -6011,7 +6864,12 @@ private:
                 auto& store = fourth.getAssetStore();
                 const auto tone = store.importAudioFile (toneFile);
                 const std::vector<project::AudioFile> audio { { tone.hash, "Recorded tone.wav", true } };
-                const auto saved = project::save (backup, snapshot, store, audio, true, "test");
+                const auto previousCapture = juce::Time (2026, 11, 7, 9, 30, 0, 0, false);
+                const project::PluginCaptureInfo capture {
+                    project::PluginCapture::cached, previousCapture,
+                    { { "17", "Test VST", project::PluginFreshness::changeReported, previousCapture } }
+                };
+                const auto saved = project::save (backup, snapshot, store, audio, true, "test", {}, true, capture);
                 const auto bytes = AssetStore::fingerprint (backup);
                 const auto take = backup.getParentDirectory().getChildFile ("Takes/Recorded tone.flac");
                 if (! saved.ok() || saved.audioIncluded != 1 || ! broken.replaceWithText ("PK incomplete")
@@ -6029,10 +6887,17 @@ private:
                 juce::File copy;
                 const auto copied = project::copyForRecovery (backup, original.getParentDirectory().getParentDirectory(), copy);
                 const auto result = project::load (copy, store);
+                const auto copiedCapture = project::readPluginCaptureInfo (copy);
                 const auto copiedTake = copy.getParentDirectory().getChildFile ("Takes/Recorded tone.flac");
                 const bool intact = copied.isEmpty() && result.ok() && result.song.isEquivalentTo (snapshot)
                                  && AssetStore::fingerprint (copy) == bytes && AssetStore::fingerprint (copiedTake) == tone.hash
-                                 && AssetStore::fingerprint (take) == tone.hash && original.loadFileAsString() == "original sentinel";
+                                 && AssetStore::fingerprint (take) == tone.hash && original.loadFileAsString() == "original sentinel"
+                                 && copiedCapture.capture == project::PluginCapture::cached
+                                 && copiedCapture.lastFullPass == previousCapture
+                                 && copiedCapture.plugins.size() == 1
+                                 && copiedCapture.plugins.front().id == "17"
+                                 && copiedCapture.plugins.front().freshness == project::PluginFreshness::changeReported
+                                 && copiedCapture.plugins.front().capturedAt == previousCapture;
 
                 // The recovered take must have independent bytes even when source and destination share a drive.
                 const bool independent = copiedTake.replaceWithText ("changed copy") && AssetStore::fingerprint (take) == tone.hash;
@@ -6042,12 +6907,15 @@ private:
                 const auto newerPartial = backup.getSiblingFile ("Partial 2.cotosong");
                 const auto p1 = project::save (olderPartial, snapshot, store, unavailable, true, "test");
                 const auto p2 = project::save (newerPartial, snapshot, store, unavailable, true, "test");
+                const auto legacyCapture = project::readPluginCaptureInfo (newerPartial);
                 olderPartial.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
                 backups::prune (backup.getParentDirectory(), 1);
                 const bool keptFullAndLatestPartial = p1.ok() && p2.ok() && p1.audioMissing == 1 && p2.audioMissing == 1
                                                   && ! olderPartial.existsAsFile() && newerPartial.existsAsFile()
                                                   && project::isValidRecoveryArchive (backup, true)
-                                                  && AssetStore::fingerprint (take) == tone.hash;
+                                                  && AssetStore::fingerprint (take) == tone.hash
+                                                  && legacyCapture.capture == project::PluginCapture::unknown
+                                                  && legacyCapture.lastFullPass == juce::Time();
                 folder.deleteRecursively();
                 return intact && independent && keptFullAndLatestPartial;
             } });

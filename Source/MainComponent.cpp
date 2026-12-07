@@ -774,6 +774,7 @@ MainComponent::MainComponent (te::Engine& e)
         watchEdit();
         songStartedAt = juce::Time::getCurrentTime();
         lastCheckpointHash = 0;
+        lastCheckpointPluginSequence = lastAutosavePluginSequence = 0;
         lastCheckpointAttempt = 0;
         ++recoveryGeneration;
 
@@ -3236,20 +3237,29 @@ void MainComponent::checkpoint()
         return;
 
     const auto hash = currentHash();
-    if (hash == savedHash || hash == lastAutosaveHash || hash == lastCheckpointHash)
+    auto* sync = session.getSync();
+    if (sync == nullptr)
+        return;
+
+    if ((hash == savedHash || hash == lastAutosaveHash || hash == lastCheckpointHash)
+        && ! sync->hasPluginChangesSince (lastCheckpointPluginSequence))
         return;
 
     updateRecoveryProject();
     lastCheckpointAttempt = now;
     const auto file = backups::newBackupFile (checkpointFolder(), session.getSongTitle());
     session.saveProject (file, true, [safe = juce::Component::SafePointer<MainComponent> (this),
-                                    generation = recoveryGeneration] (project::SaveResult result)
+                                    generation = recoveryGeneration,
+                                    pluginSequence = sync->getPluginChangeSequence()] (project::SaveResult result)
     {
         if (safe == nullptr || safe->recoveryGeneration != generation)
             return;
 
         if (result.ok())
+        {
             safe->lastCheckpointHash = result.songHash;
+            safe->lastCheckpointPluginSequence = pluginSequence;
+        }
         else
             safe->appendLog (TRANS ("Recovery checkpoint failed") + " · " + result.error);
     }, true, true, recovery::hasPending());
@@ -3269,7 +3279,9 @@ void MainComponent::autosave (bool byHand)
 
     const auto hash = currentHash();
 
-    if (hash == lastAutosaveHash || (hash == savedHash && ! byHand))
+    const auto* sync = session.getSync();
+    if ((hash == lastAutosaveHash || (hash == savedHash && ! byHand))
+        && (sync == nullptr || ! sync->hasPluginChangesSince (lastAutosavePluginSequence)))
     {
         if (byHand)
             appendLog (TRANS ("Nothing changed since the last backup"));
@@ -3284,9 +3296,11 @@ void MainComponent::autosave (bool byHand)
 
     // With its audio (shared with the other backups of this song, see Backups.h), so it opens
     // even once this PC's working copies are gone.
-    session.saveProject (file, true, [safe = juce::Component::SafePointer<MainComponent> (this), byHand, file] (project::SaveResult result)
+    session.saveProject (file, true, [safe = juce::Component::SafePointer<MainComponent> (this), byHand, file,
+                                    generation = recoveryGeneration,
+                                    pluginSequence = sync != nullptr ? sync->getPluginChangeSequence() : 0] (project::SaveResult result)
     {
-        if (safe == nullptr)
+        if (safe == nullptr || safe->recoveryGeneration != generation)
             return;
 
         if (! result.ok())
@@ -3296,6 +3310,7 @@ void MainComponent::autosave (bool byHand)
         }
 
         safe->lastAutosaveHash = result.songHash;
+        safe->lastAutosavePluginSequence = pluginSequence;
 
         if (byHand)
             safe->appendLog (TRANS ("Backed up: {FILE}").replace ("{FILE}", file.getFileName()));

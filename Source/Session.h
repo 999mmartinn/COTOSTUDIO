@@ -484,7 +484,7 @@ private:
     void broadcastSystemChat (const juce::String& text);   // host
     juce::Colour myColour() const;
 
-    void installEdit (std::unique_ptr<te::Edit>, bool assignSyncIDs = false);
+    void installEdit (std::unique_ptr<te::Edit>, bool assignSyncIDs = false, bool keepPluginHistory = false);
     void attachSync();
     void sendLocalOp (const juce::ValueTree& op);
     void flushOutgoing();
@@ -498,6 +498,8 @@ private:
     void sendSnapshotTo (PeerConnection&, const juce::String& reason, const juce::ValueTree& premade = {});
     juce::String replaceSong (std::unique_ptr<te::Edit>, const juce::String& announcement);
     juce::File safeModeSource;
+    // Owned by one edit generation, accessed only by the single file worker after handoff.
+    std::shared_ptr<project::RetainedPluginStates> pluginStateHistory;
     juce::ThreadPool fileJobs { 1 };
     std::atomic<int> fileJobsRunning { 0 };
     int backupJobsRunning = 0;  // queued and completed on the message thread

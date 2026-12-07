@@ -1,10 +1,12 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <functional>
 #include <map>
 #include <set>
 
 namespace te = tracktion;
+namespace project { struct PluginStateInfo; struct PluginStateCandidate; }
 
 namespace collab
 {
@@ -143,6 +145,23 @@ public:
     /** Flushes plugin states and returns a copy of the shared state. */
     juce::ValueTree createSnapshot();
     juce::ValueTree copyPersistableState() const;
+    juce::Time getLastFullCapturePass() const noexcept { return lastFullCapturePass; }
+    std::vector<project::PluginStateInfo> describePluginStates (const juce::ValueTree& snapshot) const;
+    uint64_t getPluginChangeSequence() const noexcept { return pluginChangeSequence; }
+    bool hasPluginChangesSince (uint64_t sequence) const;
+    static void notePluginCapture (const juce::ValueTree&);
+    std::vector<project::PluginStateCandidate> takePreviousPluginStates();
+
+    /** The replaced states plus the state each plugin has now, oldest first. For the moment this song
+        is about to be replaced by a fresh copy of itself. */
+    std::vector<project::PluginStateCandidate> takePluginStatesForHandover();
+
+    /** Called on the message thread when replaced plugin states pile up between backups. The
+        receiver must keep the valid ones (see project::absorbPluginStates). */
+    void setPreviousStatesOverflow (std::function<void (std::vector<project::PluginStateCandidate>)> handler)
+    {
+        previousStatesOverflow = std::move (handler);
+    }
 
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload
@@ -178,6 +197,27 @@ private:
 private:
     te::Edit& edit;
     juce::ValueTree root;
+    juce::Time lastFullCapturePass;
+    struct PluginStateRecord
+    {
+        juce::ValueTree node;
+        juce::String capturedChunk;
+        juce::Time capturedAt;
+        uint64_t changeSequence = 0;
+        uint64_t captureSequence = 0;
+    };
+    std::map<juce::String, PluginStateRecord> pluginStateRecords;
+    uint64_t pluginChangeSequence = 0;
+    // Replaced states wait here, oldest first, until a backup or an overflow hands them to the file
+    // worker. Nothing is discarded to save memory: past maxPendingPreviousBytes they are handed over.
+    static constexpr size_t maxPendingPreviousBytes = 24u * 1024u * 1024u;
+    std::vector<project::PluginStateCandidate> previousPluginStates;
+    size_t pendingPreviousBytes = 0;
+    std::function<void (std::vector<project::PluginStateCandidate>)> previousStatesOverflow;
+    std::map<juce::String, juce::String> observedPluginStates;
+    void rememberPluginState (const juce::ValueTree&);
+    std::set<juce::String> presentPluginKeys() const;
+    void notePluginChange (const juce::ValueTree&);
     int applyingDepth = 0;
     int tick = 0;
     juce::int64 pluginSignature = 0;   // cheap fingerprint of which plugins/knobs exist
