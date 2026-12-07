@@ -6735,6 +6735,21 @@ private:
                     std::cout << "    bridged " << formatName << " state: " << chunk1.length() << " then " << chunk2.length()
                               << " characters, " << (chunk1 == chunk2 ? "unchanged" : "changed") << " by a parameter edit" << std::endl;
 
+                    // Prefer a global control even when the initial preset has no active bands.
+                    const auto& liveParameters = external->getAudioPluginInstance()->getParameters();
+                    auto selected = std::find_if (liveParameters.begin(), liveParameters.end(), [] (auto* parameter)
+                    {
+                        const auto name = parameter->getName (64);
+                        return name.equalsIgnoreCase ("Output Level") || name.equalsIgnoreCase ("Output Gain");
+                    });
+                    if (selected == liveParameters.end())
+                        selected = std::find_if (liveParameters.begin(), liveParameters.end(), [] (auto* parameter)
+                        {
+                            return parameter->isAutomatable() && ! parameter->isMetaParameter();
+                        });
+                    auto* liveParameter = selected != liveParameters.end() ? *selected : nullptr;
+                    const auto savedValue = liveParameter != nullptr ? liveParameter->getValue() : 0.0f;
+
                     // A failed capture: what the host wrapper stores when the plugin returns nothing.
                     juce::String failed;
                     if (formatName == "VST3")
@@ -6775,11 +6790,26 @@ private:
                     const auto restored = copied.isEmpty() ? stateIn (project::load (copy, store).song) : juce::String();
                     expect (restored == chunk2, "the recovered copy holds the state from before the failure");
 
-                    // And the plugin accepts it back, then captures a recognised state again.
+                    // Move a live parameter to prove that reapplying the block changes the instance.
+                    if (liveParameter != nullptr)
+                    {
+                        liveParameter->setValueNotifyingHost (savedValue > 0.5f ? 0.1f : 0.9f);
+                        const auto movedValue = liveParameter->getValue();
+                        std::cout << "    bridged " << liveParameter->getName (64) << ": saved " << savedValue
+                                  << ", moved to " << movedValue << std::endl;
+                        expect (std::abs (movedValue - savedValue) > 0.05f, "a live parameter changes before restoring");
+                    }
+
                     external->state.setProperty (te::IDs::state, restored, nullptr);
                     external->restorePluginStateFromValueTree (external->state);
                     const auto again = stateIn (sync.createSnapshot());
                     expect (again.isNotEmpty() && isValid (again), "the plugin accepts the restored state and captures it again");
+                    if (liveParameter != nullptr)
+                    {
+                        const auto restoredValue = liveParameter->getValue();
+                        std::cout << "    bridged " << liveParameter->getName (64) << ": restored " << restoredValue << std::endl;
+                        expect (std::abs (restoredValue - savedValue) < 0.005f, "the live parameter returns to its saved value");
+                    }
 
                     folder.deleteRecursively();
                     for (const auto& problem : problems)
