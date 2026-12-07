@@ -1,0 +1,38 @@
+diff --git a/src/wine-host/editor.cpp b/src/wine-host/editor.cpp
+index f555514..e551594 100644
+--- a/src/wine-host/editor.cpp
++++ b/src/wine-host/editor.cpp
+@@ -686,6 +686,33 @@ void Editor::handle_x11_events() noexcept {
+                     });
+                     xcb_map_window(x11_connection_.get(), wine_window_);
+ 
++                    // Hosts can attach an editor to an already positioned
++                    // parent. Wine needs its root position even when the host
++                    // has not moved or resized since we started listening.
++                    if (event->window == wine_window_) {
++                        const auto geometry_cookie = xcb_get_geometry(
++                            x11_connection_.get(), wine_window_);
++                        const std::unique_ptr<xcb_get_geometry_reply_t> geometry(
++                            xcb_get_geometry_reply(x11_connection_.get(),
++                                                   geometry_cookie, nullptr));
++                        if (geometry) {
++                            const auto [x, y] = get_parent_window_offset();
++                            xcb_configure_notify_event_t initial{};
++                            initial.response_type = XCB_CONFIGURE_NOTIFY;
++                            initial.event = wine_window_;
++                            initial.window = wine_window_;
++                            initial.x = x;
++                            initial.y = y;
++                            initial.width = geometry->width;
++                            initial.height = geometry->height;
++                            xcb_send_event(
++                                x11_connection_.get(), false, wine_window_,
++                                XCB_EVENT_MASK_STRUCTURE_NOTIFY |
++                                    XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
++                                reinterpret_cast<const char*>(&initial));
++                        }
++                    }
++
+                     const std::array<uint32_t, 2> values{icccm_wm_state_normal,
+                                                          0};
+                     xcb_change_property(
