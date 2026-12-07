@@ -62,15 +62,19 @@ void addResult (Progress& progress, const juce::String& status)
         ++progress.failed;
 }
 
-std::vector<Candidate> discover (const Request& request, const juce::File& settings, const std::atomic<bool>& cancel)
+}
+
+std::vector<Candidate> discoverCandidates (const Request& request, const juce::File& settings, const std::atomic<bool>& cancel)
 {
     std::vector<Candidate> candidates;
     std::set<juce::String> seen;
     const auto add = [&] (const juce::File& input, const juce::String& explicitFormat)
     {
         const auto module = moduleRoot (input);
-        const auto format = explicitFormat.isEmpty() ? formatOf (module) : explicitFormat;
-        if (format.isNotEmpty() && seen.insert (format + "|" + module.getFullPathName()).second)
+        const auto format = formatOf (module);
+        // Recursive VST2 search can encounter the ELF inside a VST3 bundle.
+        if (format.isNotEmpty() && (explicitFormat.isEmpty() || explicitFormat == format)
+            && seen.insert (format + "|" + module.getFullPathName()).second)
             candidates.emplace_back (module, format, settings);
     };
 
@@ -95,6 +99,8 @@ std::vector<Candidate> discover (const Request& request, const juce::File& setti
     return candidates;
 }
 
+namespace
+{
 juce::String statusText (const juce::String& status)
 {
     if (status == "valid") return TRANS ("Valid");
@@ -513,7 +519,7 @@ void Scanner::run()
         Catalog catalog (settings);
         error = catalog.health();
 
-        auto candidates = error.wasOk() ? discover (request, settings, cancelled) : std::vector<Candidate>();
+        auto candidates = error.wasOk() ? discoverCandidates (request, settings, cancelled) : std::vector<Candidate>();
         {
             const std::lock_guard lock (mutex);
             display.total = static_cast<int> (candidates.size());

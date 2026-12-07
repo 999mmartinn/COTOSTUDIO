@@ -58,6 +58,7 @@ private:
 };
 
 bool runScanTests (const juce::StringArray&, int& exitCode);
+std::vector<Candidate> discoverCandidates (const Request&, const juce::File& settings, const std::atomic<bool>& cancel);
 void restorePluginCatalog (tracktion::PluginManager&, const juce::File& settings);
 juce::DialogWindow* createPanel (Scanner&, juce::PropertiesFile&, juce::Component* owner);
 }

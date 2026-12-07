@@ -53,6 +53,23 @@ bool runScanTests (const juce::StringArray& args, int& exitCode)
         passed = passed && condition;
     };
 
+    Request sharedDirectory;
+    sharedDirectory.discover = true;
+    sharedDirectory.vst2.add (directory);
+    sharedDirectory.vst3.add (directory);
+    const auto candidates = discoverCandidates (sharedDirectory, settings, cancel);
+    const auto bundle = directory.getChildFile ("last.vst3");
+    const auto countBundle = [&] (const auto& matches)
+    {
+        return std::count_if (candidates.begin(), candidates.end(), [&] (const auto& candidate)
+        {
+            return candidate.module == bundle && matches (candidate.format);
+        });
+    };
+    expect (countBundle ([] (const auto&) { return true; }) == 1
+            && countBundle ([] (const auto& format) { return format == "VST3"; }) == 1,
+            "discovers a VST3 bundle once when VST2 and VST3 share a folder");
+
     for (const auto& test : { "first.so", "abort.so", "segfault.so", "hang.so", "last.vst3" })
     {
         const auto module = directory.getChildFile (test);
