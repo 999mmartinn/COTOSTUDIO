@@ -453,10 +453,19 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs
     // A fresh copy of the same song carries the same plugin instances. What this PC last knew to be
     // valid for them is worth more than whatever state the copy arrives with.
     const bool keepHistory = keepPluginHistory && pluginStateHistory != nullptr;
-    if (keepHistory && editSync != nullptr)
-        if (auto pending = editSync->takePreviousPluginStates(); ! pending.empty())
+    if (keepHistory && editSync != nullptr && edit != nullptr)
+    {
+        auto pending = editSync->takePreviousPluginStates();
+        // The current state of every plugin comes after everything it replaced. Without it, a copy
+        // that arrives with a failed or empty state would leave only an older one as the last valid.
+        for (auto plugin : te::getAllPlugins (*edit, true))
+            if (const auto key = project::pluginStateKey (plugin->state); key.isNotEmpty())
+                pending.push_back ({ key, plugin->state[te::IDs::state].toString() });
+
+        if (! pending.empty())
             fileJobs.addJob ([history = pluginStateHistory, pending = std::move (pending)]
                              { project::absorbPluginStates (*history, pending); });
+    }
 
     recorder->attachTo (nullptr);
     router.reset();

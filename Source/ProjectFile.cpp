@@ -146,8 +146,9 @@ static RetainedPluginStates readRetainedStates (juce::ZipFile& zip, const juce::
     if (expected.isEmpty() || info.getStringAttribute ("songChecksum") != checksum (songXml))
         return result;
 
-    // A damaged or hostile archive must not make the loader inflate an unbounded entry. The size
-    // in the ZIP header is not trusted: the stream itself is read only up to the limit.
+    // A damaged or hostile archive must not make the loader inflate an unbounded entry. The header
+    // size is checked first. JUCE also caps the read at the size the header declares, so an entry
+    // that lies about it comes back truncated and fails the checksum below.
     constexpr juce::int64 maxRetainedBytes = 256 * 1024 * 1024;
     juce::String statesXml;
     {

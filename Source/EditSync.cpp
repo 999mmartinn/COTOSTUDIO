@@ -434,6 +434,10 @@ void EditSync::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& ch
         if (node.hasType (te::IDs::PLUGIN))
             rememberPluginState (node);
 
+        // Notes are the bulk of a track and cannot hold a plugin.
+        if (node.hasType (te::IDs::NOTE))
+            return;
+
         for (const auto& grandchild : node)
             self (self, grandchild);
     };
