@@ -20,6 +20,7 @@ struct Entry
     juce::String fingerprint, binary, architecture, duplicateOf;
     Outcome outcome;
     juce::String playback, editor, state;
+    juce::String playbackTestedAt, editorTestedAt, stateTestedAt;
     juce::String testedAt;
 };
 
@@ -27,6 +28,7 @@ struct Assessment
 {
     juce::String key, fingerprint;
     juce::String Entry::* field;
+    juce::String Entry::* timestamp;
     juce::String value;
 };
 

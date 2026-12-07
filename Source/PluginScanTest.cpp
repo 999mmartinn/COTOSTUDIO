@@ -131,11 +131,12 @@ bool runScanTests (const juce::StringArray& args, int& exitCode)
     expect (writeFailure.status == "infrastructure" && writeFailure.exitCode == 74, "distinguishes an unwritable result from plugin failure");
 
     const auto previousTypes = previous != nullptr ? previous->outcome.types.size() : 0;
-    expect (reloaded.assess ({ firstCandidate.key, firstCandidate.fingerprint, &Entry::playback, "manually validated" }).wasOk(),
+    expect (reloaded.assess ({ firstCandidate.key, firstCandidate.fingerprint, &Entry::playback,
+                               &Entry::playbackTestedAt, "manually validated" }).wasOk(),
             "records a manual playback result separately from scan results");
     const Catalog withAssessment (settings);
     const auto* manual = withAssessment.find (firstCandidate);
-    expect (manual != nullptr && manual->playback == "manually validated" && manual->editor == "untested"
+    expect (manual != nullptr && manual->playback == "manually validated" && manual->playbackTestedAt.isNotEmpty() && manual->editor == "untested"
             && manual->state == "untested" && manual->outcome.status == "valid", "persists the four independent compatibility results");
     expect (previousTypes > 0 && reloaded.store (firstCandidate, earlyExit).wasOk(), "records a failure after an earlier valid result");
     const Catalog afterFailure (settings);

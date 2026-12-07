@@ -207,6 +207,9 @@ Catalog::Catalog (const juce::File& settings) : file (settings.getChildFile ("Pl
             entry.playback = node->getStringAttribute ("playback", "untested");
             entry.editor = node->getStringAttribute ("editor", "untested");
             entry.state = node->getStringAttribute ("state", "untested");
+            entry.playbackTestedAt = node->getStringAttribute ("playbackTestedAt");
+            entry.editorTestedAt = node->getStringAttribute ("editorTestedAt");
+            entry.stateTestedAt = node->getStringAttribute ("stateTestedAt");
             entry.outcome.status = node->getStringAttribute ("status");
             entry.outcome.reason = node->getStringAttribute ("reason");
             entry.outcome.exitCode = node->getIntAttribute ("exitCode", -1);
@@ -262,6 +265,9 @@ juce::Result Catalog::store (const Candidate& candidate, Outcome outcome)
         entry.playback = previous->playback;
         entry.editor = previous->editor;
         entry.state = previous->state;
+        entry.playbackTestedAt = previous->playbackTestedAt;
+        entry.editorTestedAt = previous->editorTestedAt;
+        entry.stateTestedAt = previous->stateTestedAt;
     }
     if (previous && outcome.types.isEmpty())
         outcome.types = previous->outcome.types;
@@ -302,11 +308,17 @@ juce::Result Catalog::assess (const Assessment& assessment)
         return juce::Result::fail ("The module must pass the scan before recording a compatibility test");
 
     auto& field = item->second.*assessment.field;
+    auto& testedAt = item->second.*assessment.timestamp;
     const auto previous = field;
+    const auto previousTime = testedAt;
     field = assessment.value;
+    testedAt = field == "untested" ? juce::String() : juce::Time::getCurrentTime().toISO8601 (true);
     const auto result = save();
     if (result.failed())
+    {
         field = previous;
+        testedAt = previousTime;
+    }
     return result;
 }
 
@@ -326,6 +338,12 @@ juce::Result Catalog::save() const
         node->setAttribute ("playback", entry.playback);
         node->setAttribute ("editor", entry.editor);
         node->setAttribute ("state", entry.state);
+        if (entry.playbackTestedAt.isNotEmpty())
+            node->setAttribute ("playbackTestedAt", entry.playbackTestedAt);
+        if (entry.editorTestedAt.isNotEmpty())
+            node->setAttribute ("editorTestedAt", entry.editorTestedAt);
+        if (entry.stateTestedAt.isNotEmpty())
+            node->setAttribute ("stateTestedAt", entry.stateTestedAt);
         node->setAttribute ("status", entry.outcome.status);
         node->setAttribute ("reason", entry.outcome.reason);
         node->setAttribute ("exitCode", entry.outcome.exitCode);

@@ -47,8 +47,12 @@ __attribute__((constructor)) static void fault(void)
     _exit(0);
 #elif FAULT == 5
     char path[4096];
-    snprintf(path, sizeof(path), "%s/result.xml", getenv("TMPDIR"));
+    int length = snprintf(path, sizeof(path), "%s/result.xml", getenv("TMPDIR"));
     mkdir(path, 0700);
+    snprintf(path + length, sizeof(path) - (size_t) length, "/block");
+    int blocked = open(path, O_CREAT | O_WRONLY, 0600);
+    if (blocked >= 0)
+        close(blocked);
 #endif
 }
 SRC

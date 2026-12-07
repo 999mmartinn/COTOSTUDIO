@@ -119,7 +119,11 @@ juce::FileSearchPath searchPaths (juce::PropertiesFile& properties, const juce::
     return {};
 }
 
-constexpr std::array assessmentFields { &Entry::playback, &Entry::editor, &Entry::state };
+constexpr std::array assessmentFields {
+    std::pair { &Entry::playback, &Entry::playbackTestedAt },
+    std::pair { &Entry::editor, &Entry::editorTestedAt },
+    std::pair { &Entry::state, &Entry::stateTestedAt }
+};
 constexpr std::array assessmentValues { "untested", "manually validated", "manual test failed" };
 const auto fieldSeparator = juce::String::fromUTF8 ("  ·  ");
 
@@ -242,7 +246,10 @@ public:
             selectedKey.clear();
             selectedIsValid = false;
             for (auto& box : assessments)
+            {
                 box.setSelectedId (0, juce::dontSendNotification);
+                box.setTooltip ({});
+            }
             detail.clear();
             return;
         }
@@ -254,10 +261,11 @@ public:
         {
             const auto value = std::find_if (assessmentValues.begin(), assessmentValues.end(), [&] (const auto* option)
             {
-                return entry.*assessmentFields[i] == juce::String (option);
+                return entry.*assessmentFields[i].first == juce::String (option);
             });
             const auto id = value != assessmentValues.end() ? static_cast<int> (value - assessmentValues.begin() + 1) : 1;
             assessments[i].setSelectedId (id, juce::dontSendNotification);
+            assessments[i].setTooltip (entry.*assessmentFields[i].second);
         }
         auto text = row.path + "\n" + entry.binary + "\n" + statusText (entry.outcome.status)
                     + fieldSeparator + juce::String (entry.outcome.elapsedMs) + " ms";
@@ -299,8 +307,9 @@ private:
             return;
 
         const auto& row = snapshot.rows[visible[static_cast<size_t> (index)]];
+        const auto [field, timestamp] = assessmentFields[axis];
         Request request;
-        request.assessment = Assessment { row.key, row.entry.fingerprint, assessmentFields[axis], assessmentValues[static_cast<size_t> (value - 1)] };
+        request.assessment = Assessment { row.key, row.entry.fingerprint, field, timestamp, assessmentValues[static_cast<size_t> (value - 1)] };
         if (! service.start (std::move (request)))
             selectedRowsChanged (index);
     }
