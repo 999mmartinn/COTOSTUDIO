@@ -1188,9 +1188,16 @@ void removeAutomationPoint (te::Edit& edit, juce::ValueTree point)
         parent.removeChild (point, um (edit));
 }
 
+static float interpolateAutomationValue (const juce::ValueTree& before, const juce::ValueTree& after,
+                                         double beforeBeat, double afterBeat, double beat)
+{
+    const float v0 = before[ids::v], v1 = after[ids::v];
+    return afterBeat - beforeBeat < 1.0e-9 ? v1 : v0 + (v1 - v0) * (float) ((beat - beforeBeat) / (afterBeat - beforeBeat));
+}
+
 float getAutomationValueAt (const juce::ValueTree& clip, double beat)
 {
-    auto points = getAutomationPoints (clip);
+    const auto points = getAutomationPoints (clip);
 
     if (points.isEmpty())
         return 0.0f;
@@ -1203,13 +1210,33 @@ float getAutomationValueAt (const juce::ValueTree& clip, double beat)
         const double b0 = points[i - 1][ids::b], b1 = points[i][ids::b];
 
         if (beat <= b1)
-        {
-            const float v0 = points[i - 1][ids::v], v1 = points[i][ids::v];
-            return b1 - b0 < 1.0e-9 ? v1 : v0 + (v1 - v0) * (float) ((beat - b0) / (b1 - b0));
-        }
+            return interpolateAutomationValue (points[i - 1], points[i], b0, b1, beat);
     }
 
     return points.getLast()[ids::v];
+}
+
+float getAutomationValueAt (const juce::Array<juce::ValueTree>& points, double beat)
+{
+    if (points.isEmpty())
+        return 0.0f;
+
+    if (beat <= (double) points.getFirst()[ids::b])
+        return points.getFirst()[ids::v];
+
+    if (std::isnan (beat))
+        return points.getLast()[ids::v];
+
+    // Keep the first point at an equal beat, as in the linear evaluator.
+    const auto* after = std::lower_bound (points.begin() + 1, points.end(), beat,
+                                         [] (const juce::ValueTree& point, double position)
+                                         { return (double) point[ids::b] < position; });
+
+    if (after == points.end())
+        return points.getLast()[ids::v];
+
+    const auto& before = *(after - 1);
+    return interpolateAutomationValue (before, *after, before[ids::b], (*after)[ids::b], beat);
 }
 
 te::AutomatableParameter* findParameter (te::Edit& edit, const juce::String& pluginID, const juce::String& paramID)

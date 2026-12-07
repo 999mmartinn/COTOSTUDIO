@@ -424,6 +424,7 @@ namespace song
     void removeAutomationPoint (te::Edit&, juce::ValueTree point);
     /** The clip's value (0..1) at a beat within it (straight lines between points, held at the ends). */
     float getAutomationValueAt (const juce::ValueTree& clip, double beatInClip);
+    float getAutomationValueAt (const juce::Array<juce::ValueTree>& sortedPoints, double beatInClip);
     /** The knob a clip moves (nullptr if its plugin is gone). */
     te::AutomatableParameter* findAutomationTarget (te::Edit&, const juce::ValueTree& clip);
     te::AutomatableParameter* findParameter (te::Edit&, const juce::String& pluginID, const juce::String& paramID);

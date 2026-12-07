@@ -939,12 +939,13 @@ public:
         auto body = r.reduced (2.0f, 3.0f).withTrimmedTop (9.0f);
         juce::Path path;
         const int steps = juce::jlimit (2, 400, (int) r.getWidth() / 3);
+        const auto points = getAutomationPoints (clip);
 
         for (int i = 0; i <= steps; ++i)
         {
             const double b = len * i / steps;
             const float x = body.getX() + body.getWidth() * (float) i / (float) steps;
-            const float y = body.getBottom() - getAutomationValueAt (clip, b) * body.getHeight();
+            const float y = body.getBottom() - getAutomationValueAt (points, b) * body.getHeight();
 
             if (i == 0) path.startNewSubPath (x, y);
             else        path.lineTo (x, y);
@@ -953,7 +954,7 @@ public:
         g.setColour (colour.brighter (0.3f));
         g.strokePath (path, juce::PathStrokeType (1.5f));
 
-        for (auto& p : getAutomationPoints (clip))
+        for (const auto& p : points)
             if ((double) p[ids::b] <= len)
                 g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f)
                                  .withCentre ({ body.getX() + body.getWidth() * (float) ((double) p[ids::b] / len),
