@@ -599,6 +599,7 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
         message += "\n\n" + TRANS ("Original recordings") + "\n" + recordings.getFullPathName();
 
     bool offersRetainedStates = false;
+    int retainedCount = 0, omittedCount = 0;
     if (pending.source != juce::File())
     {
         message += "\n\n" + TRANS ("Latest saved version available") + " · "
@@ -606,8 +607,12 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                    + "\n" + pending.source.getFullPathName()
                    + "\n" + TRANS ("The copy contains changes and plugin states written before the interruption.");
         const auto pluginCapture = project::readPluginCaptureInfo (pending.source);
-        offersRetainedStates = std::any_of (pluginCapture.plugins.begin(), pluginCapture.plugins.end(),
-                                           [] (const auto& plugin) { return plugin.hasRetainedState; });
+        for (const auto& plugin : pluginCapture.plugins)
+        {
+            retainedCount += plugin.hasRetainedState ? 1 : 0;
+            omittedCount += plugin.retentionOmitted ? 1 : 0;
+        }
+        offersRetainedStates = retainedCount > 0;
         if (pluginCapture.capture == project::PluginCapture::cached)
         {
             message += "\n" + TRANS ("This copy reused the plugin states already available to the project.");
@@ -623,6 +628,13 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
         if (! pluginCapture.plugins.empty())
         {
             message += "\n\n" + TRANS ("Plugin states at the time of this backup. Changes inside a plugin may go unreported.");
+            // The list below is cut after a few plugins, so the totals are stated separately.
+            if (retainedCount > 0)
+                message += "\n" + TRANS ("{COUNT} plugin instances can use a retained previous state from before this backup.")
+                                      .replace ("{COUNT}", juce::String (retainedCount));
+            if (omittedCount > 0)
+                message += "\n" + TRANS ("{COUNT} previous plugin states did not fit in this backup and are not available in it.")
+                                      .replace ("{COUNT}", juce::String (omittedCount));
             constexpr size_t visiblePlugins = 8;
             auto remaining = pluginCapture.plugins.size();
             for (const auto freshness : { project::PluginFreshness::changeReported, project::PluginFreshness::unknown,
@@ -663,6 +675,8 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
                     }
                     if (plugin.hasRetainedState)
                         status += " / " + TRANS ("Previous plugin state retained in the backup");
+                    else if (plugin.retentionOmitted)
+                        status += " / " + TRANS ("Previous plugin state did not fit in the backup");
                     message += "\n" + plugin.name.substring (0, 64) + " [" + plugin.id.substring (0, 32) + "] "
                                + juce::String::fromUTF8 (" · ") + status;
                     if (plugin.capturedAt.toMilliseconds() > 0)
@@ -690,7 +704,7 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
     if (session != nullptr)
         session->dialogVisible = true;
 
-    juce::AlertWindow::showAsync (options, [pending, canCopy, offersRetainedStates,
+    juce::AlertWindow::showAsync (options, [pending, canCopy, offersRetainedStates, retainedCount,
                                              safe = juce::Component::SafePointer<juce::Component> (&owner),
                                              openSafely = std::move (openSafely)] (int button)
     {
@@ -709,7 +723,9 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
             session->dialogVisible = true;
             const auto select = juce::MessageBoxOptions()
                                     .withTitle (TRANS ("Recover plugin states"))
-                                    .withMessage (TRANS ("Choose which plugin states to use in the recovered copy."))
+                                    .withMessage (TRANS ("Choose which plugin states to use in the recovered copy.") + "\n\n"
+                                                  + TRANS ("{COUNT} plugin instances would use their retained previous state, all together. Every other plugin keeps the state saved in the backup.")
+                                                        .replace ("{COUNT}", juce::String (retainedCount)))
                                     .withButton (TRANS ("Use states from the backup"), 1)
                                     .withButton (TRANS ("Use retained previous states"), 2)
                                     .withButton (TRANS ("Cancel"), 0)

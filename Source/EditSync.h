@@ -1,7 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include <deque>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -152,6 +152,13 @@ public:
     static void notePluginCapture (const juce::ValueTree&);
     std::vector<project::PluginStateCandidate> takePreviousPluginStates();
 
+    /** Called on the message thread when replaced plugin states pile up between backups. The
+        receiver must keep the valid ones (see project::absorbPluginStates). */
+    void setPreviousStatesOverflow (std::function<void (std::vector<project::PluginStateCandidate>)> handler)
+    {
+        previousStatesOverflow = std::move (handler);
+    }
+
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload
         of every plugin, which froze the app for seconds with big instruments). A
@@ -197,9 +204,12 @@ private:
     };
     std::map<juce::String, PluginStateRecord> pluginStateRecords;
     uint64_t pluginChangeSequence = 0;
-    // Newest last, at most maxPreviousStatesPerPlugin each, so memory stays bounded between saves.
-    static constexpr size_t maxPreviousStatesPerPlugin = 3;
-    std::map<juce::String, std::deque<juce::String>> previousPluginStates;
+    // Replaced states wait here, oldest first, until a backup or an overflow hands them to the file
+    // worker. Nothing is discarded to save memory: past maxPendingPreviousBytes they are handed over.
+    static constexpr size_t maxPendingPreviousBytes = 24u * 1024u * 1024u;
+    std::vector<project::PluginStateCandidate> previousPluginStates;
+    size_t pendingPreviousBytes = 0;
+    std::function<void (std::vector<project::PluginStateCandidate>)> previousStatesOverflow;
     std::map<juce::String, juce::String> observedPluginStates;
     void rememberPluginState (const juce::ValueTree&);
     void notePluginChange (const juce::ValueTree&);

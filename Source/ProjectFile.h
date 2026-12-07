@@ -58,6 +58,15 @@ namespace project
     using RetainedPluginStates = std::map<juce::String, juce::String>;
     juce::String pluginStateKey (const juce::ValueTree&);
 
+    /** Keeps, per plugin, the newest candidate whose payload is recognised as valid. Anything
+        else (failed, empty, unrecognised) never replaces a state already known to be valid.
+        Runs on the file worker: classifying a chunk decodes it. */
+    void absorbPluginStates (RetainedPluginStates& history, const std::vector<PluginStateCandidate>& candidates);
+
+    /** Most bytes of previous plugin states one backup carries. Mutable only so the self-test
+        can reach the limit with small fixtures. */
+    juce::int64& retainedArchiveLimit() noexcept;
+
     struct PluginStateInfo
     {
         juce::String id, name;
@@ -65,6 +74,7 @@ namespace project
         juce::Time capturedAt;
         PluginCaptureOutcome outcome = PluginCaptureOutcome::unknown;
         bool hasRetainedState = false;
+        bool retentionOmitted = false;   // a previous valid state exists but did not fit in this backup
     };
 
     struct PluginCaptureInfo

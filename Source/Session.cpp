@@ -498,6 +498,20 @@ void Session::attachSync()
     editSync = std::make_unique<EditSync> (*edit);
     editSync->onLocalOp = [this] (const juce::ValueTree& op) { sendLocalOp (op); };
     editSync->onLog = [this] (const juce::String& s) { log (s); };
+    // Replaced plugin states that pile up between backups go to the file worker, which keeps the
+    // newest valid one per plugin. The history is only touched on that single worker thread.
+    editSync->setPreviousStatesOverflow ([weak = juce::WeakReference<Session> (this)]
+                                         (std::vector<project::PluginStateCandidate> states)
+    {
+        if (weak == nullptr)
+            return;
+
+        weak->fileJobs.addJob ([history = weak->pluginStateHistory, states = std::move (states)]
+        {
+            if (history != nullptr)
+                project::absorbPluginStates (*history, states);
+        });
+    });
 }
 
 //==============================================================================

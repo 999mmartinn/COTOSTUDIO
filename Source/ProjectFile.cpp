@@ -273,6 +273,20 @@ static std::unique_ptr<juce::XmlElement> writeAudioFolder (const juce::File& tar
     return list;
 }
 
+juce::int64& retainedArchiveLimit() noexcept
+{
+    // Below the 256 MB the loader accepts, so a backup is never written that cannot be read back.
+    static juce::int64 limit = 192 * 1024 * 1024;
+    return limit;
+}
+
+void absorbPluginStates (RetainedPluginStates& history, const std::vector<PluginStateCandidate>& candidates)
+{
+    for (const auto& candidate : candidates)
+        if (candidate.key.isNotEmpty() && payloadOutcome (candidate.chunk) == PluginCaptureOutcome::valid)
+            history[candidate.key] = candidate.chunk;
+}
+
 SaveResult save (const juce::File& target, const juce::ValueTree& song, const AssetStore& assets,
                  const std::vector<AudioFile>& audio, bool includeAudio, const juce::String& savedBy,
                  const std::map<juce::String, juce::String>& alreadyThere, bool tidy, PluginCaptureInfo pluginCapture,
@@ -305,10 +319,10 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
 
     if (history != nullptr)
     {
-        for (const auto& candidate : previous)
-            if (candidate.key.isNotEmpty() && payloadOutcome (candidate.chunk) == PluginCaptureOutcome::valid)
-                (*history)[candidate.key] = candidate.chunk;
+        absorbPluginStates (*history, previous);
 
+        juce::int64 retainedBytes = 0;
+        int omitted = 0;
         std::map<juce::String, PluginStateInfo*> metadata;
         for (auto& plugin : pluginCapture.plugins)
             metadata[plugin.id] = &plugin;
@@ -343,6 +357,17 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
                 return;
 
             present[key] = old->second;
+            // The state stays in memory for later backups. Only this archive leaves it out, and says so.
+            const auto size = static_cast<juce::int64> (old->second.getNumBytesAsUTF8());
+            if (retainedBytes + size > retainedArchiveLimit())
+            {
+                ++omitted;
+                if (plugin != nullptr)
+                    plugin->retentionOmitted = true;
+                return;
+            }
+
+            retainedBytes += size;
             auto* item = retained.createNewChildElement ("PLUGIN");
             item->setAttribute ("key", key);
             item->setAttribute ("replaces", checksum (chunk));
@@ -351,6 +376,8 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
                 plugin->hasRetainedState = true;
         });
         *history = std::move (present);
+        if (omitted > 0)
+            info.setAttribute ("retainedPluginStatesOmitted", omitted);
 
         if (retained.getNumChildElements() > 0)
         {
@@ -371,6 +398,8 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
             entry->setAttribute ("outcome", outcomeName (plugin.outcome));
             if (plugin.hasRetainedState)
                 entry->setAttribute ("retained", true);
+            if (plugin.retentionOmitted)
+                entry->setAttribute ("retentionOmitted", true);
             switch (plugin.freshness)
             {
                 case PluginFreshness::captured:       entry->setAttribute ("status", "captured"); break;
@@ -504,6 +533,7 @@ PluginCaptureInfo readPluginCaptureInfo (const juce::File& file)
                         if (outcome == outcomeName (value))
                             plugin.outcome = value;
                     plugin.hasRetainedState = entry->getBoolAttribute ("retained");
+                    plugin.retentionOmitted = entry->getBoolAttribute ("retentionOmitted");
                     result.plugins.push_back (std::move (plugin));
                 }
         }
@@ -562,10 +592,14 @@ static bool copyApplyingRetainedStates (const juce::File& source, const juce::Fi
     if (retained.empty())
         return false;
 
+    std::vector<std::pair<juce::String, juce::String>> restored;   // id, name
     visitExternalPlugins (song, [&] (juce::ValueTree node)
     {
         if (const auto it = retained.find (pluginStateKey (node)); it != retained.end())
+        {
             node.setProperty (te::IDs::state, it->second, nullptr);
+            restored.emplace_back (node[te::IDs::id].toString(), node[te::IDs::name].toString());
+        }
     });
 
     juce::ZipFile::Builder copy;
@@ -588,6 +622,15 @@ static bool copyApplyingRetainedStates (const juce::File& source, const juce::Fi
     info->removeAttribute ("lastFullPluginCapture");
     if (auto* states = info->getChildByName ("PLUGINSTATES"))
         info->removeChildElement (states, true);
+
+    // The copy says which plugins now carry a retained previous state instead of the backup's own.
+    auto* applied = info->createNewChildElement ("RESTOREDPLUGINS");
+    for (const auto& [id, name] : restored)
+    {
+        auto* entry = applied->createNewChildElement ("PLUGIN");
+        entry->setAttribute ("id", id);
+        entry->setAttribute ("name", name);
+    }
 
     const auto now = juce::Time::getCurrentTime();
     copy.addEntry (streamOf (updated), 9, "song.xml", now);

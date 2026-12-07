@@ -1266,12 +1266,17 @@ void EditSync::rememberPluginState (const juce::ValueTree& node)
         if (previous->second == chunk)
             return;
 
-        auto& older = previousPluginStates[key];
-        older.push_back (std::move (previous->second));
-        while (older.size() > maxPreviousStatesPerPlugin)
-            older.pop_front();
-
+        pendingPreviousBytes += static_cast<size_t> (previous->second.length());
+        previousPluginStates.push_back ({ key, std::move (previous->second) });
         observedPluginStates.erase (previous);
+
+        // Hand the pile to the file worker rather than dropping the oldest: the last valid
+        // state must not disappear because nobody saved for a while.
+        if (pendingPreviousBytes > maxPendingPreviousBytes && previousStatesOverflow)
+        {
+            pendingPreviousBytes = 0;
+            previousStatesOverflow (std::exchange (previousPluginStates, {}));
+        }
     }
 
     if (chunk.isNotEmpty())
@@ -1290,12 +1295,12 @@ std::vector<project::PluginStateCandidate> EditSync::takePreviousPluginStates()
         it = present.count (it->first) != 0 ? std::next (it) : observedPluginStates.erase (it);
 
     std::vector<project::PluginStateCandidate> result;
-    for (auto& [key, states] : previousPluginStates)
-        if (present.count (key) != 0)
-            for (auto& chunk : states)
-                result.push_back ({ key, std::move (chunk) });
+    for (auto& candidate : previousPluginStates)
+        if (present.count (candidate.key) != 0)
+            result.push_back (std::move (candidate));
 
     previousPluginStates.clear();
+    pendingPreviousBytes = 0;
     return result;
 }
 
