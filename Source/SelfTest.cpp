@@ -1470,16 +1470,7 @@ private:
                     late.setProperty (te::IDs::id, "late-plugin", nullptr);
                     late.setProperty (te::IDs::uniqueId, "4c415445", nullptr);
                     late.setProperty (te::IDs::state, arrived, nullptr);
-                    const auto lateKeyBeforeAdd = project::pluginStateKey (late);
                     edit.state.appendChild (late, nullptr);
-                    std::cout << "    trace: a plugin arriving with a state, key "
-                              << (project::pluginStateKey (late) == lateKeyBeforeAdd ? "unchanged" : "CHANGED")
-                              << ", id " << late[te::IDs::id].toString()
-                              << ", state "
-                              << (late.hasProperty (te::IDs::state)
-                                      ? juce::String (late[te::IDs::state].toString().length()) + " chars"
-                                      : juce::String ("missing"))
-                              << std::endl;
                     const juce::String block = juce::String::repeatedString ("B", 9 * 1024 * 1024);
                     for (int i = 0; i < 4; ++i)
                         late.setProperty (te::IDs::state, block + juce::String (i), nullptr);
@@ -1489,11 +1480,7 @@ private:
 
                     if (handedLate.empty() || handedLate.front().chunk != arrived)
                     {
-                        std::cout << "    a plugin that arrived with a state lost it when the state was replaced ("
-                                  << (int) handedLate.size() << " handed over";
-                        if (! handedLate.empty())
-                            std::cout << ", first " << handedLate.front().chunk.length() << " chars";
-                        std::cout << ")" << std::endl;
+                        std::cout << "    a plugin that arrived with a state lost it when the state was replaced" << std::endl;
                         return;
                     }
                 }
@@ -6591,17 +6578,10 @@ private:
                 plugin.setProperty (te::IDs::name, "Follow", nullptr);
                 plugin.setProperty (te::IDs::uniqueId, "464f4c4c", nullptr);
                 plugin.setProperty (te::IDs::state, first, nullptr);
-                const auto keyBeforeAdd = project::pluginStateKey (plugin);
                 edit.state.appendChild (plugin, nullptr);
-                std::cout << "    trace: after adding the plugin, key "
-                          << (project::pluginStateKey (plugin) == keyBeforeAdd ? "unchanged" : "CHANGED")
-                          << ", id " << plugin[te::IDs::id].toString()
-                          << ", uniqueId " << plugin[te::IDs::uniqueId].toString()
-                          << ", state "
-                          << (plugin.hasProperty (te::IDs::state)
-                                  ? juce::String (plugin[te::IDs::state].toString().length()) + " chars"
-                                  : juce::String ("missing"))
-                          << std::endl;
+                // Force the add-before-ID-change order on every platform. Tracktion can assign its
+                // own ID during insertion, after EditSync has already observed the initial state.
+                edit.createNewItemID().writeID (plugin, nullptr);
 
                 // A backup of the plugin carrying `chunk`, written the way Session writes one.
                 const auto backup = [&] (const juce::File& file, const juce::String& chunk, project::RetainedPluginStates& history,
@@ -6648,14 +6628,6 @@ private:
                         "the first backup is written");
                 plugin.setProperty (te::IDs::state, second, nullptr);
                 const auto handover = sync.takePluginStatesForHandover();
-                {
-                    std::cout << "    trace: handover carries " << (int) handover.size() << " state(s)";
-                    for (const auto& candidate : handover)
-                        std::cout << " [" << candidate.chunk.length() << " chars, "
-                                  << (candidate.chunk == first ? "the first state"
-                                      : candidate.chunk == second ? "the current state" : "another state") << "]";
-                    std::cout << std::endl;
-                }
                 expect (handover.size() == 2 && handover[0].chunk == first && handover[1].chunk == second,
                         "the handover carries the replaced state and then the current one");
                 project::absorbPluginStates (history, handover);   // what Session::installEdit queues for the file worker

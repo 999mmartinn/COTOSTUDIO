@@ -375,7 +375,9 @@ void EditSync::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identif
     if (prop == generatedProperty || ! (isLocalProperty (v, prop, false) || isInsideLocal (v)))
         songTreeChanged();
 
-    if (v.hasType (te::IDs::PLUGIN) && prop == stateProperty)
+    // Tracktion can assign a plugin's ID during insertion, after our child-added callback.
+    // Remember the state under the assigned ID before anything can replace it.
+    if (v.hasType (te::IDs::PLUGIN) && (prop == stateProperty || prop == te::IDs::id))
         rememberPluginState (v);
 
     if (v.hasType (te::IDs::PLUGIN))
