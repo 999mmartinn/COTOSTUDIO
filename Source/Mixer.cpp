@@ -3,6 +3,9 @@
 #include "FileDialogs.h"
 #include "Look.h"
 #include "AppData.h"
+#include "PopupMenuOptions.h"
+
+#include <limits>
 
 using namespace song;
 
@@ -181,13 +184,17 @@ class SendsPanel  : public juce::Component,
                     private juce::Timer
 {
 public:
-    SendsPanel (EditorState& s, const juce::String& id) : state (s), insertID (id)
+    SendsPanel (EditorState& s, const juce::String& id, int rowHeightLimit)
+        : state (s), insertID (id), maxRowsHeight (rowHeightLimit)
     {
         title.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         addAndMakeVisible (title);
         addButton.setTooltip (TRANS ("Feed another insert from this one too (e.g. a reverb or delay insert)"));
         addButton.onClick = [this] { showAddMenu(); };
         addAndMakeVisible (addButton);
+        rowsViewport.setViewedComponent (&rowContent, false);
+        rowsViewport.setScrollBarsShown (true, false);
+        addAndMakeVisible (rowsViewport);
         rebuild();
         startTimerHz (8);
     }
@@ -209,8 +216,11 @@ private:
 
     EditorState& state;
     const juce::String insertID;
+    const int maxRowsHeight;
     juce::Label title;
     juce::TextButton addButton { "+ Send to..." };
+    juce::Component rowContent;
+    juce::Viewport rowsViewport;
     juce::OwnedArray<Row> rows;
     juce::StringArray shownSids;
 
@@ -300,10 +310,10 @@ private:
             };
 
             for (auto* c : std::initializer_list<juce::Component*> { &row->target, &row->value, &row->knob, &row->remove })
-                addAndMakeVisible (c);
+                rowContent.addAndMakeVisible (c);
         }
 
-        setSize (330, 38 + rows.size() * 40 + 34);
+        setSize (330, 72 + juce::jmin (maxRowsHeight, rows.size() * 40));
         resized();
     }
 
@@ -334,8 +344,11 @@ private:
         if (targets.isEmpty())
             m.addItem (-1, TRANS ("(make another insert first: + Insert)"), false);
 
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton),
-                         [self = juce::Component::SafePointer<SendsPanel> (this), targets] (int r)
+        auto options = juce::PopupMenu::Options().withTargetComponent (addButton);
+        if (menus::embedded())
+            options = options.withMaximumNumColumns (1);
+
+        m.showMenuAsync (options, [self = juce::Component::SafePointer<SendsPanel> (this), targets] (int r)
         {
             if (self == nullptr || ! juce::isPositiveAndBelow (r - 1, targets.size()))
                 return;
@@ -390,19 +403,26 @@ private:
         auto r = getLocalBounds().reduced (8);
         title.setBounds (r.removeFromTop (22));
         r.removeFromTop (6);
+        addButton.setBounds (r.removeFromBottom (28).removeFromTop (26).removeFromLeft (120));
+        rowsViewport.setBounds (r);
+        auto rowsWidth = r.getWidth();
+        const auto rowsHeight = rows.size() * 40;
+        if (rowsHeight > r.getHeight())
+            rowsWidth -= rowsViewport.getScrollBarThickness();
+
+        rowContent.setSize (rowsWidth, rowsHeight);
+        auto rowArea = rowContent.getLocalBounds();
 
         for (auto* row : rows)
         {
-            auto line = r.removeFromTop (36);
+            auto line = rowArea.removeFromTop (36);
             row->remove.setBounds (line.removeFromRight (26).withSizeKeepingCentre (26, 24));
             line.removeFromRight (4);
             row->value.setBounds (line.removeFromRight (64));
             row->knob.setBounds (line.removeFromRight (36));
             row->target.setBounds (line);
-            r.removeFromTop (4);
+            rowArea.removeFromTop (4);
         }
-
-        addButton.setBounds (r.removeFromTop (26).removeFromLeft (120));
     }
 };
 
@@ -1023,8 +1043,14 @@ public:
         if (getTrack() == nullptr)
             return;
 
-        auto panel = std::make_unique<SendsPanel> (mixer.state, insertID);
-        theme::fadeIn (juce::CallOutBox::launchAsynchronously (std::move (panel), sends.getScreenBounds(), nullptr));
+        // Keep the destination menu and its callout on the same window as the mixer.
+        auto* parent = menus::embedded() ? sends.getTopLevelComponent() : nullptr;
+        const auto anchor = parent != nullptr ? parent->getLocalArea (&sends, sends.getLocalBounds())
+                                              : sends.getScreenBounds();
+        const auto rowHeightLimit = parent != nullptr ? parent->getHeight() / 2
+                                                      : std::numeric_limits<int>::max();
+        auto panel = std::make_unique<SendsPanel> (mixer.state, insertID, rowHeightLimit);
+        theme::fadeIn (juce::CallOutBox::launchAsynchronously (std::move (panel), anchor, parent));
     }
     MeterBar meter;
     ResetSlider fader, pan;
