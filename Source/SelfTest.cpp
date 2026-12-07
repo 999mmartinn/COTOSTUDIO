@@ -1416,6 +1416,40 @@ private:
                     return;
                 }
 
+                const auto probe = juce::SystemStats::getEnvironmentVariable ("COTO_TEST_STATE_PROBE", {});
+                if (probe.isNotEmpty())
+                {
+                    const juce::File probeFolder (probe);
+                    const auto captures = probeFolder.getChildFile ("captures");
+                    const auto marker = probeFolder.getChildFile ("return-empty");
+                    const auto beforeCopy = captures.getSize();
+                    sync->copyPersistableState();
+                    if (beforeCopy <= 0 || captures.getSize() != beforeCopy || ! marker.create())
+                    {
+                        std::cout << "    could not verify the zero-capture checkpoint" << std::endl;
+                        return;
+                    }
+
+                    const auto emptyCapture = sync->createSnapshot();
+                    const auto calls = (captures.getSize() - beforeCopy) / 8;
+                    if (! marker.deleteFile() || calls <= 0)
+                    {
+                        std::cout << "    full pass did not reach the instrumented plugin" << std::endl;
+                        return;
+                    }
+
+                    const auto emptyPlugin = emptyCapture.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id])
+                                                         .getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
+                    juce::MemoryBlock hostState;
+                    hostState.fromBase64Encoding (emptyPlugin[te::IDs::state].toString());
+                    const auto trace = probeFolder.getChildFile ("host-state-after-empty-return.bin");
+                    if (! trace.replaceWithData (hostState.getData(), hostState.getSize()))
+                        return;
+
+                    std::cout << "    cached checkpoint made 0 captures; full pass made " << calls << " and stored "
+                              << hostState.getSize() << " bytes after the plugin returned empty" << std::endl;
+                }
+
                 // Simulate an existing project whose portable path differs from the local catalog.
                 savedPlugin.setProperty (te::IDs::filename, "/other-system/" + module.getFileName(), nullptr);
                 juce::MemoryOutputStream explicitParameters;

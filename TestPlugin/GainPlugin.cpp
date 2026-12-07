@@ -43,6 +43,19 @@ public:
 
     void getStateInformation (juce::MemoryBlock& dest) override
     {
+        // Opt-in fixture for recovery self-tests. The host chooses a private directory.
+        const auto probe = juce::SystemStats::getEnvironmentVariable ("COTO_TEST_STATE_PROBE", {});
+        if (probe.isNotEmpty())
+        {
+            const juce::File directory (probe);
+            directory.getChildFile ("captures").appendText ("capture\n", false, false, "\n");
+            if (directory.getChildFile ("return-empty").existsAsFile())
+            {
+                dest.reset();
+                return;
+            }
+        }
+
         juce::MemoryOutputStream (dest, false).writeFloat (gain->get());
     }
 
