@@ -1,5 +1,6 @@
 #include "Recovery.h"
 #include "EditSync.h"
+#include "ProjectFile.h"
 
 namespace collab
 {
@@ -37,6 +38,15 @@ static const juce::Identifier hashExcludedProperties[] =
 
 static const juce::Identifier stateProperty ("state");
 static const juce::Identifier generatedProperty ("generated");
+struct PluginCaptureVisit
+{
+    juce::ValueTree node;
+    juce::Time at;
+};
+
+// Tracktion calls saveCustomPluginProperties before replacing or removing the chunk.
+// Retain the identity and time here, and read the actual bytes after the pass returns.
+static thread_local std::vector<PluginCaptureVisit>* pluginCapturePass = nullptr;
 
 bool EditSync::isLocalNode (const juce::ValueTree& v)
 {
@@ -363,6 +373,22 @@ void EditSync::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identif
     if (prop == generatedProperty || ! (isLocalProperty (v, prop, false) || isInsideLocal (v)))
         songTreeChanged();
 
+    if (v.hasType (te::IDs::PLUGIN))
+        if (auto record = pluginStateRecords.find (v[te::IDs::id].toString());
+            record != pluginStateRecords.end() && record->second.node == v)
+        {
+            if (prop == stateProperty)
+            {
+                record->second.capturedChunk = juce::String();
+                record->second.capturedAt = {};
+            }
+            else if (prop == te::IDs::filename || prop == te::IDs::uid
+                     || prop == te::IDs::uniqueId || prop == te::IDs::type)
+            {
+                pluginStateRecords.erase (record);
+            }
+        }
+
     if (applyingDepth > 0 || isLocalProperty (v, prop, false) || isInsideLocal (v))
         return;
 
@@ -411,6 +437,12 @@ void EditSync::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& ch
 
 void EditSync::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
 {
+    if (child.hasType (te::IDs::PLUGIN) || child.getNumChildren() > 0)
+        std::erase_if (pluginStateRecords, [this] (const auto& entry)
+        {
+            return ! entry.second.node.isAChildOf (root);
+        });
+
     if (! isLocalNode (child) && ! isInsideLocal (parent))
         songTreeChanged();
 
@@ -844,12 +876,14 @@ void EditSync::parameterChanged (te::AutomatableParameter& param, float newValue
     if (trace)
         log ("knob " + param.paramID + " = " + juce::String (newValue) + (applyingDepth > 0 ? " (remote)" : ""));
 
-    if (applyingDepth > 0)
-        return;
-
     auto* plugin = param.getPlugin();
 
     if (plugin == nullptr)
+        return;
+
+    notePluginChange (plugin->state);
+
+    if (applyingDepth > 0)
         return;
 
     auto pluginID = plugin->itemID.toString();
@@ -1180,12 +1214,100 @@ juce::ValueTree EditSync::createSnapshot()
     // Write every plugin's current state into the tree. These writes are sent
     // to the other peers too, so everyone keeps the same copy.
     recovery::Operation operation ("Capture project plugin states");
-    edit.flushState();
+    std::vector<PluginCaptureVisit> visitedPlugins;
+    const auto sequenceBeforeCapture = pluginChangeSequence;
+    {
+        const juce::ScopedValueSetter pass (pluginCapturePass, &visitedPlugins);
+        edit.flushState();
+    }
     lastFullCapturePass = juce::Time::getCurrentTime();
+
+    for (const auto& [node, at] : visitedPlugins)
+    {
+        if (! node.isAChildOf (root))
+            continue;
+
+        const auto id = node[te::IDs::id].toString();
+        const auto chunk = node[stateProperty].toString();
+        if (id.isEmpty() || chunk.isEmpty())
+            continue;
+
+        auto& record = pluginStateRecords[id];
+        const auto lastChange = record.node == node ? record.changeSequence : 0;
+        record = { node, chunk, at, lastChange, sequenceBeforeCapture };
+    }
+
     flushNow();
     operation.complete();
 
     return filteredCopy (root, false);
+}
+
+void EditSync::notePluginCapture (const juce::ValueTree& node)
+{
+    if (pluginCapturePass != nullptr)
+        pluginCapturePass->push_back ({ node, juce::Time::getCurrentTime() });
+}
+
+void EditSync::notePluginChange (const juce::ValueTree& node)
+{
+    const auto id = node[te::IDs::id].toString();
+    if (id.isEmpty() || ! node.isAChildOf (root))
+        return;
+
+    auto& record = pluginStateRecords[id];
+    if (record.node != node)
+        record = { node, {}, {}, 0, 0 };
+
+    record.changeSequence = ++pluginChangeSequence;
+}
+
+bool EditSync::hasPluginChangesSince (uint64_t sequence) const
+{
+    return std::any_of (pluginStateRecords.begin(), pluginStateRecords.end(), [&] (const auto& entry)
+    {
+        return entry.second.changeSequence > sequence && entry.second.node.isAChildOf (root);
+    });
+}
+
+std::vector<project::PluginStateInfo> EditSync::describePluginStates (const juce::ValueTree& snapshot) const
+{
+    std::vector<project::PluginStateInfo> result;
+    std::set<juce::String> loaded;
+    for (auto plugin : te::getAllPlugins (edit, false))
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin); ext != nullptr && ext->getAudioPluginInstance() != nullptr)
+            loaded.insert (ext->itemID.toString());
+
+    const auto visit = [&] (const auto& self, const juce::ValueTree& node) -> void
+    {
+        if (node.hasType (te::IDs::PLUGIN) && node[te::IDs::type].toString() == te::ExternalPlugin::xmlTypeName)
+        {
+            const auto id = node[te::IDs::id].toString();
+            project::PluginStateInfo info { id, node[te::IDs::name].toString(), project::PluginFreshness::unknown, {} };
+            if (loaded.count (id) == 0)
+                info.freshness = project::PluginFreshness::notLoaded;
+            else if (const auto found = pluginStateRecords.find (id);
+                     found != pluginStateRecords.end() && found->second.node.isAChildOf (root))
+            {
+                const auto& record = found->second;
+                if (record.capturedChunk.isNotEmpty() && node[stateProperty].toString() == record.capturedChunk)
+                    info.capturedAt = record.capturedAt;
+
+                if (record.changeSequence > record.captureSequence)
+                    info.freshness = project::PluginFreshness::changeReported;
+                else if (info.capturedAt.toMilliseconds() > 0)
+                    info.freshness = project::PluginFreshness::captured;
+            }
+
+            result.push_back (std::move (info));
+        }
+
+        for (const auto& child : node)
+            self (self, child);
+    };
+
+    visit (visit, snapshot);
+    return result;
 }
 
 juce::ValueTree EditSync::copyPersistableState() const

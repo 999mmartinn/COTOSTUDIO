@@ -139,6 +139,26 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
             info.setAttribute ("lastFullPluginCapture", pluginCapture.lastFullPass.toISO8601 (true));
     }
 
+    if (! pluginCapture.plugins.empty())
+    {
+        auto* states = info.createNewChildElement ("PLUGINSTATES");
+        for (const auto& plugin : pluginCapture.plugins)
+        {
+            auto* entry = states->createNewChildElement ("PLUGIN");
+            entry->setAttribute ("id", plugin.id);
+            entry->setAttribute ("name", plugin.name);
+            switch (plugin.freshness)
+            {
+                case PluginFreshness::captured:       entry->setAttribute ("status", "captured"); break;
+                case PluginFreshness::changeReported: entry->setAttribute ("status", "changeReported"); break;
+                case PluginFreshness::notLoaded:      entry->setAttribute ("status", "notLoaded"); break;
+                case PluginFreshness::unknown:        break;
+            }
+            if (plugin.capturedAt.toMilliseconds() > 0)
+                entry->setAttribute ("capturedAt", plugin.capturedAt.toISO8601 (true));
+        }
+    }
+
     const auto songXml = song.toXmlString();
     info.setAttribute ("songChecksum", checksum (songXml));
     zip.addEntry (streamOf (songXml), 9, "song.xml", now);
@@ -229,9 +249,35 @@ PluginCaptureInfo readPluginCaptureInfo (const juce::File& file)
     if (const auto info = juce::parseXML (readEntry (zip, "info.xml")))
     {
         const auto capture = info->getStringAttribute ("pluginCapture");
-        if (capture == "cached" || capture == "fullPass")
-            return { capture == "cached" ? PluginCapture::cached : PluginCapture::fullPass,
-                     juce::Time::fromISO8601 (info->getStringAttribute ("lastFullPluginCapture")) };
+        if (capture != "cached" && capture != "fullPass")
+            return {};
+
+        PluginCaptureInfo result { capture == "cached" ? PluginCapture::cached : PluginCapture::fullPass,
+                                   juce::Time::fromISO8601 (info->getStringAttribute ("lastFullPluginCapture")), {} };
+        if (const auto* states = info->getChildByName ("PLUGINSTATES"))
+        {
+            // The description only applies to the song.xml saved alongside it.
+            const auto songChecksum = info->getStringAttribute ("songChecksum");
+            if (songChecksum.isNotEmpty() && checksum (readEntry (zip, "song.xml")) == songChecksum)
+                for (auto* entry : states->getChildWithTagNameIterator ("PLUGIN"))
+                {
+                    const auto status = entry->getStringAttribute ("status");
+                    PluginStateInfo plugin { entry->getStringAttribute ("id"), entry->getStringAttribute ("name"),
+                                             PluginFreshness::unknown,
+                                             juce::Time::fromISO8601 (entry->getStringAttribute ("capturedAt")) };
+                    if (status == "captured" && plugin.capturedAt.toMilliseconds() > 0)
+                        plugin.freshness = PluginFreshness::captured;
+                    else if (status == "changeReported")
+                        plugin.freshness = PluginFreshness::changeReported;
+                    else if (status == "notLoaded")
+                        plugin.freshness = PluginFreshness::notLoaded;
+                    else
+                        plugin.capturedAt = {};
+
+                    result.plugins.push_back (std::move (plugin));
+                }
+        }
+        return result;
     }
 
     return {};

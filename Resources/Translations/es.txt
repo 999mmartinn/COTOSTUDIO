@@ -1156,3 +1156,11 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Project during the stall" = "Proyecto durante el bloqueo"
 "Last logged operation at detection" = "Última operación registrada al detectarlo"
 "Operation in progress at detection" = "Operación en curso al detectarlo"
+
+"Plugin states at the time of this backup. Changes inside a plugin may go unreported." = "Estados de plugins en el momento de este respaldo. Algunos cambios internos pueden quedar sin notificar."
+"Change reported after the last known capture" = "Cambio notificado tras la última captura conocida"
+"Change reported, capture time unknown" = "Cambio notificado, hora de captura desconocida"
+"Freshness unknown" = "Frescura desconocida"
+"Plugin was not loaded" = "El plugin no estaba cargado"
+"No changes reported since capture" = "Sin cambios notificados desde la captura"
+"{COUNT} more plugin instances" = "{COUNT} instancias más de plugins"

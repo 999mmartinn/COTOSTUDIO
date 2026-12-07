@@ -613,6 +613,40 @@ void showPending (juce::Component& owner, std::function<void (const juce::File&)
         if (pluginCapture.lastFullPass.toMilliseconds() > 0)
             message += "\n" + TRANS ("Last completed plugin capture pass for this project") + juce::String::fromUTF8 (" · ")
                        + pluginCapture.lastFullPass.formatted ("%d/%m/%Y %H:%M:%S");
+
+        if (! pluginCapture.plugins.empty())
+        {
+            message += "\n\n" + TRANS ("Plugin states at the time of this backup. Changes inside a plugin may go unreported.");
+            constexpr size_t visiblePlugins = 8;
+            auto remaining = pluginCapture.plugins.size();
+            for (const auto freshness : { project::PluginFreshness::changeReported, project::PluginFreshness::unknown,
+                                          project::PluginFreshness::notLoaded, project::PluginFreshness::captured })
+                for (const auto& plugin : pluginCapture.plugins)
+                {
+                    if (plugin.freshness != freshness || pluginCapture.plugins.size() - remaining >= visiblePlugins)
+                        continue;
+
+                    juce::String status;
+                    switch (freshness)
+                    {
+                        case project::PluginFreshness::changeReported:
+                            status = plugin.capturedAt.toMilliseconds() > 0
+                                         ? TRANS ("Change reported after the last known capture")
+                                         : TRANS ("Change reported, capture time unknown");
+                            break;
+                        case project::PluginFreshness::unknown:        status = TRANS ("Freshness unknown"); break;
+                        case project::PluginFreshness::notLoaded:      status = TRANS ("Plugin was not loaded"); break;
+                        case project::PluginFreshness::captured:       status = TRANS ("No changes reported since capture"); break;
+                    }
+                    message += "\n" + plugin.name.substring (0, 64) + " [" + plugin.id.substring (0, 32) + "] "
+                               + juce::String::fromUTF8 (" · ") + status;
+                    if (plugin.capturedAt.toMilliseconds() > 0)
+                        message += " (" + plugin.capturedAt.formatted ("%d/%m/%Y %H:%M:%S") + ")";
+                    --remaining;
+                }
+            if (remaining > 0)
+                message += "\n" + TRANS ("{COUNT} more plugin instances").replace ("{COUNT}", juce::String (remaining));
+        }
     }
     else
         message += "\n\n" + TRANS ("No readable project backup was found.");

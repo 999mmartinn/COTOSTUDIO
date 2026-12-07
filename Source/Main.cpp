@@ -27,6 +27,11 @@
 /** Engine settings: raw recordings go to this copy's own folder (see Recorder). */
 struct AppEngineBehaviour  : public te::EngineBehaviour
 {
+    void saveCustomPluginProperties (juce::ValueTree& state, juce::AudioPluginInstance&, juce::UndoManager*) override
+    {
+        collab::EditSync::notePluginCapture (state);
+    }
+
     juce::File getFileForNewAudioRecording (te::Track& track, const juce::String& extension) override
     {
         return Recorder::newRecordingFile (track.edit, extension);

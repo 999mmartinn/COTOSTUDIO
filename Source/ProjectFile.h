@@ -46,11 +46,21 @@ namespace project
 
     enum class PluginCapture { unknown, cached, fullPass };
 
+    enum class PluginFreshness { unknown, captured, changeReported, notLoaded };
+
+    struct PluginStateInfo
+    {
+        juce::String id, name;
+        PluginFreshness freshness = PluginFreshness::unknown;
+        juce::Time capturedAt;
+    };
+
     struct PluginCaptureInfo
     {
         PluginCapture capture = PluginCapture::unknown;
         // A completed pass can skip unavailable plugins. This does not date individual states.
         juce::Time lastFullPass;
+        std::vector<PluginStateInfo> plugins;
     };
 
     /** Writes the song file (replacing the old one only once the new one is complete) and,

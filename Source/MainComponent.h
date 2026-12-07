@@ -79,6 +79,7 @@ private:
     void checkpoint();
     juce::File checkpointFolder() const;
     juce::int64 lastCheckpointHash = 0;
+    uint64_t lastCheckpointPluginSequence = 0, lastAutosavePluginSequence = 0;
     double lastCheckpointAttempt = 0;
     unsigned int recoveryGeneration = 0;
     int ticksSinceCheckpoint = 0;

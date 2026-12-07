@@ -1374,11 +1374,47 @@ private:
                 trial->takeHash = take.hash;
                 song::addRecordedTake (edit, take, insert->itemID.toString(), 0.0, 0.0, 1.0);
 
-                auto snapshot = fourth.getSync()->createSnapshot();
+                // Construct the observer after the fixture's synchronous plugin load. In
+                // the application its timer attaches listeners as new instances appear.
+                collab::EditSync observer (edit);
+                auto snapshot = observer.createSnapshot();
                 auto savedInsert = snapshot.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id]);
                 auto savedPlugin = savedInsert.getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
                 if (! savedPlugin.isValid() || gainID.isEmpty())
                     return;
+
+                auto* sync = &observer;
+                const auto captured = sync->describePluginStates (snapshot);
+                const auto sequence = sync->getPluginChangeSequence();
+                auto gain = external->getAutomatableParameterByID (gainID);
+                if (captured.size() != 1 || captured.front().freshness != project::PluginFreshness::captured
+                    || captured.front().capturedAt.toMilliseconds() <= 0 || gain == nullptr)
+                {
+                    std::cout << "    did not record the fixture's plugin capture" << std::endl;
+                    return;
+                }
+
+                gain->setParameter (0.61f, juce::sendNotificationSync);
+                const auto cached = sync->copyPersistableState();
+                const auto cachedPlugin = cached.getChildWithProperty (te::IDs::id, insert->state[te::IDs::id])
+                                                .getChildWithProperty (te::IDs::id, external->state[te::IDs::id]);
+                const auto reported = sync->describePluginStates (cached);
+                if (! sync->hasPluginChangesSince (sequence) || reported.size() != 1
+                    || reported.front().freshness != project::PluginFreshness::changeReported
+                    || reported.front().capturedAt != captured.front().capturedAt
+                    || cachedPlugin[te::IDs::state] != savedPlugin[te::IDs::state])
+                {
+                    std::cout << "    cached checkpoint did not keep both the old chunk and the new change report" << std::endl;
+                    return;
+                }
+
+                const auto capturedAgain = sync->describePluginStates (sync->createSnapshot());
+                if (capturedAgain.size() != 1 || capturedAgain.front().freshness != project::PluginFreshness::captured
+                    || ! sync->hasPluginChangesSince (sequence))
+                {
+                    std::cout << "    capturing for export must not acknowledge a change as backed up" << std::endl;
+                    return;
+                }
 
                 // Simulate an existing project whose portable path differs from the local catalog.
                 savedPlugin.setProperty (te::IDs::filename, "/other-system/" + module.getFileName(), nullptr);
@@ -1441,6 +1477,14 @@ private:
                     if (error.isNotEmpty() || ! noExternalInstances())
                     {
                         std::cout << "    safe opening failed: " << error << std::endl;
+                        return;
+                    }
+
+                    const auto* sync = fourth.getSync();
+                    const auto states = sync->describePluginStates (sync->copyPersistableState());
+                    if (states.size() != 1 || states.front().freshness != project::PluginFreshness::notLoaded)
+                    {
+                        std::cout << "    a safe-mode instance was not marked as unloaded" << std::endl;
                         return;
                     }
 
@@ -6009,7 +6053,10 @@ private:
                 const auto tone = store.importAudioFile (toneFile);
                 const std::vector<project::AudioFile> audio { { tone.hash, "Recorded tone.wav", true } };
                 const auto previousCapture = juce::Time (2026, 11, 7, 9, 30, 0, 0, false);
-                const project::PluginCaptureInfo capture { project::PluginCapture::cached, previousCapture };
+                const project::PluginCaptureInfo capture {
+                    project::PluginCapture::cached, previousCapture,
+                    { { "17", "Test VST", project::PluginFreshness::changeReported, previousCapture } }
+                };
                 const auto saved = project::save (backup, snapshot, store, audio, true, "test", {}, true, capture);
                 const auto bytes = AssetStore::fingerprint (backup);
                 const auto take = backup.getParentDirectory().getChildFile ("Takes/Recorded tone.flac");
@@ -6034,7 +6081,11 @@ private:
                                  && AssetStore::fingerprint (copy) == bytes && AssetStore::fingerprint (copiedTake) == tone.hash
                                  && AssetStore::fingerprint (take) == tone.hash && original.loadFileAsString() == "original sentinel"
                                  && copiedCapture.capture == project::PluginCapture::cached
-                                 && copiedCapture.lastFullPass == previousCapture;
+                                 && copiedCapture.lastFullPass == previousCapture
+                                 && copiedCapture.plugins.size() == 1
+                                 && copiedCapture.plugins.front().id == "17"
+                                 && copiedCapture.plugins.front().freshness == project::PluginFreshness::changeReported
+                                 && copiedCapture.plugins.front().capturedAt == previousCapture;
 
                 // The recovered take must have independent bytes even when source and destination share a drive.
                 const bool independent = copiedTake.replaceWithText ("changed copy") && AssetStore::fingerprint (take) == tone.hash;

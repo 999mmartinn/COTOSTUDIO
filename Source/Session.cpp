@@ -2525,7 +2525,8 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
     auto song = usesCachedState ? editSync->copyPersistableState() : editSync->createSnapshot();
     const project::PluginCaptureInfo pluginCapture {
         usesCachedState ? project::PluginCapture::cached : project::PluginCapture::fullPass,
-        editSync->getLastFullCapturePass()
+        editSync->getLastFullCapturePass(),
+        asBackup ? editSync->describePluginStates (song) : std::vector<project::PluginStateInfo> {}
     };
     const auto songHash = editSync->computeContentHash();   // what "unsaved changes" compares with
     // Every audio file with the name the song gives it (for readable file names in the project folder).

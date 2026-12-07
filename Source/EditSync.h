@@ -5,6 +5,7 @@
 #include <set>
 
 namespace te = tracktion;
+namespace project { struct PluginStateInfo; }
 
 namespace collab
 {
@@ -144,6 +145,10 @@ public:
     juce::ValueTree createSnapshot();
     juce::ValueTree copyPersistableState() const;
     juce::Time getLastFullCapturePass() const noexcept { return lastFullCapturePass; }
+    std::vector<project::PluginStateInfo> describePluginStates (const juce::ValueTree& snapshot) const;
+    uint64_t getPluginChangeSequence() const noexcept { return pluginChangeSequence; }
+    bool hasPluginChangesSince (uint64_t sequence) const;
+    static void notePluginCapture (const juce::ValueTree&);
 
     /** A fresh copy of the song from the host, merged into this PC's song in place:
         only what differs changes, so plugins that are the same stay loaded (no reload
@@ -180,6 +185,17 @@ private:
     te::Edit& edit;
     juce::ValueTree root;
     juce::Time lastFullCapturePass;
+    struct PluginStateRecord
+    {
+        juce::ValueTree node;
+        juce::String capturedChunk;
+        juce::Time capturedAt;
+        uint64_t changeSequence = 0;
+        uint64_t captureSequence = 0;
+    };
+    std::map<juce::String, PluginStateRecord> pluginStateRecords;
+    uint64_t pluginChangeSequence = 0;
+    void notePluginChange (const juce::ValueTree&);
     int applyingDepth = 0;
     int tick = 0;
     juce::int64 pluginSignature = 0;   // cheap fingerprint of which plugins/knobs exist
