@@ -386,15 +386,30 @@ void start()
         {
             Watchdog::Options options;
             if (juce::SystemStats::getEnvironmentVariable ("COTO_TRACE_UI_STALLS", {}) == "1")
+            {
+               #if JUCE_WINDOWS && ! COTOSTUDIO_EXPERIMENTAL
+                const auto timeline = appdata::getRoot().getChildFile ("Logs")
+                    .getChildFile ("ui-timeline-" + file.getFileNameWithoutExtension() + ".log");
+                options.logShortStall = [timeline] (Watchdog::Report event)
+               #else
                 options.logShortStall = [] (Watchdog::Report event)
+               #endif
                 {
+                    const auto durationMs = static_cast<juce::int64> (event.duration.count());
                     const auto now = juce::Time::getCurrentTime();
-                    const auto started = juce::Time (now.toMilliseconds() - static_cast<juce::int64> (event.duration.count()));
-                    juce::Logger::writeToLog ("UI timeline: " + now.toISO8601 (true)
+                    const auto started = juce::Time (now.toMilliseconds() - durationMs);
+                    const auto message = "UI timeline: " + now.toISO8601 (true)
                         + (event.recovered ? " resumed" : " no heartbeat")
-                        + " durationMs=" + juce::String (static_cast<juce::int64> (event.duration.count()))
-                        + " estimatedStart=" + started.toISO8601 (true));
+                        + " durationMs=" + juce::String (durationMs)
+                        + " estimatedStart=" + started.toISO8601 (true);
+                   #if JUCE_WINDOWS && ! COTOSTUDIO_EXPERIMENTAL
+                    // This callback runs on the watchdog worker, including when the UI is stuck.
+                    if (timeline.getParentDirectory().createDirectory() && timeline.appendText (message + "\n"))
+                        return;
+                   #endif
+                    juce::Logger::writeToLog (message);
                 };
+            }
 
             session->watchdog = std::make_unique<Watchdog> (StallJournal (file), std::move (options));
             session->heartbeat = std::make_unique<HeartbeatTimer> (*session->watchdog);
