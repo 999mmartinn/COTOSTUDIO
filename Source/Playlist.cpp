@@ -786,6 +786,20 @@ public:
                 channelOrder.try_emplace (getChannelID (*channels[i]), i);
         }
 
+        std::optional<std::map<juce::String, juce::String>> assetNames;
+        auto assetName = [edit, &assetNames] (const juce::String& hash)
+        {
+            if (! assetNames)
+            {
+                assetNames.emplace();
+                for (const auto& asset : getAssets (*edit))
+                    assetNames->try_emplace (asset[ids::sid].toString(), asset[ids::name].toString());
+            }
+
+            const auto it = assetNames->find (hash);
+            return it != assetNames->end() ? it->second : juce::String();
+        };
+
         struct PreviewNote { double beat, length; int row; };
         struct Preview { int numRows = 0; std::vector<PreviewNote> notes; };
         std::map<juce::String, Preview> previews;
@@ -858,7 +872,7 @@ public:
 
             if (audio)
             {
-                paintAudioClip (g, *edit, clip, r);
+                paintAudioClip (g, *edit, clip, r, channelOrder, assetName);
                 continue;
             }
 
@@ -1129,16 +1143,13 @@ public:
         return true;
     }
 
-    void paintAudioClip (juce::Graphics& g, te::Edit& edit, const juce::ValueTree& clip, juce::Rectangle<float> r)
+    void paintAudioClip (juce::Graphics& g, te::Edit& edit, const juce::ValueTree& clip, juce::Rectangle<float> r,
+                         const std::map<juce::String, int>& channelOrder, const auto& assetName)
     {
         const auto hash = clip[ids::asset].toString();
         const auto channelID = clip[ids::ch].toString();
-        auto channels = getChannels (edit);
-        int index = 0;
-
-        for (int i = 0; i < channels.size(); ++i)
-            if (getChannelID (*channels[i]) == channelID)
-                index = i;
+        const auto channel = channelOrder.find (channelID);
+        const int index = channel != channelOrder.end() ? channel->second : 0;
 
         // The track's colour if it has one (takes on a "CHORUS" track look like it), else the channel's.
         const auto laneColour = getLaneColour (edit, clip[ids::lane]);
@@ -1150,44 +1161,38 @@ public:
         g.setColour (selected ? theme::colours::text : colour);
         g.drawRoundedRectangle (r, 5.0f, selected ? 1.6f : 1.0f);
 
-        auto& store = state.session.getAssetStore();
-        auto body = r.reduced (2.0f, 2.0f);
+        // A very narrow clip or an exposed handle can have no waveform pixels to draw.
+        const auto body = r.reduced (2.0f, 2.0f);
+        const auto shown = body.getIntersection (owner.viewport->getViewArea().toFloat().expanded (2.0f, 0.0f));
 
-        if (store.has (hash))
+        // Keep the viewport's sample scale when painting only part of its damage.
+        if (! shown.isEmpty() && g.clipRegionIntersects (shown.getSmallestIntegerContainer().expanded (1)))
         {
-            if (auto* thumb = owner.getThumbnail (hash))
+            auto& store = state.session.getAssetStore();
+            if (store.has (hash))
             {
-                // Left channel at full clip height: easier to read than two thin strips.
-                // The part of the file it plays (speed: more or less of it), as loud as the clip's volume.
+                const auto file = store.getFile (hash);
                 const double offset = clip[ids::offset], duration = clip[ids::duration];
                 const float zoom = juce::jlimit (0.05f, 4.0f, juce::Decibels::decibelsToGain ((float) getClipGainDb (clip)));
                 g.setColour (colour.brighter (0.4f).withAlpha (0.9f));
 
-                // The same viewport and clip must use the same waveform scale for a
-                // partition of a repaint as for a full repaint. Clip the drawing separately.
-                const auto shown = body.getIntersection (owner.viewport->getViewArea().toFloat().expanded (2.0f, 0.0f));
+                const double span = duration * getClipSpeed (clip);   // seconds of the file across the clip
+                const double from = offset + span * (double) ((shown.getX() - body.getX()) / body.getWidth());
+                const double to = offset + span * (double) ((shown.getRight() - body.getX()) / body.getWidth());
 
-                if (! shown.isEmpty() && g.clipRegionIntersects (shown.getSmallestIntegerContainer().expanded (1)))
-                {
-                    const double span = duration * getClipSpeed (clip);   // seconds of the file across the clip
-                    const double from = offset + span * (double) ((shown.getX() - body.getX()) / body.getWidth());
-                    const double to = offset + span * (double) ((shown.getRight() - body.getX()) / body.getWidth());
-
-                    // Zoomed far in (to cut the silence before a loop) the overview has fewer
-                    // points than pixels: draw the file's real samples there instead.
-                    if (! drawSamples (g, store.getFile (hash), shown, from, to, zoom))
-                        thumb->drawChannel (g, shown.toNearestInt(), from, to, 0, zoom);
-                }
+                // Left channel at full clip height. At high zoom, use the actual samples.
+                if (! drawSamples (g, file, shown, from, to, zoom))
+                    owner.getThumbnail (hash, file).drawChannel (g, shown.toNearestInt(), from, to, 0, zoom);
             }
-        }
-        else
-        {
-            const double progress = store.getProgress (hash);
-            g.setColour (theme::colours::muted);
-            g.setFont (theme::ui (11.0f));
-            g.drawText (progress >= 0.0 ? TRANS ("receiving") + " " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
-                                        : TRANS ("waiting for the file..."),
-                        body.withTrimmedTop (12.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            else
+            {
+                const double progress = store.getProgress (hash);
+                g.setColour (theme::colours::muted);
+                g.setFont (theme::ui (11.0f));
+                g.drawText (progress >= 0.0 ? TRANS ("receiving") + " " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
+                                            : TRANS ("waiting for the file..."),
+                            body.withTrimmedTop (12.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            }
         }
 
         // Fades: the faded part darkened, with the curve on top.
@@ -1242,30 +1247,48 @@ public:
             g.fillRect (box);
         }
 
-        // Name on a small dark tab so it stays readable over the waveform, with the clip's
-        // settings when they are changed (volume, pitch, speed).
-        auto name = getAssetName (edit, hash);
-        juce::StringArray extras;
+        // Name on a dark tab, with clip settings when they differ from defaults.
+        const float maxTabWidth = r.getWidth() - 2.0f;
+        const juce::Rectangle<float> maxTab (r.getX() + 1.0f, r.getY() + 1.0f, maxTabWidth, 13.0f);
+        if (maxTab.isEmpty() || ! g.clipRegionIntersects (maxTab.getSmallestIntegerContainer()))
+            return;
 
-        if (std::abs (getClipGainDb (clip)) > 0.05)
-            extras.add ((getClipGainDb (clip) > 0.0 ? "+" : "") + juce::String (getClipGainDb (clip), 1) + " dB");
+        constexpr float textInset = 4.0f;
+        const bool roomForText = maxTabWidth > 2.0f * textInset;
+        float tabWidth = maxTabWidth;
+        juce::String name;
 
-        if (std::abs (getClipPitch (clip)) > 0.005)
-            extras.add ((getClipPitch (clip) > 0.0 ? "+" : "") + juce::String (getClipPitch (clip), std::abs (std::fmod (getClipPitch (clip), 1.0)) < 0.005 ? 0 : 2) + " st");
+        if (roomForText)
+        {
+            name = assetName (hash);
+            const auto gain = getClipGainDb (clip);
+            const auto pitch = getClipPitch (clip);
+            const auto speed = getClipSpeed (clip);
 
-        if (std::abs (getClipSpeed (clip) - 1.0) > 1.0e-4)
-            extras.add (juce::String (juce::roundToInt (getClipSpeed (clip) * 100.0)) + "%");
+            if (std::abs (gain) > 0.05)
+                name << "  " << (gain > 0.0 ? "+" : "") << juce::String (gain, 1) << " dB";
 
-        if (! extras.isEmpty())
-            name << "  " << extras.joinIntoString ("  ");
-        juce::Font font (theme::ui (10.5f, theme::Weight::semibold));
-        const float tabWidth = juce::jmin (r.getWidth() - 2.0f, juce::GlyphArrangement::getStringWidth (font, name) + 12.0f);
-        auto tab = juce::Rectangle<float> (r.getX() + 1.0f, r.getY() + 1.0f, tabWidth, 13.0f);
+            if (std::abs (pitch) > 0.005)
+                name << "  " << (pitch > 0.0 ? "+" : "") << juce::String (pitch, std::abs (std::fmod (pitch, 1.0)) < 0.005 ? 0 : 2) << " st";
+
+            if (std::abs (speed - 1.0) > 1.0e-4)
+                name << "  " << juce::String (juce::roundToInt (speed * 100.0)) << "%";
+
+            g.setFont (theme::ui (10.5f, theme::Weight::semibold));
+            constexpr float namePadding = 12.0f;
+            if (maxTabWidth > namePadding)
+                tabWidth = juce::jmin (maxTabWidth, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + namePadding);
+        }
+
+        const auto tab = maxTab.withWidth (tabWidth);
         g.setColour (juce::Colours::black.withAlpha (0.45f));
         g.fillRoundedRectangle (tab, 4.0f);
-        g.setColour (theme::colours::text);
-        g.setFont (font);
-        g.drawText (name, tab.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+
+        if (roomForText)
+        {
+            g.setColour (theme::colours::text);
+            g.drawText (name, tab.reduced (textInset, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+        }
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -4395,22 +4418,15 @@ void Playlist::showImportDialog()
     });
 }
 
-juce::AudioThumbnail* Playlist::getThumbnail (const juce::String& hash)
+juce::AudioThumbnail& Playlist::getThumbnail (const juce::String& hash, const juce::File& file)
 {
-    auto it = thumbnails.find (hash);
-
-    if (it != thumbnails.end())
-        return it->second.get();
-
-    auto& store = state.session.getAssetStore();
-
-    if (! store.has (hash))
-        return nullptr;
+    if (const auto it = thumbnails.find (hash); it != thumbnails.end())
+        return *it->second;
 
     auto thumb = std::make_unique<juce::AudioThumbnail> (256, formats, thumbCache);
-    thumb->setSource (new juce::FileInputSource (store.getFile (hash)));
+    thumb->setSource (new juce::FileInputSource (file));
     thumb->addChangeListener (lanes.get());
-    return thumbnails.emplace (hash, std::move (thumb)).first->second.get();
+    return *thumbnails.emplace (hash, std::move (thumb)).first->second;
 }
 
 void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, double startBeat)

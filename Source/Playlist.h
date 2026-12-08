@@ -107,7 +107,7 @@ private:
     juce::AudioFormatManager formats;
     juce::AudioThumbnailCache thumbCache { 32 };
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
-    juce::AudioThumbnail* getThumbnail (const juce::String& hash);
+    juce::AudioThumbnail& getThumbnail (const juce::String& hash, const juce::File& file);
     juce::StringArray changedClips;
     std::atomic<bool> needsFullRefresh { true };
     double laidOutSongEnd = 0.0;
