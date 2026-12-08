@@ -494,11 +494,15 @@ public:
         return { x, (float) owner.laneTop (lane), w, (float) laneHeight };
     }
 
+    static constexpr float fadeHandleSize = 7.0f;
+    static constexpr int fadeHandleReach = (int) fadeHandleSize + 2;  // 1 px inset and 1 px border
+
     void repaintEditArea (juce::Rectangle<float> area)
     {
         // Include strokes, antialiasing and the small handles at clip edges.
         if (! area.isEmpty())
-            repaint (area.getSmallestIntegerContainer().expanded (3).getIntersection (owner.viewport->getViewArea()));
+            repaint (area.getSmallestIntegerContainer().expanded (fadeHandleReach, 3)
+                         .getIntersection (owner.viewport->getViewArea()));
     }
 
     void repaintEditAreas (juce::Rectangle<float> before, juce::Rectangle<float> after)
@@ -546,10 +550,10 @@ public:
 
     static juce::Rectangle<float> fadeHandleBox (float x, juce::Rectangle<float> clipArea)
     {
-        const float size = 7.0f;
-        const float left = juce::jlimit (clipArea.getX() + 1.0f, juce::jmax (clipArea.getX() + 1.0f, clipArea.getRight() - size - 1.0f),
-                                         x - size * 0.5f);
-        return { left, clipArea.getY() + 2.0f, size, size };
+        const float left = juce::jlimit (clipArea.getX() + 1.0f,
+                                         juce::jmax (clipArea.getX() + 1.0f, clipArea.getRight() - fadeHandleSize - 1.0f),
+                                         x - fadeHandleSize * 0.5f);
+        return { left, clipArea.getY() + 2.0f, fadeHandleSize, fadeHandleSize };
     }
 
     FadeHandle fadeHandleAt (const juce::ValueTree& clip, juce::Point<float> p) const
@@ -792,7 +796,9 @@ public:
         {
             auto r = clipBounds (clip).reduced (0.5f, 1.5f);
 
-            if (r.isEmpty() || ! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
+            const bool audio = isAudioClip (clip);
+            const auto ink = r.getSmallestIntegerContainer().expanded (audio ? fadeHandleReach : 2, 2);
+            if (r.isEmpty() || ! g.clipRegionIntersects (ink))
                 continue;
 
             // In a folded group: just a small bar in the clip's colour.
@@ -807,7 +813,7 @@ public:
                 continue;
             }
 
-            if (isAudioClip (clip))
+            if (audio)
             {
                 paintAudioClip (g, *edit, clip, r);
                 continue;
