@@ -743,9 +743,12 @@ public:
             g.drawDashedLine ({ x + 0.5f, (float) view.getY(), x + 0.5f, (float) view.getBottom() }, dashes, 2, 1.0f);
         }
 
-        // Song end
+        // The layout already measured the song end. Read it again if a paint gets
+        // ahead of a pending model refresh.
+        const double songEnd = owner.needsFullRefresh.load() || ! owner.changedClips.isEmpty()
+                                 ? getSongLengthBeats (*edit) : owner.laidOutSongEnd;
         g.setColour (theme::colours::muted.withAlpha (0.5f));
-        g.drawVerticalLine ((int) xForBeat (getSongLengthBeats (*edit)), 0.0f, (float) getHeight());
+        g.drawVerticalLine ((int) xForBeat (songEnd), 0.0f, (float) getHeight());
 
         // Punch in / out range (recording keeps only this part)
         const auto& punch = state.session.getRecorder().getPunch();
@@ -838,8 +841,19 @@ public:
         };
 
         const auto clips = getClips (*edit);
+        juce::Array<juce::Rectangle<float>> selectionOutlines;
+
         for (const auto& clip : clips)
         {
+            const int lane = clip[ids::lane];
+            const int y = owner.laneTop (lane);
+
+            // Avoid tempo conversions and pattern lookups for clips that can't reach
+            // this damage, even when their full bounds would be expensive to compute.
+            if (y >= visible.getBottom() + 2 || y + laneHeight <= visible.getY() - 2
+                || xForBeat (clip[ids::start]) >= (float) visible.getRight() + 2.0f)
+                continue;
+
             const auto bounds = clipBounds (clip);
             const auto r = bounds.reduced (0.5f, 1.5f);
 
@@ -858,15 +872,18 @@ public:
                     it->second = it->second.getUnion (bounds);
             }
 
+            if (selected.contains (sid))
+                selectionOutlines.add (r);
+
             // In a folded group: just a small bar in the clip's colour.
-            if (owner.isLaneHidden (clip[ids::lane]))
+            if (owner.isLaneHidden (lane))
             {
                 const auto p = patternOf (clip);
                 const auto c = isAudioClip (clip) ? theme::colours::sky
                              : isAutomationClip (clip) ? theme::colours::teal
                              : (p.isValid() ? patternColour (p) : theme::colours::dim);
                 g.setColour (c.withAlpha (0.8f));
-                g.fillRoundedRectangle (clipBounds (clip).reduced (0.5f, 0.0f), 1.5f);
+                g.fillRoundedRectangle (bounds.reduced (0.5f, 0.0f), 1.5f);
                 continue;
             }
 
@@ -939,24 +956,13 @@ public:
             }
         }
 
-        // The selection: a bright outline (this PC only).
-        if (! selected.isEmpty())
+        // The selection stays above the muted-track tint.
+        for (const auto& outline : selectionOutlines)
         {
-            for (const auto& clip : clips)
-            {
-                if (! selected.contains (clip[ids::sid].toString()))
-                    continue;
-
-                auto r = clipBounds (clip).reduced (0.5f, 1.5f);
-
-                if (r.isEmpty() || ! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
-                    continue;
-
-                g.setColour (juce::Colours::white.withAlpha (0.22f));
-                g.fillRoundedRectangle (r, 5.0f);
-                g.setColour (juce::Colours::white);
-                g.drawRoundedRectangle (r, 5.0f, 2.0f);
-            }
+            g.setColour (juce::Colours::white.withAlpha (0.22f));
+            g.fillRoundedRectangle (outline, 5.0f);
+            g.setColour (juce::Colours::white);
+            g.drawRoundedRectangle (outline, 5.0f, 2.0f);
         }
 
         if (marquee)
