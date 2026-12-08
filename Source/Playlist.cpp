@@ -232,8 +232,19 @@ static void routeTakeAndTell (EditorState& state, const juce::ValueTree& clip)
 class Playlist::ScrollViewport  : public juce::Viewport
 {
 public:
-    std::function<void()> onScroll;
-    void visibleAreaChanged (const juce::Rectangle<int>&) override   { if (onScroll) onScroll(); }
+    std::function<void (bool horizontal, bool vertical)> onScroll;
+
+    void visibleAreaChanged (const juce::Rectangle<int>& area) override
+    {
+        const auto previous = lastArea;
+        lastArea = area;
+        if (onScroll)
+            onScroll (previous.getX() != area.getX() || previous.getWidth() != area.getWidth(),
+                      previous.getY() != area.getY() || previous.getHeight() != area.getHeight());
+    }
+
+private:
+    juce::Rectangle<int> lastArea;
 };
 
 /** What Ctrl+C / Ctrl+X in the playlist kept: copies of the clips and where the group started. */
@@ -256,7 +267,7 @@ class Playlist::Lanes  : public juce::Component,
                         public juce::ChangeListener
 {
 public:
-    Lanes (Playlist& p) : owner (p), state (p.state) {}
+    Lanes (Playlist& p) : owner (p), state (p.state) { setOpaque (true); }
     ~Lanes() override   { holdCompile (false); }
 
     // The shortest an audio clip can be trimmed to: 5 ms (zoomed in, small bits can be cut).
@@ -634,7 +645,6 @@ public:
             return;
 
         auto visible = g.getClipBounds();
-        owner.updateRows();
         const auto audible = getAudibleLanes (*edit);
 
         // Only the rows on screen (there are 200 tracks).
@@ -659,8 +669,11 @@ public:
                 continue;
             }
 
-            g.setColour (r % 2 == 0 ? theme::colours::lane1 : theme::colours::lane2);
-            g.fillRect (0, y, getWidth(), laneHeight);
+            if (r % 2 == 0)
+            {
+                g.setColour (theme::colours::lane1);
+                g.fillRect (0, y, getWidth(), laneHeight);
+            }
 
             // A coloured track (e.g. from an FL template) is tinted all along.
             const auto tint = getLaneColour (*edit, row.lane);
@@ -2235,7 +2248,7 @@ class Playlist::Ruler  : public juce::Component,
                          public juce::TooltipClient
 {
 public:
-    Ruler (Playlist& p) : owner (p), state (p.state) {}
+    Ruler (Playlist& p) : owner (p), state (p.state) { setOpaque (true); }
 
     static constexpr int barsH = Playlist::rulerBarsHeight;   // below it: the markers' strip
 
@@ -2997,7 +3010,7 @@ class Playlist::LaneHeader  : public juce::Component,
                               public juce::TooltipClient
 {
 public:
-    LaneHeader (Playlist& p) : owner (p) {}
+    LaneHeader (Playlist& p) : owner (p) { setOpaque (true); }
 
     // A track's buttons, like FL's (1.12): arm and monitor (this PC's recording), and the
     // mute light (shared; right-click it: solo).
@@ -3060,7 +3073,6 @@ public:
         g.fillAll (theme::colours::panel);
         const int scrollY = owner.viewport->getViewPositionY();
         auto* edit = owner.state.getEdit();
-        owner.updateRows();
         const auto audible = edit != nullptr ? getAudibleLanes (*edit) : std::vector<bool> ((size_t) numLanes, true);
 
         const int firstRow = juce::jmax (0, scrollY / laneHeight);
@@ -3774,7 +3786,13 @@ Playlist::Playlist (EditorState& s) : state (s)
 
     viewport->setViewedComponent (lanes.get(), false);
     viewport->setScrollBarsShown (true, true);
-    viewport->onScroll = [this] { ruler->repaint(); header->repaint(); };
+    viewport->onScroll = [this] (bool horizontal, bool vertical)
+    {
+        if (horizontal)
+            ruler->repaint();
+        if (vertical)
+            header->repaint();
+    };
 
     addAndMakeVisible (*viewport);
     heightHandle = std::make_unique<HeightHandle> (*this);
@@ -4494,6 +4512,7 @@ void Playlist::refresh (bool allowClipChanges)
     title.setText (juce::String::fromUTF8 ("\xc2\xb7 ") + TRANS ("click to place") + " \"" + placing + "\"", juce::dontSendNotification);
     title.setTooltip (TRANS ("Click to place") + " \"" + placing + "\". " + TRANS ("Drag to move, drag the edges to resize, right-click to delete (right-click a clip's name: rename, colour, insert), Alt: no snap. Drop audio files here"));
     lanes->forgetPaintedClips();
+    updateRows();
     layoutContent();
     lanes->repaint();
     ruler->repaint();
@@ -4646,7 +4665,6 @@ void Playlist::layoutContent()
 {
     auto* edit = state.getEdit();
     laidOutSongEnd = edit != nullptr ? getSongLengthBeats (*edit) : 4.0;
-    updateRows();
     state.playlistAutoGrid = gridBeats();
     lanes->setSize (juce::jmax (viewport->getMaximumVisibleWidth(), (int) std::ceil (shownBeats() * pixelsPerBeat)),
                     totalRowsHeight());
@@ -4655,6 +4673,9 @@ void Playlist::layoutContent()
 void Playlist::setZoom (float newPixelsPerBeat, float anchorX)
 {
     newPixelsPerBeat = juce::jlimit (minPixelsPerBeat, maxPixelsPerBeat(), newPixelsPerBeat);   // far out: a whole song on screen
+    if (newPixelsPerBeat == pixelsPerBeat)
+        return;
+
     const double anchorBeat = anchorX / pixelsPerBeat;
     const float anchorOnScreen = anchorX - (float) viewport->getViewPositionX();
 
