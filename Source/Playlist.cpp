@@ -1004,6 +1004,15 @@ public:
         if (width <= 0 || toSeconds <= fromSeconds)
             return false;
 
+        // Keep the sample-to-pixel grid fixed across damage regions. The extra columns
+        // let the sub-sample line extend past the edges before Graphics clips it.
+        const auto damage = g.getClipBounds();
+        const int firstColumn = juce::jlimit (0, width, (int) std::floor ((float) damage.getX() - area.getX()) - 2);
+        const int lastColumn = juce::jlimit (0, width, (int) std::ceil ((float) damage.getRight() - area.getX()) + 2);
+
+        if (lastColumn <= firstColumn)
+            return true;
+
         // The overview holds a point every 256 samples: finer than that, it shows steps.
         constexpr double maxSamplesPerPixel = 96.0;
         constexpr double assumedRate = 48000.0;   // (checked against the real rate below)
@@ -1022,9 +1031,10 @@ public:
         if (perPixel > maxSamplesPerPixel)
             return false;
 
-        const auto first = (juce::int64) std::floor (fromSeconds * rate);
-        const int count = (int) juce::jmin ((juce::int64) (width * maxSamplesPerPixel + 4),
-                                            (juce::int64) std::ceil (toSeconds * rate) - first + 2);
+        const double firstSampleAtFullWidth = fromSeconds * rate;
+        const auto first = (juce::int64) std::floor (firstSampleAtFullWidth + firstColumn * perPixel);
+        const int count = (int) juce::jmin ((juce::int64) ((lastColumn - firstColumn) * maxSamplesPerPixel + 4),
+            (juce::int64) std::ceil (firstSampleAtFullWidth + lastColumn * perPixel) - first + 2);
 
         if (count <= 0)
             return false;
@@ -1037,12 +1047,11 @@ public:
         juce::RectangleList<float> bars;
         juce::Path line;
 
-        for (int x = 0; x < width; ++x)
+        for (int x = firstColumn; x < lastColumn; ++x)
         {
-            const double s1 = (fromSeconds * rate) + x * perPixel - (double) first;
-            const double s2 = s1 + perPixel;
-            const int a = juce::jlimit (0, count - 1, (int) std::floor (s1));
-            const int b = juce::jlimit (a, count - 1, (int) std::ceil (s2));
+            const double sample = firstSampleAtFullWidth + x * perPixel;
+            const int a = juce::jlimit (0, count - 1, (int) ((juce::int64) std::floor (sample) - first));
+            const int b = juce::jlimit (a, count - 1, (int) ((juce::int64) std::ceil (sample + perPixel) - first));
             float lo = data[a], hi = data[a];
 
             for (int i = a + 1; i <= b; ++i)
@@ -1060,7 +1069,7 @@ public:
             {
                 const float y = mid - (lo + hi) * 0.5f * half;
 
-                if (x == 0) line.startNewSubPath (px, y);
+                if (x == firstColumn) line.startNewSubPath (px, y);
                 else        line.lineTo (px, y);
             }
         }
@@ -1111,11 +1120,11 @@ public:
                 const float zoom = juce::jlimit (0.05f, 4.0f, juce::Decibels::decibelsToGain ((float) getClipGainDb (clip)));
                 g.setColour (colour.brighter (0.4f).withAlpha (0.9f));
 
-                // Only the part on screen: zoomed in, a long clip is many thousands of pixels
-                // wide, and drawing all of it (every repaint while playing) made the app crawl.
-                const auto shown = body.getIntersection (g.getClipBounds().toFloat().expanded (2.0f, 0.0f));
+                // The same viewport and clip must use the same waveform scale for a
+                // partition of a repaint as for a full repaint. Clip the drawing separately.
+                const auto shown = body.getIntersection (owner.viewport->getViewArea().toFloat().expanded (2.0f, 0.0f));
 
-                if (! shown.isEmpty() && body.getWidth() > 0.0f)
+                if (! shown.isEmpty() && g.clipRegionIntersects (shown.getSmallestIntegerContainer().expanded (1)))
                 {
                     const double span = duration * getClipSpeed (clip);   // seconds of the file across the clip
                     const double from = offset + span * (double) ((shown.getX() - body.getX()) / body.getWidth());
