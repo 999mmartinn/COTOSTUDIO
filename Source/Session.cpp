@@ -1390,8 +1390,9 @@ juce::ValueTree Session::applyOps (const juce::ValueTree& msg, PeerConnection* f
             sendSnapshotTo (*from, "a change could not be applied");
     }
 
-    if (onRemoteChange)
-        onRemoteChange();
+    const auto& refresh = allOk && onRemoteModelChange ? onRemoteModelChange : onRemoteChange;
+    if (refresh)
+        refresh();
 
     return applied;
 }

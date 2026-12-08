@@ -516,6 +516,24 @@ public:
         }
     }
 
+    void forgetPaintedClips() { paintedClips.clear(); }
+
+    void repaintChangedClips (te::Edit& edit, const juce::StringArray& changed)
+    {
+        for (const auto& sid : changed)
+            if (const auto previous = paintedClips.find (sid); previous != paintedClips.end())
+            {
+                repaintEditArea (previous->second);
+                paintedClips.erase (previous);
+            }
+
+        for (const auto& clip : getClips (edit))
+            if (changed.contains (clip[ids::sid].toString()))
+                repaintEditArea (clipBounds (clip));
+    }
+
+    bool hasDropPreview() const { return dropPreview.lane >= 0; }
+
     juce::ValueTree clipAt (juce::Point<float> p) const
     {
         auto* edit = state.getEdit();
@@ -697,7 +715,8 @@ public:
             g.drawVerticalLine ((int) xForBeat (t.beat), 0.0f, (float) getHeight());
         }
 
-        // Markers: a dashed line down the playlist in the marker's colour.
+        // Start dashes at the viewport edge so exposing only a few rows keeps their phase.
+        const auto view = owner.viewport->getViewArea();
         for (auto& m : getMarkers (*edit))
         {
             const float x = xForBeat (getMarkerBeat (m));
@@ -708,7 +727,7 @@ public:
             const auto c = getMarkerColour (m);
             g.setColour ((c.isTransparent() ? theme::colours::lilac : c).withAlpha (0.45f));
             const float dashes[] = { 5.0f, 4.0f };
-            g.drawDashedLine ({ x + 0.5f, (float) visible.getY(), x + 0.5f, (float) visible.getBottom() }, dashes, 2, 1.0f);
+            g.drawDashedLine ({ x + 0.5f, (float) view.getY(), x + 0.5f, (float) view.getBottom() }, dashes, 2, 1.0f);
         }
 
         // Song end
@@ -794,12 +813,23 @@ public:
         const auto clips = getClips (*edit);
         for (const auto& clip : clips)
         {
-            auto r = clipBounds (clip).reduced (0.5f, 1.5f);
+            const auto bounds = clipBounds (clip);
+            const auto r = bounds.reduced (0.5f, 1.5f);
 
             const bool audio = isAudioClip (clip);
             const auto ink = r.getSmallestIntegerContainer().expanded (audio ? fadeHandleReach : 2, 2);
             if (r.isEmpty() || ! g.clipRegionIntersects (ink))
                 continue;
+
+            // A paint can land between the model notification and its batched refresh.
+            // Keep every rectangle drawn during that interval so it can also be erased.
+            const auto sid = clip[ids::sid].toString();
+            if (sid.isNotEmpty())
+            {
+                auto [it, inserted] = paintedClips.try_emplace (sid, bounds);
+                if (! inserted)
+                    it->second = it->second.getUnion (bounds);
+            }
 
             // In a folded group: just a small bar in the clip's colour.
             if (owner.isLaneHidden (clip[ids::lane]))
@@ -2001,6 +2031,7 @@ private:
     EditorState& state;
     juce::ValueTree dragClip;
     struct DropPreview { int lane = -1; double beat = 0.0; juce::String kind, id; } dropPreview;
+    std::map<juce::String, juce::Rectangle<float>> paintedClips;
     enum class DragMode { move, resize, trimStart, fadeIn, fadeOut, stretch } dragMode = DragMode::move;
     double grabStart = 0.0, grabBeat = 0.0, grabOffset = 0.0, grabDuration = 0.0, grabSpeed = 1.0;
     juce::ValueTree hoverClip;   // the audio clip under the mouse (its fade handles show)
@@ -3723,6 +3754,7 @@ void Playlist::setLaneHeight (int pixels)
     // (The track at the top of the view stays there.)
     const double topRow = (double) viewport->getViewPositionY() / laneHeight;
     laneHeight = pixels;
+    lanes->forgetPaintedClips();
     layoutContent();
     viewport->setViewPosition (viewport->getViewPositionX(), juce::roundToInt (topRow * laneHeight));
     lanes->repaint();
@@ -4410,12 +4442,58 @@ void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, doub
     }
 }
 
-void Playlist::refresh()
+void Playlist::modelChanged (juce::ValueTree node, const juce::ValueTree& parent)
 {
+    if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
+    {
+        needsFullRefresh = true;
+        return;
+    }
+
+    if (needsFullRefresh.load())
+        return;
+
+    // A removal reports the previous parent separately, after the child is detached.
+    auto clip = node.hasType (ids::PCLIP) ? node : (parent.isValid() ? parent : node);
+    while (clip.isValid() && ! clip.hasType (ids::PCLIP))
+        clip = clip.getParent();
+
+    const auto clipParent = clip.getParent();
+    const auto list = clipParent.isValid() ? clipParent : parent;
+    const auto model = list.getParent();
+    const auto* edit = state.getEdit();
+    const auto sid = clip[ids::sid].toString();
+
+    if (edit != nullptr && sid.isNotEmpty() && list.hasType (ids::PLAYLIST)
+        && model.hasType (ids::SONGMODEL) && model.getParent() == edit->state
+        && changedClips.size() < 128)
+    {
+        changedClips.addIfNotAlreadyThere (sid);
+        return;
+    }
+
+    needsFullRefresh = true;
+}
+
+void Playlist::refresh (bool allowClipChanges)
+{
+    const bool fullRefresh = needsFullRefresh.exchange (false);
+    auto changes = std::move (changedClips);
+    changedClips.clear();
+
+    auto* edit = state.getEdit();
+    if (allowClipChanges && ! fullRefresh && ! changes.isEmpty() && edit != nullptr
+        && ! lanes->hasDropPreview() && getSongLengthBeats (*edit) == laidOutSongEnd)
+    {
+        lanes->repaintChangedClips (*edit, changes);
+        return;
+    }
+
     auto* audio = state.getPlaceAudioChannel();
     const auto placing = audio != nullptr ? audio->getName() : state.getPattern()[ids::name].toString();
     title.setText (juce::String::fromUTF8 ("\xc2\xb7 ") + TRANS ("click to place") + " \"" + placing + "\"", juce::dontSendNotification);
     title.setTooltip (TRANS ("Click to place") + " \"" + placing + "\". " + TRANS ("Drag to move, drag the edges to resize, right-click to delete (right-click a clip's name: rename, colour, insert), Alt: no snap. Drop audio files here"));
+    lanes->forgetPaintedClips();
     layoutContent();
     lanes->repaint();
     ruler->repaint();
@@ -4537,9 +4615,8 @@ void Playlist::setGroupFolded (const juce::String& groupSid, bool folded)
 
 double Playlist::shownBeats() const
 {
-    auto* edit = state.getEdit();
-    const double songBeats = edit != nullptr ? getSongLengthBeats (*edit) : 4.0;
     const double bar = state.getBeatsPerBar();
+    const double songBeats = laidOutSongEnd;
     return juce::jmax (64.0 * bar, songBeats + 16.0 * bar);
 }
 
@@ -4567,6 +4644,8 @@ double Playlist::gridBeats() const
 
 void Playlist::layoutContent()
 {
+    auto* edit = state.getEdit();
+    laidOutSongEnd = edit != nullptr ? getSongLengthBeats (*edit) : 4.0;
     updateRows();
     state.playlistAutoGrid = gridBeats();
     lanes->setSize (juce::jmax (viewport->getMaximumVisibleWidth(), (int) std::ceil (shownBeats() * pixelsPerBeat)),
@@ -4580,6 +4659,7 @@ void Playlist::setZoom (float newPixelsPerBeat, float anchorX)
     const float anchorOnScreen = anchorX - (float) viewport->getViewPositionX();
 
     pixelsPerBeat = newPixelsPerBeat;
+    lanes->forgetPaintedClips();
     layoutContent();
     viewport->setViewPosition (juce::jmax (0, (int) (anchorBeat * pixelsPerBeat - anchorOnScreen)), viewport->getViewPositionY());
     lanes->repaint();

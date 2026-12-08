@@ -765,13 +765,16 @@ MainComponent::MainComponent (te::Engine& e)
     browser.refreshPeople();
 
     session.onLog = [this] (const juce::String& s) { appendLog (s); };
-    session.onStatusChanged = [this] { triggerAsyncUpdate(); };
-    session.onRemoteChange = [this] { triggerAsyncUpdate(); };
-    session.onTransportChanged = [this] { triggerAsyncUpdate(); };
+    const auto refreshSessionView = [this] { playlist.modelChanged ({}); triggerAsyncUpdate(); };
+    session.onStatusChanged = refreshSessionView;
+    session.onRemoteChange = refreshSessionView;
+    session.onRemoteModelChange = [this] { triggerAsyncUpdate(); };
+    session.onTransportChanged = refreshSessionView;
     session.onEditAboutToBeReplaced = [this] { unwatchEdit(); };
     session.onEditReplaced = [this]
     {
         watchEdit();
+        playlist.modelChanged ({});
         songStartedAt = juce::Time::getCurrentTime();
         lastCheckpointHash = 0;
         lastCheckpointPluginSequence = lastAutosavePluginSequence = 0;
@@ -1169,7 +1172,7 @@ MainComponent::MainComponent (te::Engine& e)
     appendLog ("COTOSTUDIO " + juce::JUCEApplication::getInstance()->getApplicationVersion() + " - "
                 + TRANS ("first time? Settings (gear, top right) > Find my plugins, so your VST3 and VST2 plugins can be used"));
     setSize (1600, 940);
-    refreshLater.callback = [this] { refresh(); };
+    refreshLater.callback = [this] { refresh (true); };
     updateRecoveryProject();
     startTimerHz (5);
 }
@@ -1274,12 +1277,12 @@ void MainComponent::handleAsyncUpdate()
     const double since = juce::Time::getMillisecondCounterHiRes() - lastRefreshMs;
 
     if (since >= minRefreshGapMs)
-        refresh();
+        refresh (true);
     else if (! refreshLater.isTimerRunning())
         refreshLater.startTimer (juce::jmax (1, (int) std::ceil (minRefreshGapMs - since)));
 }
 
-void MainComponent::refresh()
+void MainComponent::refresh (bool allowClipChanges)
 {
     lastRefreshMs = juce::Time::getMillisecondCounterHiRes();
     refreshLater.stopTimer();
@@ -1347,7 +1350,7 @@ void MainComponent::refresh()
     session.setViewingPattern (state.getPattern()[song::ids::sid].toString());   // the others see where you are
     updateTitle();
     browser.refresh();
-    playlist.refresh();
+    playlist.refresh (allowClipChanges);
     rack.refresh();
     pianoRoll.refresh();
     mixer.refresh();
@@ -1364,7 +1367,7 @@ void MainComponent::undo (bool redo)
             edit->undo();
     }
 
-    refresh();
+    refresh (true);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
@@ -2508,6 +2511,14 @@ void MainComponent::valueTreePropertyChanged (juce::ValueTree& node, const juce:
     if (auto* sync = session.getSync(); sync != nullptr && ! sync->isSongChange (node, prop))
         return;
 
+    playlist.modelChanged (node.hasType (song::ids::PCLIP) && prop == song::ids::sid ? juce::ValueTree() : node);
+    songChanged = true;
+    triggerAsyncUpdate();
+}
+
+void MainComponent::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
+{
+    playlist.modelChanged (parent);
     songChanged = true;
     triggerAsyncUpdate();
 }
@@ -2517,6 +2528,7 @@ void MainComponent::songNodeChanged (juce::ValueTree& parent, juce::ValueTree& c
     if (auto* sync = session.getSync(); sync != nullptr && ! sync->isSongChange (parent, child))
         return;
 
+    playlist.modelChanged (child, parent);
     songChanged = true;
     triggerAsyncUpdate();
 }

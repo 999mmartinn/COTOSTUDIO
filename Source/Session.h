@@ -333,7 +333,7 @@ public:
     void clearCallbacks()
     {
         onEditAboutToBeReplaced = onEditReplaced = onRemoteChange = onTransportChanged = onStatusChanged = nullptr;
-        onPeopleChanged = onChatChanged = nullptr;
+        onPeopleChanged = onChatChanged = onRemoteModelChange = nullptr;
         onLog = nullptr;
         onSharedPatternOffered = nullptr;
         onTempoQuestion = nullptr;
@@ -342,7 +342,7 @@ public:
 
     std::function<void()> onEditAboutToBeReplaced;
     std::function<void()> onEditReplaced;
-    std::function<void()> onRemoteChange;
+    std::function<void()> onRemoteChange, onRemoteModelChange;
     std::function<void()> onTransportChanged;
     std::function<void()> onStatusChanged;
     std::function<void (const juce::String&)> onLog;

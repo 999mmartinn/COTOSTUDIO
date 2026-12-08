@@ -2,6 +2,7 @@
 
 #include "EditorState.h"
 #include "Bouncer.h"
+#include <atomic>
 
 /**
     FL-style playlist: lanes on a timeline where patterns are placed as clips.
@@ -46,7 +47,9 @@ public:
     explicit Playlist (EditorState&);
     ~Playlist() override;
 
-    void refresh();
+    void refresh (bool allowClipChanges = false);
+    /** A model notification. An empty node requests a conservative refresh. */
+    void modelChanged (juce::ValueTree node, const juce::ValueTree& parent = {});
     /** Asks for audio files and imports them at the song start marker. */
     void showImportDialog();
     /** Imports audio files in the background and places them from a lane/beat on. */
@@ -105,6 +108,9 @@ private:
     juce::AudioThumbnailCache thumbCache { 32 };
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
     juce::AudioThumbnail* getThumbnail (const juce::String& hash);
+    juce::StringArray changedClips;
+    std::atomic<bool> needsFullRefresh { true };
+    double laidOutSongEnd = 0.0;
     float pixelsPerBeat = 22.0f;
     juce::String armSignature;   // the tracks' arm / monitor state last painted (repaints when it changes)
     int ticksSinceArmCheck = 0;

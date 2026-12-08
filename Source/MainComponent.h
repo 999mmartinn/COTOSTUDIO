@@ -244,7 +244,7 @@ private:
     void appendLog (const juce::String&);
     void watchEdit();
     void unwatchEdit();
-    void refresh();
+    void refresh (bool allowClipChanges = false);
     void refreshPatternControls();
     void selectPattern (const juce::String& sid);
     void showPatternMenu();
@@ -276,7 +276,7 @@ private:
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child) override         { songNodeChanged (parent, child); }
     void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int) override  { songNodeChanged (parent, child); }
-    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override                       { songChanged = true; triggerAsyncUpdate(); }
+    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override;
     void songNodeChanged (juce::ValueTree& parent, juce::ValueTree& child);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
