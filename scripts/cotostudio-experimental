@@ -397,5 +397,87 @@ if [[ $operation != app ]]; then
     fi
 fi
 
+prepare_codemeter() {
+    local state=$1 sockets config staged
+    if [[ $net == 1 ]]; then
+        if ! sockets=$(ss -H -ltnu 'sport = :22350' 2>>"$log"); then
+            printf 'CodeMeter skipped: could not check the shared port.\n' >>"$log"
+            return 1
+        fi
+        if [[ -n $sockets ]]; then
+            printf 'CodeMeter skipped: shared port 22350 is already in use.\n' >>"$log"
+            return 1
+        fi
+    fi
+
+    mkdir -p -- "$state/etc-wibu" "$state/var-lib" "$state/var-log" || return 1
+    if [[ ! -e $state/etc-wibu/CodeMeter ]]; then
+        cp -a -- "$codemeter_root/runtime/etc-wibu-inicial/." "$state/etc-wibu/" || return 1
+    fi
+    [[ $net == 1 ]] || return 0
+
+    config=$state/etc-wibu/CodeMeter/Server.ini
+    staged=$(mktemp "$config.XXXXXXXX") || return 1
+    if awk '
+        /^[[:space:]]*\[/ {
+            general = (tolower($0) ~ /^[[:space:]]*\[general\][[:space:]]*$/)
+            if (general) {
+                sections++
+                print "[General]"
+                print "BindAddress=127.0.0.1"
+                print "NetworkPort=22350"
+                print "IsNetworkServer=0"
+                print "IsCmWANServer=0"
+                next
+            }
+        }
+        general && tolower($0) ~ /^[[:space:]]*(bindaddress|networkport|isnetworkserver|iscmwanserver)[[:space:]]*=/ { next }
+        { print }
+        END { if (sections != 1) exit 1 }
+    ' "$config" >"$staged" && mv -fT -- "$staged" "$config"; then
+        return 0
+    fi
+    rm -f -- "$staged"
+    printf 'CodeMeter skipped: could not configure a loopback listener.\n' >>"$log"
+    return 1
+}
+
+# Auto-Tune Pro queries CodeMeter at 127.0.0.1:22350 when creating and activating instances.
+# Run the optional service inside the application sandbox, including in collaboration mode
+# where it must bind only to loopback in the shared network namespace.
+codemeter_root=${COTOSTUDIO_EXP_CODEMETER:-${XDG_DATA_HOME:-$HOME/.local/share}/cotostudio/codemeter}
+codemeter_state=$profile/codemeter
+if [[ -f $codemeter_root/INSTALADO && -x $codemeter_root/runtime/usr/sbin/CodeMeterLin ]] &&
+    prepare_codemeter "$codemeter_state" 2>>"$log"; then
+    printf 'CodeMeter local service: %s\n' "$codemeter_root" >>"$log"
+    exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
+        --ro-bind "$codemeter_root/runtime" /codemeter \
+        --bind "$codemeter_state/etc-wibu" /etc/wibu \
+        --bind "$codemeter_state/var-lib" /var/lib/CodeMeter \
+        --bind "$codemeter_state/var-log" /var/log/CodeMeter \
+        -- /bin/bash -c '
+            # The service must not outlive the application (the sandbox waits for every process)
+            # nor keep the profile lock (descriptor 9) alive.
+            LD_LIBRARY_PATH=/codemeter/usr/lib/x86_64-linux-gnu /codemeter/usr/sbin/CodeMeterLin \
+                >/profile/logs/codemeter.log 2>&1 9>&- &
+            service=$!
+            stop_service() {
+                kill "$service" 2>/dev/null || return 0
+                for attempt in {1..30}; do
+                    kill -0 "$service" 2>/dev/null || return 0
+                    sleep 0.1
+                done
+                kill -KILL "$service" 2>/dev/null || true
+            }
+            trap stop_service EXIT
+            for attempt in {1..50}; do
+                kill -0 "$service" 2>/dev/null || break
+                if (exec 3<>/dev/tcp/127.0.0.1/22350) 2>/dev/null; then break; fi
+                sleep 0.1
+            done
+            /app/COTOSTUDIO --data-folder=/profile/data
+        ' >>"$log" 2>&1
+fi
+
 exec bwrap "${args[@]}" --ro-bind "$binary" /app/COTOSTUDIO \
     -- /app/COTOSTUDIO --data-folder=/profile/data >>"$log" 2>&1

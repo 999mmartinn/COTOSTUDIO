@@ -193,6 +193,33 @@ case $operation in
             fi
             fail "$message"
         fi
+        # Local CodeMeter service (see scripts/instalar-codemeter). Licensed plugins such as
+        # Auto-Tune Pro query 127.0.0.1:22350 on every creation and activation; with nobody
+        # listening each query waits about 2 s. It runs in its own bubblewrap (the runtime
+        # needs /etc/wibu and /var/lib/CodeMeter), listens on loopback only and dies with
+        # this process. It never blocks the launch and never holds the profile lock.
+        codemeter_root=${COTOSTUDIO_EXP_CODEMETER:-${XDG_DATA_HOME:-$HOME/.local/share}/cotostudio/codemeter}
+        if [[ -f $codemeter_root/INSTALADO && -x $codemeter_root/runtime/usr/sbin/CodeMeterLin ]] &&
+            command -v bwrap >/dev/null && command -v ss >/dev/null &&
+            [[ -z $(ss -H -ltn 'sport = :22350' 2>/dev/null) ]]; then
+            state=$profile/codemeter
+            if mkdir -p -- "$state/etc-wibu" "$state/var-lib" "$state/var-log"; then
+                [[ -e $state/etc-wibu/CodeMeter ]] || cp -a -- "$codemeter_root/runtime/etc-wibu-inicial/." "$state/etc-wibu/"
+                sed -i 's/^BindAddress=.*/BindAddress=127.0.0.1/' "$state/etc-wibu/CodeMeter/Server.ini"
+                bwrap --die-with-parent --unshare-pid --unshare-ipc --ro-bind / / --dev /dev --proc /proc \
+                    --tmpfs /tmp --overlay-src /etc --tmp-overlay /etc --overlay-src /var/lib --tmp-overlay /var/lib \
+                    --overlay-src /var/log --tmp-overlay /var/log --bind "$state/etc-wibu" /etc/wibu \
+                    --bind "$state/var-lib" /var/lib/CodeMeter --bind "$state/var-log" /var/log/CodeMeter \
+                    --ro-bind "$codemeter_root/runtime" /tmp/codemeter \
+                    -- env LD_LIBRARY_PATH=/tmp/codemeter/usr/lib/x86_64-linux-gnu \
+                    /tmp/codemeter/usr/sbin/CodeMeterLin >"$profile/logs/codemeter.log" 2>&1 9>&- &
+                for _ in {1..50}; do
+                    [[ -n $(ss -H -ltn 'sport = :22350' 2>/dev/null) ]] && break
+                    sleep 0.1
+                done
+                printf 'CodeMeter local service: %s\n' "$codemeter_root" >>"$log"
+            fi
+        fi
         cd -- "$data"
         exec "$binary" --data-folder="$data" >>"$log" 2>&1
         ;;

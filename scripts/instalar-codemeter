@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Instala el servicio local CodeMeter de Wibu para el perfil musical, sin tocar el sistema.
+# Plugins como Auto-Tune Pro consultan 127.0.0.1:22350 al crearse y al activarse. Sin servicio
+# cada consulta espera unos 2 s y un proyecto grande tarda minutos en abrir.
+#
+# Uso: instalar-codemeter codemeter.deb
+# El DEB oficial se descarga de https://www.wibu.com/support/user/user-software/file/download/18675.html
+# (CodeMeter Runtime para Linux, 64 bits). Se comprueba su SHA-256 y no se instala con dpkg.
+set -euo pipefail
+umask 077
+
+expected=187f011493bac26e18c657a5e9cc42f7dc6fbca39f5e67309fc54515243e6c96
+deb=${1:-}
+dest=${COTOSTUDIO_EXP_CODEMETER:-${XDG_DATA_HOME:-$HOME/.local/share}/cotostudio/codemeter}
+
+[[ -f $deb && -r $deb ]] || { printf 'Uso: %s codemeter.deb\n' "${0##*/}" >&2; exit 2; }
+printf '%s  %s\n' "$expected" "$deb" | sha256sum --strict --check --quiet ||
+    { printf 'El SHA-256 del DEB no coincide con el esperado.\n' >&2; exit 1; }
+command -v ar >/dev/null && command -v bsdtar >/dev/null ||
+    { printf 'Hacen falta ar y bsdtar.\n' >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir -m 700 "$work/extraido"
+ar p "$deb" data.tar.gz | bsdtar -xf - -C "$work/extraido"
+
+stage=$work/runtime
+mkdir -m 700 "$stage" "$stage/usr" "$stage/usr/sbin" "$stage/usr/lib"
+cp -a "$work/extraido/usr/sbin/CodeMeterLin" "$stage/usr/sbin/"
+cp -a "$work/extraido/usr/lib/x86_64-linux-gnu" "$stage/usr/lib/"
+cp -a "$work/extraido/etc/wibu" "$stage/etc-wibu-inicial"
+[[ -x $stage/usr/sbin/CodeMeterLin ]] || { printf 'El DEB no contiene CodeMeterLin.\n' >&2; exit 1; }
+
+mkdir -p -m 700 "$dest"
+rm -rf -- "$dest/runtime.nuevo"
+mv -- "$stage" "$dest/runtime.nuevo"
+rm -rf -- "$dest/runtime"
+mv -- "$dest/runtime.nuevo" "$dest/runtime"
+printf '%s\n' "$expected" >"$dest/INSTALADO"
+printf 'CodeMeter Runtime instalado en %s\n' "$dest"
