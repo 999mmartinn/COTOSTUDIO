@@ -1,5 +1,6 @@
 #include "Recovery.h"
 #include "SongModel.h"
+#include <map>
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
 #include "ParametricEQPlugin.h"
@@ -358,8 +359,24 @@ double getSongLengthBeats (te::Edit& edit)
 {
     double end = 0.0;
 
+    // getClipLength looks each pattern clip's pattern up among all patterns: with many of
+    // both that was clips x patterns (and the playlist asks on every zoom step).
+    std::map<juce::String, double> patternLengths;   // the first pattern with an ID wins, like findPattern
+
+    for (auto& p : getPatterns (edit))
+        patternLengths.try_emplace (p[ids::sid].toString(), getLengthBeats (p));
+
     for (auto& c : getClips (edit))
-        end = juce::jmax (end, (double) c[ids::start] + getClipLength (edit, c));
+    {
+        double length = 4.0;
+
+        if (isAutomationClip (c) || isAudioClip (c) || c.hasProperty (ids::length))
+            length = getClipLength (edit, c);
+        else if (const auto it = patternLengths.find (c[ids::pattern].toString()); it != patternLengths.end())
+            length = juce::jmax (stepBeats / 4.0, it->second - getPatternOffset (c));
+
+        end = juce::jmax (end, (double) c[ids::start] + length);
+    }
 
     const double bar = getBeatsPerBar (edit);
     return juce::jmax (bar, std::ceil (end / bar - 1.0e-9) * bar);

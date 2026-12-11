@@ -75,6 +75,11 @@ public:
     std::function<void()> onPunchChanged;
     void setFullScreenState (bool isFullScreen);
 
+    /** Developer (self-test): goes to a zoom and scroll position and draws `area` of the
+        view (all of it if empty) as the screen would, `times` times. Returns the median
+        time of one go, in ms (going there included: a zoom also lays the lanes out). */
+    double timeDrawingForTest (float newPixelsPerBeat, juce::Point<int> scroll, juce::Rectangle<int> area, int times);
+
 private:
     class Lanes;
     class Ruler;
@@ -110,6 +115,7 @@ private:
     juce::AudioThumbnail& getThumbnail (const juce::String& hash, const juce::File& file);
     juce::StringArray changedClips;
     std::atomic<bool> needsFullRefresh { true };
+    std::atomic<juce::uint32> songChanges { 0 };   // counts changes that need a full refresh (the drawing caches follow it)
     double laidOutSongEnd = 0.0;
     float pixelsPerBeat = 22.0f;
     juce::String armSignature;   // the tracks' arm / monitor state last painted (repaints when it changes)

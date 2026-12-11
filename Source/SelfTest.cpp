@@ -26,6 +26,7 @@
 #include "Exporter.h"
 #include "SamplerPlugin.h"
 #include "EditorState.h"
+#include "Playlist.h"
 #include "SamplePreviewer.h"
 #include "FileImport.h"
 #include "AppData.h"
@@ -343,6 +344,7 @@ private:
     bool pointerHidden = false;
     int playCompilesBefore = 0, playResult = -1;
     int bigSongResult = -1;                          // 2.2 speed test (1 = passed)
+    int playlistDrawResult = -1;                     // 2.6 playlist drawing speed (1 = done)
     juce::String bigFake;                            // 2.2: a damaged big transfer
     bool bigFakeAccepted = false, bigFakeChecking = false;
     juce::String secondHash;
@@ -964,6 +966,121 @@ private:
     static juce::int64 hashAs21 (const juce::ValueTree& root)
     {
         return filteredCopyAs21 (root, collab::EditSync::findAutomatedPlugins (root)).toXmlString().hashCode64();
+    }
+
+    /** 2.6: how long the playlist takes to draw a big song (ms a frame, median), zoomed
+        out, at the normal zoom while scrolling, while zooming, zoomed into audio, and the
+        playhead's strip while playing. Prints the numbers; fails only if a frame takes
+        absurdly long (the numbers are for comparing builds on one machine). */
+    bool runPlaylistDrawTest()
+    {
+        auto& store = fourth.getAssetStore();
+        const auto longTake = store.importAudioFile (bigFile);
+        const auto shortTake = store.importAudioFile (toneFile);
+
+        if (! longTake.ok() || ! shortTake.ok())
+            return false;
+
+        const auto error = fourth.newProject ([&] (te::Edit& e)
+        {
+            song::createDefaultSong (e);
+
+            while (song::getChannels (e).size() < 40)
+                song::addChannel (e, (song::InstrumentKind) (song::getChannels (e).size() % 4));
+
+            auto channels = song::getChannels (e);
+            juce::Random rng (2602);
+            juce::Array<juce::ValueTree> patterns;
+
+            for (int i = 0; i < 80; ++i)
+            {
+                auto p = song::addPattern (e, "Pattern " + juce::String (i + 1), 4);
+                patterns.add (p);
+
+                for (int c = 0; c < 8; ++c)
+                {
+                    const auto channelID = song::getChannelID (*channels[(i * 7 + c * 3) % channels.size()]);
+
+                    for (int n = 0; n < 24; ++n)
+                        song::addNote (e, p, channelID, 36 + rng.nextInt (48), rng.nextInt (64) * 0.25, 0.25 + rng.nextInt (4) * 0.25,
+                                       40 + rng.nextInt (80));
+                }
+            }
+
+            // 150 bars: 36 tracks of pattern clips, one every bar or two.
+            for (int lane = 0; lane < 36; ++lane)
+            {
+                song::setLaneColour (e, lane, juce::Colour::fromHSV ((float) lane / 36.0f, 0.6f, 0.8f, 1.0f));
+
+                for (int bar = lane % 2; bar < 150; bar += 1 + lane % 2)
+                    song::addClip (e, patterns[(lane * 13 + bar) % patterns.size()][song::ids::sid].toString(), lane, bar * 4.0);
+            }
+
+            // Audio: a minute-long take every 32 bars on four tracks, a short one every 2 bars on four more.
+            for (int lane = 36; lane < 40; ++lane)
+                for (int bar = 0; bar < 150; bar += 32)
+                    song::addImportedAudio (e, longTake, "long take.flac", lane, bar * 4.0);
+
+            for (int lane = 40; lane < 44; ++lane)
+                for (int bar = 0; bar < 150; bar += 2)
+                    song::addImportedAudio (e, shortTake, "tone.wav", lane, bar * 4.0);
+
+            // Automation with many points (I-8): 6 clips of 64 bars, 400 points each.
+            auto& master = *e.getMasterVolumePlugin();
+            const auto paramID = EditorState::automationParamID (master, "volume");
+            for (int i = 0; i < 6; ++i)
+            {
+                auto clip = song::addAutomationClip (e, master.itemID.toString(), paramID, 44 + i, (i % 2) * 256.0, 256.0, 0.5f);
+                for (int k = 0; k < 400; ++k)
+                    song::addAutomationPoint (e, clip, k * 0.64, 0.5f + 0.4f * std::sin ((float) k * 0.3f));
+            }
+        }, "Playlist drawing test");
+
+        if (error.isNotEmpty())
+        {
+            std::cout << "    could not make the test song: " << error << std::endl;
+            return false;
+        }
+
+        EditorState st (fourth);
+        Playlist playlist (st);
+        playlist.setSize (1718, 1000);
+        playlist.refresh();
+
+        const juce::Rectangle<int> all;
+        auto frames = [&] (float ppb, std::initializer_list<int> xs, int y = 0, juce::Rectangle<int> area = {})
+        {
+            std::vector<double> ms;
+            for (int x : xs)
+                ms.push_back (playlist.timeDrawingForTest (ppb, { x, y }, area, 5));
+            std::sort (ms.begin(), ms.end());
+            return ms[ms.size() / 2];
+        };
+
+        // Warm up: the waveforms load in the background.
+        frames (22.0f, { 0, 4000, 8000 });
+        for (int i = 0; i < 30; ++i)
+        {
+            juce::Thread::sleep (100);
+            frames (2.0f, { 0 });
+        }
+
+        const double out = frames (2.0f, { 0 });
+        const double normal = frames (22.0f, { 0, 1500, 3000, 4500, 6000, 7500, 9000, 10500 });
+        const double normalLow = frames (22.0f, { 0, 3000, 6000 }, 700);
+        std::vector<double> zoom;
+        for (float ppb = 4.0f; ppb < 160.0f; ppb *= 1.25f)
+            zoom.push_back (playlist.timeDrawingForTest (ppb, { (int) (ppb * 200.0f), 0 }, all, 1));
+        std::sort (zoom.begin(), zoom.end());
+        const double zooming = zoom[zoom.size() / 2];
+        const double audioIn = frames (400.0f, { 400 * 128, 400 * 256 + 3000 }, 1000);
+        const double strip = frames (22.0f, { 3000 }, 0, { 600, 0, 6, 900 });
+        const double worst = std::max ({ out, normal, normalLow, zooming, audioIn, strip });
+
+        auto f = [] (double v) { return juce::String (v, 1) + " ms"; };
+        std::cout << "    whole song: " << f (out) << ", normal zoom scrolling: " << f (normal) << " (lower tracks: " << f (normalLow)
+                  << "), zooming: " << f (zooming) << ", zoomed into audio: " << f (audioIn) << ", playhead strip: " << f (strip) << std::endl;
+        return worst < 2000.0;
     }
 
     bool runBigSongSpeedTest()
@@ -8467,6 +8584,11 @@ private:
         steps.push_back ({ "2.2 speed: a big song (40 channels, 60 patterns of 480 notes, 600 clips) - comparing copies, the unsaved-changes check and a SONG-mode compile are fast; copies compare exactly as in 2.1",
             [this] { bigSongResult = runBigSongSpeedTest() ? 1 : 0; },
             [this] { return bigSongResult == 1; },
+            120000 });
+
+        steps.push_back ({ "2.6 speed: drawing a big song's playlist (1200 pattern clips, audio, automation with 400 points) - ms a frame zoomed out, scrolling, zooming, zoomed into audio, the playhead strip",
+            [this] { playlistDrawResult = runPlaylistDrawTest() ? 1 : 0; },
+            [this] { return playlistDrawResult == 1; },
             120000 });
 
         steps.push_back ({ "Final check: all copies identical, and so is what they play",

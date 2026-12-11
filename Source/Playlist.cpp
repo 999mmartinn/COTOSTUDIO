@@ -485,11 +485,35 @@ public:
     double snap (double beat) const        { return state.snapPlaylistBeat (beat); }
     double snapNearest (double beat) const { return state.snapPlaylistBeatNearest (beat); }
 
+    struct PreviewNote { double beat, length; int row; };
+    struct Preview { int numRows = 0; double end = 0.0; std::vector<PreviewNote> notes; };
+
+    struct SongCache
+    {
+        juce::uint32 generation = 0;
+        bool valid = false;
+        std::map<juce::String, juce::ValueTree> patterns;   // by ID: the first one wins, like findPattern
+        std::map<juce::String, double> patternLengths;
+        std::map<juce::String, int> channelOrder;            // channel ID -> its place in the rack
+        std::optional<std::map<juce::String, juce::String>> assetNames;
+        std::map<juce::String, Preview> previews;
+    };
+    mutable SongCache songCache;
+
     juce::Rectangle<float> clipBounds (const juce::ValueTree& clip) const
     {
         auto* edit = state.getEdit();
+        return edit != nullptr ? clipBounds (*edit, songData (*edit), clip) : clipBoxAt (clip, 4.0);
+    }
+
+    juce::Rectangle<float> clipBounds (te::Edit& edit, const SongCache& cache, const juce::ValueTree& clip) const
+    {
+        return clipBoxAt (clip, clipLength (edit, cache, clip));
+    }
+
+    juce::Rectangle<float> clipBoxAt (const juce::ValueTree& clip, double len) const
+    {
         const double start = clip[ids::start];
-        const double len = edit != nullptr ? getClipLength (*edit, clip) : 4.0;
         const int lane = juce::jlimit (0, numLanes - 1, (int) clip[ids::lane]);
         const float x = xForBeat (start), w = xForBeat (start + len) - xForBeat (start);
 
@@ -636,6 +660,341 @@ public:
         return cuts;
     }
 
+    //==============================================================================
+    // Drawing a big song fast. Everything here is worked out from the song once, kept until
+    // the song changes (Playlist::songChanges), and reused by every frame: a frame used to
+    // look up each clip's pattern among all patterns, rebuild every pattern's preview, fill
+    // a rounded rectangle and draw each preview note one by one, for every clip on screen.
+
+    /** The cache, worked out again if the song changed (also while a refresh is pending:
+        a paint can land between a change and its refresh). */
+    SongCache& songData (te::Edit& edit) const
+    {
+        const auto generation = owner.songChanges.load();
+
+        if (songCache.valid && songCache.generation == generation && ! owner.needsFullRefresh.load())
+            return songCache;
+
+        songCache = {};
+        songCache.generation = generation;
+        songCache.valid = true;
+
+        for (auto& p : getPatterns (edit))
+            if (songCache.patterns.try_emplace (p[ids::sid].toString(), p).second)
+                songCache.patternLengths.try_emplace (p[ids::sid].toString(), getLengthBeats (p));
+
+        const auto channels = getChannels (edit);
+
+        for (int i = 0; i < channels.size(); ++i)
+            songCache.channelOrder.try_emplace (getChannelID (*channels[i]), i);
+
+        previewImages.clear();
+        previewPixels = 0;
+        return songCache;
+    }
+
+    juce::ValueTree patternOf (const SongCache& cache, const juce::ValueTree& clip) const
+    {
+        const auto it = cache.patterns.find (clip[ids::pattern].toString());
+        return it != cache.patterns.end() ? it->second : juce::ValueTree();
+    }
+
+    /** song::getClipLength, with the pattern's length from the cache. */
+    double clipLength (te::Edit& edit, const SongCache& cache, const juce::ValueTree& clip) const
+    {
+        if (isAutomationClip (clip) || isAudioClip (clip) || clip.hasProperty (ids::length))
+            return getClipLength (edit, clip);
+
+        const auto it = cache.patternLengths.find (clip[ids::pattern].toString());
+        return it != cache.patternLengths.end() ? juce::jmax (stepBeats / 4.0, it->second - getPatternOffset (clip)) : 4.0;
+    }
+
+    static juce::String assetNameOf (te::Edit& edit, SongCache& cache, const juce::String& hash)
+    {
+        if (! cache.assetNames)
+        {
+            cache.assetNames.emplace();
+            for (const auto& asset : getAssets (edit))
+                cache.assetNames->try_emplace (asset[ids::sid].toString(), asset[ids::name].toString());
+        }
+
+        const auto it = cache.assetNames->find (hash);
+        return it != cache.assetNames->end() ? it->second : juce::String();
+    }
+
+    /** One thin row per channel that has notes in the pattern (in rack order), like FL. */
+    static const Preview& previewOf (SongCache& cache, const juce::ValueTree& pattern)
+    {
+        auto [it, isNew] = cache.previews.try_emplace (pattern[ids::sid].toString());
+
+        if (isNew)
+        {
+            std::vector<int> rowOf (cache.channelOrder.size(), -1);
+            std::vector<PreviewNote> raw;   // row = the channel's place in the rack, for now
+
+            for (const auto& n : pattern)
+            {
+                if (! n.hasType (ids::PNOTE))
+                    continue;
+
+                if (const auto ch = cache.channelOrder.find (n[ids::ch].toString()); ch != cache.channelOrder.end())
+                {
+                    rowOf[(size_t) ch->second] = 0;
+                    raw.push_back ({ (double) n[ids::b], (double) n[ids::l], ch->second });
+                }
+            }
+
+            for (auto& row : rowOf)
+                if (row == 0)
+                    row = it->second.numRows++;
+
+            for (auto& n : raw)
+            {
+                it->second.notes.push_back ({ n.beat, n.length, rowOf[(size_t) n.row] });
+                it->second.end = juce::jmax (it->second.end, n.beat + n.length);
+            }
+        }
+
+        return it->second;
+    }
+
+    /** Draws a preview's notes, the clip starting at x (its beat 0 = the pattern's `offset`),
+        only those in [fromBeat, toBeat) of the clip. */
+    void drawPreviewNotes (juce::Graphics& g, const Preview& preview, float x, float top, float h,
+                           double offset, double fromBeat, double toBeat, double clipLen) const
+    {
+        const float rowH = h / (float) preview.numRows;
+
+        for (auto& n : preview.notes)
+        {
+            const double b = n.beat - offset;   // within the clip
+
+            if (b < -1.0e-6 || b >= clipLen || b >= toBeat || b + n.length < fromBeat)
+                continue;
+
+            const float w = juce::jmax (1.5f, xForBeat (juce::jmin (n.length, clipLen - b)) - 1.0f);
+            g.fillRect (x + xForBeat (b), top + (float) n.row * rowH, w, juce::jmax (1.0f, rowH - 1.0f));
+        }
+    }
+
+    // A pattern's whole preview drawn once at this zoom, size and colour, and copied into
+    // each of its clips (patterns are used many times along a song).
+    struct PreviewImage { float pixelsPerBeat = 0.0f, height = 0.0f, yFraction = 0.0f, scale = 0.0f; juce::uint32 argb = 0; juce::Image image; };
+    mutable std::map<juce::String, PreviewImage> previewImages;
+    mutable juce::int64 previewPixels = 0;   // all of them together: about 64 MB at most
+
+    void drawPreview (juce::Graphics& g, const juce::String& sid, const Preview& preview, juce::Rectangle<float> clip,
+                      float top, float h, double offset, double clipLen, juce::Colour colour) const
+    {
+        const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const float yFraction = top - std::floor (top);
+        auto& entry = previewImages[sid];
+
+        if (entry.pixelsPerBeat != owner.pixelsPerBeat || entry.height != h || entry.yFraction != yFraction
+            || entry.scale != scale || entry.argb != colour.getARGB())
+        {
+            entry = { owner.pixelsPerBeat, h, yFraction, scale, colour.getARGB(), {} };
+            const int w = (int) std::ceil ((xForBeat (preview.end) + 2.0f) * scale) + 1;
+            const int ih = (int) std::ceil ((h + yFraction + 1.0f) * scale) + 1;
+
+            if (w > 0 && ih > 0 && w <= 8192 && (juce::int64) w * ih <= 2'000'000)
+            {
+                if (previewPixels + (juce::int64) w * ih > 16'000'000)
+                {
+                    for (auto& [id, other] : previewImages)
+                        if (&other != &entry)
+                            other = {};   // drawn again when next needed
+
+                    previewPixels = 0;
+                }
+
+                previewPixels += (juce::int64) w * ih;
+                entry.image = juce::Image (juce::Image::ARGB, w, ih, true);
+                juce::Graphics ig (entry.image);
+                ig.addTransform (juce::AffineTransform::scale (scale));
+                ig.setColour (colour);
+                drawPreviewNotes (ig, preview, 0.0f, yFraction, h, 0.0, 0.0, preview.end + 1.0, preview.end + 1.0);
+            }
+        }
+
+        // Only the clip's part of the pattern, cut where the clip ends.
+        const auto area = juce::Rectangle<float> (clip.getX(), top, xForBeat (clipLen), h).getSmallestIntegerContainer()
+                              .getIntersection (g.getClipBounds());
+
+        if (area.isEmpty())
+            return;
+
+        g.saveState();
+        g.reduceClipRegion (area);
+        g.setColour (colour);
+
+        if (entry.image.isValid())
+        {
+            // Whole device pixels: the copy is then a plain blit.
+            const float originX = std::round ((clip.getX() - xForBeat (offset)) * scale);
+            const float originY = std::round ((top - yFraction) * scale);
+            g.drawImageTransformed (entry.image, juce::AffineTransform::translation (originX, originY).scaled (1.0f / scale));
+        }
+        else
+        {
+            // Zoomed far in: just the notes in view.
+            drawPreviewNotes (g, preview, clip.getX(), top, h, offset, beatAtX ((float) area.getX() - clip.getX()) - 1.0e-3,
+                              beatAtX ((float) area.getRight() - clip.getX()) + 1.0e-3, clipLen);
+        }
+
+        g.restoreState();
+    }
+
+    // Clip names drawn once as small images and copied (laying out and rasterising the same
+    // names every frame was a fifth of the drawing). A name that doesn't fit is drawn the
+    // usual way, cut short with an ellipsis.
+    using LabelKey = std::tuple<juce::String, juce::String, float, int, juce::uint32, int, int>;
+    mutable std::map<LabelKey, juce::Image> labels;
+
+    void drawLabel (juce::Graphics& g, const juce::String& text, const juce::Font& font, juce::Colour colour,
+                    juce::Rectangle<int> box) const
+    {
+        if (text.isEmpty() || box.isEmpty() || ! g.clipRegionIntersects (box))
+            return;
+
+        const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const LabelKey key { text, font.getTypefaceName(), font.getHeight(), font.getStyleFlags(), colour.getARGB(), box.getHeight(),
+                             juce::roundToInt (scale * 100.0f) };
+        auto it = labels.find (key);
+
+        if (it == labels.end())
+        {
+            if (labels.size() > 2000)
+                labels.clear();
+
+            const int w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (font, text)) + 2;
+            juce::Image image (juce::Image::ARGB, juce::jmax (1, (int) std::ceil ((float) w * scale)),
+                               juce::jmax (1, (int) std::ceil ((float) box.getHeight() * scale)), true);
+            juce::Graphics ig (image);
+            ig.addTransform (juce::AffineTransform::scale (scale));
+            ig.setFont (font);
+            ig.setColour (colour);
+            ig.drawText (text, juce::Rectangle<int> (0, 0, w, box.getHeight()), juce::Justification::centredLeft, false);
+            it = labels.emplace (key, image).first;
+        }
+
+        if ((float) it->second.getWidth() > (float) box.getWidth() * scale)
+        {
+            g.setFont (font);
+            g.setColour (colour);
+            g.drawText (text, box, juce::Justification::centredLeft, true);
+            return;
+        }
+
+        g.saveState();
+        g.addTransform (juce::AffineTransform::scale (1.0f / scale));
+        g.setOpacity (1.0f);
+        g.drawImageAt (it->second, juce::roundToInt ((float) box.getX() * scale), juce::roundToInt ((float) box.getY() * scale));
+        g.restoreState();
+    }
+
+    // Clip boxes (a rounded fill, a name strip, a rounded outline) from pieces drawn once:
+    // both ends as small images, the straight middle as bands of one colour each. The same
+    // pixels as filling and stroking the rounded rectangle, without building its outline
+    // for every clip in every frame.
+    struct ClipShape { juce::Image left, right; int edge = 0; std::vector<std::pair<int, juce::Colour>> bands; };
+    using ShapeKey = std::tuple<juce::uint32, juce::uint32, juce::uint32, int, int, int, int>;
+    mutable std::map<ShapeKey, ClipShape> clipShapes;
+    static constexpr float shapeMargin = 1.5f, shapeCap = 8.0f, shapeCorner = 5.0f, stripHeight = 14.0f;
+
+    static void drawClipBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, juce::Colour strip,
+                             juce::Colour outline, float thickness)
+    {
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, shapeCorner);
+
+        if (! strip.isTransparent())
+        {
+            g.setColour (strip);
+            g.fillRoundedRectangle (r.withHeight (juce::jmin (r.getHeight(), stripHeight)), shapeCorner);
+            g.fillRect (r.withHeight (juce::jmin (r.getHeight(), stripHeight)).withTrimmedTop (7.0f));
+        }
+
+        g.setColour (outline);
+        g.drawRoundedRectangle (r, shapeCorner, thickness);
+    }
+
+    void fastClipBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, juce::Colour strip,
+                      juce::Colour outline, float thickness) const
+    {
+        const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const float yFraction = r.getY() - std::floor (r.getY());
+        const ShapeKey key { fill.getARGB(), strip.getARGB(), outline.getARGB(), juce::roundToInt (thickness * 100.0f),
+                             juce::roundToInt (r.getHeight() * 100.0f), juce::roundToInt (yFraction * 100.0f), juce::roundToInt (scale * 100.0f) };
+        auto it = clipShapes.find (key);
+
+        if (it == clipShapes.end())
+        {
+            if (clipShapes.size() > 600)
+                clipShapes.clear();
+
+            // A template clip wide enough for a straight middle, drawn the usual way.
+            const float templateWidth = 2.0f * shapeCap + 4.0f;
+            const int w = (int) std::ceil ((templateWidth + 2.0f * shapeMargin) * scale);
+            const int h = (int) std::ceil ((r.getHeight() + yFraction + 2.0f) * scale);
+            juce::Image image (juce::Image::ARGB, w, h, true);
+
+            {
+                juce::Graphics ig (image);
+                ig.addTransform (juce::AffineTransform::scale (scale));
+                drawClipBox (ig, { shapeMargin, 1.0f + yFraction, templateWidth, r.getHeight() }, fill, strip, outline, thickness);
+            }
+
+            ClipShape shape;
+            shape.edge = (int) std::ceil ((shapeMargin + shapeCap) * scale);
+            shape.left = image.getClippedImage ({ 0, 0, shape.edge, h });
+            shape.right = image.getClippedImage ({ w - shape.edge, 0, shape.edge, h });
+
+            for (int y = 0; y < h; ++y)
+            {
+                const auto c = image.getPixelAt (shape.edge, y);
+
+                if (! shape.bands.empty() && shape.bands.back().second == c)
+                    ++shape.bands.back().first;
+                else
+                    shape.bands.push_back ({ 1, c });
+            }
+
+            it = clipShapes.emplace (key, std::move (shape)).first;
+        }
+
+        const auto& shape = it->second;
+        const int left = juce::roundToInt ((r.getX() - shapeMargin) * scale);
+        const int right = juce::roundToInt ((r.getRight() + shapeMargin) * scale);
+        const int top = juce::roundToInt ((std::floor (r.getY()) - 1.0f) * scale);
+
+        if (right - left < 2 * shape.edge + 1)
+        {
+            drawClipBox (g, r, fill, strip, outline, thickness);   // too narrow for the pieces
+            return;
+        }
+
+        g.saveState();
+        g.addTransform (juce::AffineTransform::scale (1.0f / scale));
+        g.setOpacity (1.0f);
+        g.drawImageAt (shape.left, left, top);
+        g.drawImageAt (shape.right, right - shape.edge, top);
+        int y = top;
+
+        for (const auto& [rows, colour] : shape.bands)
+        {
+            if (! colour.isTransparent())
+            {
+                g.setColour (colour);
+                g.fillRect (left + shape.edge, y, right - left - 2 * shape.edge, rows);
+            }
+
+            y += rows;
+        }
+
+        g.restoreState();
+    }
+
     void paint (juce::Graphics& g) override
     {
         auto* edit = state.getEdit();
@@ -766,79 +1125,8 @@ public:
         // Clips
         const auto viewedSid = state.getPattern()[ids::sid].toString();
 
-        // Patterns by ID and each pattern's mini preview, worked out once per paint. (Each clip
-        // used to ask every channel for its notes in the pattern: clips x channels x notes per
-        // paint, which made big songs slow to redraw.)
-        std::map<juce::String, juce::ValueTree> patternsBySid;   // the first one with an ID wins, like findPattern
-
-        for (auto& p : getPatterns (*edit))
-            patternsBySid.try_emplace (p[ids::sid].toString(), p);
-
-        auto patternOf = [&patternsBySid] (const juce::ValueTree& clip)
-        {
-            const auto it = patternsBySid.find (clip[ids::pattern].toString());
-            return it != patternsBySid.end() ? it->second : juce::ValueTree();
-        };
-
-        std::map<juce::String, int> channelOrder;   // channel ID -> its place in the rack
-
-        {
-            const auto channels = getChannels (*edit);
-
-            for (int i = 0; i < channels.size(); ++i)
-                channelOrder.try_emplace (getChannelID (*channels[i]), i);
-        }
-
-        std::optional<std::map<juce::String, juce::String>> assetNames;
-        auto assetName = [edit, &assetNames] (const juce::String& hash)
-        {
-            if (! assetNames)
-            {
-                assetNames.emplace();
-                for (const auto& asset : getAssets (*edit))
-                    assetNames->try_emplace (asset[ids::sid].toString(), asset[ids::name].toString());
-            }
-
-            const auto it = assetNames->find (hash);
-            return it != assetNames->end() ? it->second : juce::String();
-        };
-
-        struct PreviewNote { double beat, length; int row; };
-        struct Preview { int numRows = 0; std::vector<PreviewNote> notes; };
-        std::map<juce::String, Preview> previews;
-
-        // One thin row per channel that has notes in the pattern (in rack order), like FL.
-        auto previewOf = [&previews, &channelOrder] (const juce::ValueTree& pattern) -> const Preview&
-        {
-            auto [it, isNew] = previews.try_emplace (pattern[ids::sid].toString());
-
-            if (isNew)
-            {
-                std::vector<int> rowOf (channelOrder.size(), -1);
-                std::vector<PreviewNote> raw;   // row = the channel's place in the rack, for now
-
-                for (const auto& n : pattern)
-                {
-                    if (! n.hasType (ids::PNOTE))
-                        continue;
-
-                    if (const auto ch = channelOrder.find (n[ids::ch].toString()); ch != channelOrder.end())
-                    {
-                        rowOf[(size_t) ch->second] = 0;
-                        raw.push_back ({ (double) n[ids::b], (double) n[ids::l], ch->second });
-                    }
-                }
-
-                for (auto& row : rowOf)
-                    if (row == 0)
-                        row = it->second.numRows++;
-
-                for (auto& n : raw)
-                    it->second.notes.push_back ({ n.beat, n.length, rowOf[(size_t) n.row] });
-            }
-
-            return it->second;
-        };
+        auto& cache = songData (*edit);
+        auto assetName = [edit, &cache] (const juce::String& hash) { return assetNameOf (*edit, cache, hash); };
 
         const auto clips = getClips (*edit);
         juce::Array<juce::Rectangle<float>> selectionOutlines;
@@ -854,7 +1142,7 @@ public:
                 || xForBeat (clip[ids::start]) >= (float) visible.getRight() + 2.0f)
                 continue;
 
-            const auto bounds = clipBounds (clip);
+            const auto bounds = clipBounds (*edit, cache, clip);
             const auto r = bounds.reduced (0.5f, 1.5f);
 
             const bool audio = isAudioClip (clip);
@@ -878,7 +1166,7 @@ public:
             // In a folded group: just a small bar in the clip's colour.
             if (owner.isLaneHidden (lane))
             {
-                const auto p = patternOf (clip);
+                const auto p = patternOf (cache, clip);
                 const auto c = isAudioClip (clip) ? theme::colours::sky
                              : isAutomationClip (clip) ? theme::colours::teal
                              : (p.isValid() ? patternColour (p) : theme::colours::dim);
@@ -889,7 +1177,7 @@ public:
 
             if (audio)
             {
-                paintAudioClip (g, *edit, clip, r, channelOrder, assetName);
+                paintAudioClip (g, *edit, clip, r, cache.channelOrder, assetName);
                 continue;
             }
 
@@ -899,48 +1187,27 @@ public:
                 continue;
             }
 
-            auto pattern = patternOf (clip);
+            auto pattern = patternOf (cache, clip);
+            const auto patternSid = pattern[ids::sid].toString();
 
             const auto colour = pattern.isValid() ? patternColour (pattern) : theme::colours::dim;
-            g.setColour (colour.withAlpha (0.30f));
-            g.fillRoundedRectangle (r, 5.0f);
-            g.setColour (colour.withAlpha (0.85f));
-            g.fillRoundedRectangle (r.withHeight (juce::jmin (r.getHeight(), 14.0f)), 5.0f);   // the name strip
-            g.fillRect (r.withHeight (juce::jmin (r.getHeight(), 14.0f)).withTrimmedTop (7.0f));
-            g.setColour (pattern[ids::sid].toString() == viewedSid ? theme::colours::text : colour);
-            g.drawRoundedRectangle (r, 5.0f, pattern[ids::sid].toString() == viewedSid ? 1.6f : 1.0f);
+            const bool viewed = patternSid == viewedSid;
+            fastClipBox (g, r, colour.withAlpha (0.30f), colour.withAlpha (0.85f),   // with the name strip
+                         viewed ? theme::colours::text : colour, viewed ? 1.6f : 1.0f);
 
             if (! pattern.isValid())
                 continue;
 
             // Mini preview, FL-style: one thin row per channel that has notes in this pattern.
-            const double clipLen = getClipLength (*edit, clip);
-            const double patternOffset = getPatternOffset (clip);
-            const auto& preview = previewOf (pattern);
+            const auto& preview = previewOf (cache, pattern);
+            const float h = r.getHeight() - 18.0f;
 
-            if (preview.numRows > 0)
-            {
-                const float top = r.getY() + 16.0f, h = r.getHeight() - 18.0f;
-                const float rowH = h / (float) preview.numRows;
-                g.setColour (colour.brighter (0.6f));
+            if (preview.numRows > 0 && h > 0.0f)
+                drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
+                             clipLength (*edit, cache, clip), colour.brighter (0.6f));
 
-                for (auto& n : preview.notes)
-                {
-                    const double b = n.beat - patternOffset;   // within the clip
-
-                    if (b < -1.0e-6 || b >= clipLen)
-                        continue;
-
-                    const float x = r.getX() + xForBeat (b);
-                    const float w = juce::jmax (1.5f, xForBeat (juce::jmin (n.length, clipLen - b)) - 1.0f);
-                    g.fillRect (x, top + (float) n.row * rowH, w, juce::jmax (1.0f, rowH - 1.0f));
-                }
-            }
-
-            g.setColour (theme::colours::accentText);
-            g.setFont (theme::ui (10.5f, theme::Weight::bold));
-            g.drawText (pattern[ids::name].toString(), r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt(),
-                        juce::Justification::centredLeft, true);
+            drawLabel (g, pattern[ids::name].toString(), theme::ui (10.5f, theme::Weight::bold), theme::colours::accentText,
+                       r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
         }
 
         // Muted tracks and groups: everything on them greyed out (their clips don't play).
@@ -1018,41 +1285,129 @@ public:
     {
         const juce::Colour colour = theme::colours::teal;
         const bool selected = state.selectedAutomation == clip[ids::sid].toString();
-        g.setColour (colour.withAlpha (0.16f));
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (selected ? theme::colours::text : colour);
-        g.drawRoundedRectangle (r, 5.0f, selected ? 1.6f : 1.0f);
+        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::text : colour, selected ? 1.6f : 1.0f);
 
         // The curve across the clip.
         const double len = getClipLength (edit, clip);
         auto body = r.reduced (2.0f, 3.0f).withTrimmedTop (9.0f);
         juce::Path path;
-        const int steps = juce::jlimit (2, 400, (int) r.getWidth() / 3);
         const auto points = getAutomationPoints (clip);
 
-        for (int i = 0; i <= steps; ++i)
-        {
-            const double b = len * i / steps;
-            const float x = body.getX() + body.getWidth() * (float) i / (float) steps;
-            const float y = body.getBottom() - getAutomationValueAt (points, b) * body.getHeight();
+        // Only the part in view, every 3 pixels from the clip's start (the samples stay put
+        // while scrolling). Zoomed in, a long clip is a hundred thousand pixels wide: drawing
+        // all of it every frame made the playlist crawl.
+        const auto damage = g.getClipBounds().toFloat();
+        const float from = juce::jmax (body.getX(), body.getX() + 3.0f * std::floor ((damage.getX() - 6.0f - body.getX()) / 3.0f));
+        const float to = juce::jmin (body.getRight(), damage.getRight() + 6.0f);
 
-            if (i == 0) path.startNewSubPath (x, y);
-            else        path.lineTo (x, y);
+        if (to > from && body.getWidth() > 0.0f)
+        {
+            const int steps = juce::jmax (1, (int) std::ceil ((to - from) / 3.0f));
+
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float x = juce::jmin (to, from + 3.0f * (float) i);
+                const double b = len * (double) ((x - body.getX()) / body.getWidth());
+                const float y = body.getBottom() - getAutomationValueAt (points, b) * body.getHeight();
+
+                if (i == 0) path.startNewSubPath (x, y);
+                else        path.lineTo (x, y);
+            }
+
+            g.setColour (colour.brighter (0.3f));
+            g.strokePath (path, juce::PathStrokeType (1.5f));
+
+            for (const auto& p : points)
+            {
+                const float x = body.getX() + body.getWidth() * (float) ((double) p[ids::b] / len);
+
+                if ((double) p[ids::b] <= len && x >= from - 4.0f && x <= to + 4.0f)
+                    g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ x, body.getBottom() - (float) p[ids::v] * body.getHeight() }));
+            }
         }
 
-        g.setColour (colour.brighter (0.3f));
-        g.strokePath (path, juce::PathStrokeType (1.5f));
+        drawLabel (g, describeAutomationTarget (edit, clip), theme::ui (10.0f, theme::Weight::semibold), theme::colours::text,
+                   r.reduced (4.0f, 0.0f).withHeight (11.0f).toNearestInt());
+    }
 
-        for (const auto& p : points)
-            if ((double) p[ids::b] <= len)
-                g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f)
-                                 .withCentre ({ body.getX() + body.getWidth() * (float) ((double) p[ids::b] / len),
-                                                body.getBottom() - (float) p[ids::v] * body.getHeight() }));
+    // Zoomed in, audio clips show their samples. They used to be decoded again for every
+    // frame (and every clip); now in blocks kept for a while (up to about 32 MB). Takes
+    // never change once stored, so a block stays right. The file is opened only to fill
+    // a missing block and closed straight away (Windows can't delete a take that is open).
+    static constexpr int sampleBlock = 65536, maxSampleBlocks = 128;
+    struct SampleBlock { std::vector<float> data; juce::uint32 lastUse = 0; };
+    std::map<std::pair<juce::String, juce::int64>, SampleBlock> sampleBlocks;
+    std::map<juce::String, std::pair<double, juce::int64>> sampleFiles;   // path -> rate, length
+    juce::uint32 sampleUses = 0;
 
-        g.setColour (theme::colours::text);
-        g.setFont (theme::ui (10.0f, theme::Weight::semibold));
-        g.drawText (describeAutomationTarget (edit, clip), r.reduced (4.0f, 0.0f).withHeight (11.0f).toNearestInt(),
-                    juce::Justification::centredLeft, true);
+    double sampleRateOf (const juce::File& file)
+    {
+        const auto path = file.getFullPathName();
+
+        if (const auto it = sampleFiles.find (path); it != sampleFiles.end())
+            return it->second.first;
+
+        std::unique_ptr<juce::AudioFormatReader> reader (owner.formats.createReaderFor (file));
+        const auto info = reader != nullptr ? std::pair (reader->sampleRate, reader->lengthInSamples) : std::pair (0.0, (juce::int64) 0);
+
+        if (reader != nullptr)
+            sampleFiles[path] = info;
+
+        return info.first;
+    }
+
+    /** The left channel's samples [first, first + count), zeros outside the file. */
+    bool readSamples (const juce::File& file, juce::int64 first, int count, float* dest)
+    {
+        const auto path = file.getFullPathName();
+        const auto info = sampleFiles.find (path);
+
+        if (info == sampleFiles.end())
+            return false;
+
+        std::unique_ptr<juce::AudioFormatReader> reader;   // only if a block is missing
+        ++sampleUses;
+
+        for (int done = 0; done < count;)
+        {
+            const juce::int64 at = first + done;
+            const juce::int64 index = at >= 0 ? at / sampleBlock : -1;
+            const int inBlock = (int) (at - index * sampleBlock);
+            const int n = juce::jmin (count - done, sampleBlock - inBlock);
+
+            if (index < 0 || index * sampleBlock >= info->second.second)
+            {
+                std::fill (dest + done, dest + done + n, 0.0f);
+                done += n;
+                continue;
+            }
+
+            auto it = sampleBlocks.find ({ path, index });
+
+            if (it == sampleBlocks.end())
+            {
+                if (reader == nullptr)
+                    reader.reset (owner.formats.createReaderFor (file));
+
+                if (reader == nullptr)
+                    return false;
+
+                if ((int) sampleBlocks.size() >= maxSampleBlocks)
+                    sampleBlocks.erase (std::min_element (sampleBlocks.begin(), sampleBlocks.end(),
+                                                          [] (const auto& a, const auto& b) { return a.second.lastUse < b.second.lastUse; }));
+
+                juce::AudioBuffer<float> buffer (1, sampleBlock);
+                reader->read (&buffer, 0, sampleBlock, index * sampleBlock, true, false);
+                it = sampleBlocks.emplace (std::pair (path, index),
+                                           SampleBlock { { buffer.getReadPointer (0), buffer.getReadPointer (0) + sampleBlock }, 0 }).first;
+            }
+
+            it->second.lastUse = sampleUses;
+            std::copy_n (it->second.data.data() + inBlock, n, dest + done);
+            done += n;
+        }
+
+        return true;
     }
 
     /** The file's own samples (left channel) between two times, one min/max line per pixel.
@@ -1083,12 +1438,11 @@ public:
         if ((toSeconds - fromSeconds) * assumedRate / width > maxSamplesPerPixel * 2.0)
             return false;
 
-        std::unique_ptr<juce::AudioFormatReader> reader (owner.formats.createReaderFor (file));
+        const double rate = sampleRateOf (file);
 
-        if (reader == nullptr || reader->sampleRate <= 0.0)
+        if (rate <= 0.0)
             return false;
 
-        const double rate = reader->sampleRate;
         const double perPixel = (toSeconds - fromSeconds) * rate / width;
 
         if (perPixel > maxSamplesPerPixel)
@@ -1102,9 +1456,11 @@ public:
         if (count <= 0)
             return false;
 
-        juce::AudioBuffer<float> buffer (1, count);
-        reader->read (&buffer, 0, count, first, true, false);
-        const float* data = buffer.getReadPointer (0);
+        std::vector<float> samples ((size_t) count);
+        if (! readSamples (file, first, count, samples.data()))
+            return false;
+
+        const float* data = samples.data();
 
         const float mid = area.getCentreY(), half = area.getHeight() * 0.5f;
         juce::RectangleList<float> bars;
@@ -1162,10 +1518,7 @@ public:
         const auto colour = laneColour.isTransparent() ? EditorState::channelColour (index) : laneColour;
         const bool selected = state.selectedChannel == channelID;
 
-        g.setColour (colour.withAlpha (0.22f));
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (selected ? theme::colours::text : colour);
-        g.drawRoundedRectangle (r, 5.0f, selected ? 1.6f : 1.0f);
+        fastClipBox (g, r, colour.withAlpha (0.22f), {}, selected ? theme::colours::text : colour, selected ? 1.6f : 1.0f);
 
         // A very narrow clip or an exposed handle can have no waveform pixels to draw.
         const auto body = r.reduced (2.0f, 2.0f);
@@ -1292,8 +1645,7 @@ public:
 
         if (roomForText)
         {
-            g.setColour (theme::colours::text);
-            g.drawText (name, tab.reduced (textInset, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            drawLabel (g, name, g.getCurrentFont(), theme::colours::text, tab.reduced (textInset, 0.0f).toNearestInt());
         }
     }
 
@@ -4486,6 +4838,7 @@ void Playlist::modelChanged (juce::ValueTree node, const juce::ValueTree& parent
 {
     if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
     {
+        ++songChanges;
         needsFullRefresh = true;
         return;
     }
@@ -4512,12 +4865,15 @@ void Playlist::modelChanged (juce::ValueTree node, const juce::ValueTree& parent
         return;
     }
 
+    ++songChanges;
     needsFullRefresh = true;
 }
 
 void Playlist::refresh (bool allowClipChanges)
 {
     const bool fullRefresh = needsFullRefresh.exchange (false);
+    if (fullRefresh)
+        ++songChanges;
     auto changes = std::move (changedClips);
     changedClips.clear();
 
@@ -4707,6 +5063,32 @@ void Playlist::setZoom (float newPixelsPerBeat, float anchorX)
     viewport->setViewPosition (juce::jmax (0, (int) (anchorBeat * pixelsPerBeat - anchorOnScreen)), viewport->getViewPositionY());
     lanes->repaint();
     ruler->repaint();
+}
+
+double Playlist::timeDrawingForTest (float newPixelsPerBeat, juce::Point<int> scroll, juce::Rectangle<int> area, int times)
+{
+    std::vector<double> ms;
+
+    for (int i = 0; i < juce::jmax (1, times); ++i)
+    {
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        newPixelsPerBeat = juce::jlimit (minPixelsPerBeat, maxPixelsPerBeat(), newPixelsPerBeat);
+
+        if (newPixelsPerBeat != pixelsPerBeat)
+        {
+            pixelsPerBeat = newPixelsPerBeat;
+            lanes->forgetPaintedClips();
+            layoutContent();
+        }
+
+        viewport->setViewPosition (scroll);
+        const auto image = viewport->createComponentSnapshot (area.isEmpty() ? viewport->getLocalBounds() : area, true);
+        juce::ignoreUnused (image);
+        ms.push_back (juce::Time::getMillisecondCounterHiRes() - start);
+    }
+
+    std::sort (ms.begin(), ms.end());
+    return ms[ms.size() / 2];
 }
 
 void Playlist::timerCallback()
