@@ -1,0 +1,8 @@
+LIBRARY dxgi.dll
+EXPORTS
+    CreateDXGIFactory
+    CreateDXGIFactory1
+    CreateDXGIFactory2
+    DXGID3D10CreateDevice = wdxgi.DXGID3D10CreateDevice
+    DXGID3D10RegisterLayers = wdxgi.DXGID3D10RegisterLayers
+    DXGIGetDebugInterface1 = wdxgi.DXGIGetDebugInterface1

@@ -1,0 +1,7 @@
+LIBRARY dcomp.dll
+EXPORTS
+    CreateEffectDescription
+    DCompositionCreateDevice
+    DCompositionCreateDevice2
+    DCompositionCreateDevice3
+    DCompositionCreateSurfaceHandle

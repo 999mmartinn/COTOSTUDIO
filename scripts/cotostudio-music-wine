@@ -12,4 +12,28 @@ if [[ ${WINEPREFIX:-} == "${COTOSTUDIO_MUSIC_WINE_HOME:?}/.wine-music" ]]; then
     export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
 fi
 export WINEDLLOVERRIDES='winemenubuilder.exe=d'
+
+# JUCE 8.0.x plug-ins (The Glue, among others) paint through Direct2D on a DirectComposition
+# swap chain and wait on IDXGIOutput::WaitForVBlank. Wine leaves those as stubs: the editor
+# stays blank and closing it hangs the host. For yabridge hosts running such a plug-in, run
+# the host from a folder that also holds the shims of wine-juce8/ (Windows loads DLLs from
+# the program's folder first); everything else they forward to Wine's own dxgi.
+# COTOSTUDIO_JUCE8_SHIM=0 turns this off.
+juce8_shim() {
+    local here shim wine_dxgi dir
+    [[ ${COTOSTUDIO_JUCE8_SHIM:-1} != 0 && $# -ge 3 && $1 == */yabridge-host.exe.so && -f $3 ]] || return 1
+    here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+    shim=$here/wine-juce8 wine_dxgi=/usr/lib/wine/x86_64-windows/dxgi.dll
+    [[ -f $shim/dxgi.dll && -f $shim/dcomp.dll && -f $wine_dxgi ]] || return 1
+    LC_ALL=C grep -qaiF dcomp.dll "$3" && LC_ALL=C grep -qaF JUCE "$3" || return 1
+    dir=${XDG_RUNTIME_DIR:-/tmp}/cotostudio-juce8-$(id -u)/$(printf '%s' "$1" | sha256sum | cut -c1-16)
+    mkdir -p -m 700 -- "$dir" || return 1
+    ln -sfn -- "$1" "$dir/yabridge-host.exe.so" && ln -sfn -- "$shim/dxgi.dll" "$dir/dxgi.dll" &&
+        ln -sfn -- "$shim/dcomp.dll" "$dir/dcomp.dll" && ln -sfn -- "$wine_dxgi" "$dir/wdxgi.dll" || return 1
+    printf '%s\n' "$dir/yabridge-host.exe.so"
+}
+if host=$(juce8_shim "$@"); then
+    WINEDLLOVERRIDES+=';dxgi,dcomp=n,b'
+    exec /usr/bin/wine "$host" "${@:2}" 9>&-
+fi
 exec /usr/bin/wine "$@" 9>&-
