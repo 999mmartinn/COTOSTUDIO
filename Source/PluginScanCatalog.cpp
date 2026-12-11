@@ -134,6 +134,17 @@ bool usesWine (const juce::File& module)
     return input.openedOk() && input.readShort() == 0x5a4d;
 }
 
+juce::File installedWinePrefix (const juce::File& module)
+{
+    if (! usesWine (module))
+        return {};
+    for (auto folder = binaryFor (module).getParentDirectory(); ! folder.isRoot(); folder = folder.getParentDirectory())
+        if (folder.getChildFile ("dosdevices").isDirectory() && folder.getChildFile ("drive_c").isDirectory())
+            return folder;
+    const auto fallback = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".wine");
+    return fallback.getChildFile ("dosdevices").isDirectory() ? fallback : juce::File();
+}
+
 ScanEnvironment::ScanEnvironment (const juce::File& settings)
 {
     const auto wine = juce::SystemStats::getEnvironmentVariable ("WINELOADER", "/usr/bin/wine");
@@ -145,6 +156,8 @@ ScanEnvironment::ScanEnvironment (const juce::File& settings)
         stamp << "|" << host.getFullPathName() << "|" << metadata (host);
     }
     stamp << "|" << settings.getChildFile ("PluginScanWine").getFullPathName();
+    // Bridges scan in their own installed prefix and shells are listed from their factory.
+    stamp << "|installed-prefix-v1";
 }
 
 Candidate::Candidate (const juce::File& path, juce::String kind, const juce::File& settings)

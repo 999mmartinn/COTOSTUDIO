@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -eu
 
-# Wine 11.23 uses USER to select its AppData subdirectory. Keep the identity
-# created by the original musical sandbox, without changing the DAW's HOME.
-export USER=wine HOME="${COTOSTUDIO_MUSIC_WINE_HOME:?}"
-export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
-export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
+# Wine 11.23 uses USER to select its AppData subdirectory. The musical prefix keeps the
+# identity created by the original musical sandbox, without changing the DAW's HOME.
+# yabridge runs each plug-in in the prefix it is installed in and passes that prefix as
+# WINEPREFIX; other prefixes (FL Studio's, with its licences and AppData) keep the user's
+# own identity.
+if [[ ${WINEPREFIX:-} == "${COTOSTUDIO_MUSIC_WINE_HOME:?}/.wine-music" ]]; then
+    export USER=wine HOME="$COTOSTUDIO_MUSIC_WINE_HOME"
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+    export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
+fi
 export WINEDLLOVERRIDES='winemenubuilder.exe=d'
 exec /usr/bin/wine "$@" 9>&-

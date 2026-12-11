@@ -221,6 +221,10 @@ case $operation in
             fi
         fi
         cd -- "$data"
+        # WINEPREFIX is for this script's own tools (installers, winecfg, Waves Central).
+        # Exported to the DAW it would make yabridge run every plug-in in the musical
+        # prefix, also those installed in FL Studio's (Waves, Roland Cloud, iZotope...).
+        unset WINEPREFIX
         exec "$binary" --data-folder="$data" >>"$log" 2>&1
         ;;
     status)

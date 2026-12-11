@@ -6,6 +6,10 @@
 namespace pluginscan
 {
 bool usesWine (const juce::File& module);
+/** The Wine prefix a Windows module is installed in (the closest folder above its real
+    binary that has dosdevices), or ~/.wine when it is outside any prefix, as yabridge
+    decides. Empty for native modules or when no such prefix exists. */
+juce::File installedWinePrefix (const juce::File& module);
 
 struct ScanEnvironment
 {

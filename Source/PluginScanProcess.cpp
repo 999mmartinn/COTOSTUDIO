@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstring>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <thread>
@@ -189,6 +191,189 @@ Outcome failure (juce::String status, juce::String reason)
     result.reason = std::move (reason);
     return result;
 }
+
+//==============================================================================
+// Shell VST3 modules (WaveShell lists 725 classes) cannot be scanned the way JUCE scans
+// without a moduleinfo.json: it creates and initialises every class, which under Wine
+// takes far longer than any deadline. Reading the factory's class list takes seconds.
+// The VST3 ABI on Linux is the Itanium C++ one: an interface pointer points at a vtable
+// and each method takes the object as its first argument. The calls go through the vtable
+// explicitly: abstract classes declared only here would let LTO "devirtualise" them.
+namespace vst3abi
+{
+using TUID = char[16];
+
+struct FactoryInfo { char vendor[64]; char url[256]; char email[128]; int32_t flags; };
+struct ClassInfo2
+{
+    TUID cid; int32_t cardinality; char category[32]; char name[64]; uint32_t classFlags;
+    char subCategories[128]; char vendor[64]; char version[64]; char sdkVersion[64];
+};
+
+// FUnknown: queryInterface 0, addRef 1, release 2. IPluginFactory: getFactoryInfo 3,
+// countClasses 4, getClassInfo 5, createInstance 6. IPluginFactory2: getClassInfo2 7.
+enum Slot { queryInterface = 0, release = 2, getFactoryInfo = 3, countClasses = 4, getClassInfo2 = 7 };
+
+template <typename Result, typename... Args>
+Result call (void* object, Slot slot, Args... args)
+{
+    auto* const* table = *static_cast<void* const* const*> (object);
+    return reinterpret_cast<Result (*) (void*, Args...)> (table[slot]) (object, args...);
+}
+
+// IPluginFactory2 (0x0007B650, 0xF24B4C0B, 0xA464EDB9, 0xF00B2ABB) in the non-COM byte order.
+constexpr unsigned char factory2Iid[16] { 0x00, 0x07, 0xB6, 0x50, 0xF2, 0x4B, 0x4C, 0x0B,
+                                          0xA4, 0x64, 0xED, 0xB9, 0xF0, 0x0B, 0x2A, 0xBB };
+constexpr int32_t resultOk = 0;
+constexpr int shellThreshold = 16;   // audio classes; smaller modules keep JUCE's full check
+
+template <size_t size>
+juce::String text (const char (&chars)[size])
+{
+    return juce::String::fromUTF8 (chars, (int) strnlen (chars, size)).trim();
+}
+
+// Same identifiers as JUCE's VST3 format (getHashForRange over the TUID chars and over
+// FUID's four longs), so songs that already use these plugins find them.
+int hashChars (const TUID cid)
+{
+    uint32_t value = 0;
+    for (int i = 0; i < 16; ++i)
+        value = value * 31 + (uint32_t) cid[i];
+    return (int) value;
+}
+
+int hashLongs (const TUID cid)
+{
+    uint32_t value = 0;
+    for (int i = 0; i < 16; i += 4)
+    {
+        const auto* b = reinterpret_cast<const unsigned char*> (cid + i);
+        value = value * 31 + (((uint32_t) b[0] << 24) | ((uint32_t) b[1] << 16) | ((uint32_t) b[2] << 8) | b[3]);
+    }
+    return (int) value;
+}
+
+struct Module
+{
+    explicit Module (const juce::File& bundle)
+    {
+        const auto binary = bundle.getChildFile ("Contents/x86_64-linux")
+                                  .getChildFile (bundle.getFileNameWithoutExtension() + ".so");
+        if (! bundle.isDirectory() || ! binary.existsAsFile())
+            return;
+        handle = dlopen (binary.getFullPathName().toRawUTF8(), RTLD_LAZY | RTLD_LOCAL);
+        if (handle == nullptr)
+            return;
+        using Entry = bool (*) (void*);
+        using GetFactory = void* (*)();
+        auto entry = reinterpret_cast<Entry> (dlsym (handle, "ModuleEntry"));
+        auto get = reinterpret_cast<GetFactory> (dlsym (handle, "GetPluginFactory"));
+        if (entry != nullptr && get != nullptr && entry (handle))
+            factory = get();
+    }
+
+    // Nothing is unloaded: the probe runs in its own process, which leaves with _Exit once
+    // the list is written (yabridge does not survive being torn down and loaded again).
+    void* handle = nullptr;
+    void* factory = nullptr;
+};
+
+// Empty when the module is not a large shell: the caller then uses JUCE's normal scan.
+juce::OwnedArray<juce::PluginDescription> listShell (const juce::File& bundle)
+{
+    juce::OwnedArray<juce::PluginDescription> found;
+    Module module (bundle);
+    if (module.factory == nullptr)
+        return found;
+
+    void* factory2 = nullptr;
+    if (call<int32_t> (module.factory, queryInterface, reinterpret_cast<const char*> (factory2Iid), &factory2) != resultOk
+        || factory2 == nullptr)
+        return found;
+
+    FactoryInfo factoryInfo {};
+    call<int32_t> (factory2, getFactoryInfo, &factoryInfo);
+    const auto company = text (factoryInfo.vendor);
+    const auto modified = bundle.getLastModificationTime();
+    const auto count = call<int32_t> (factory2, countClasses);
+    juce::StringArray names;
+
+    for (int32_t i = 0; i < count; ++i)
+    {
+        ClassInfo2 info {};
+        if (call<int32_t> (factory2, getClassInfo2, i, &info) != resultOk
+            || text (info.category) != "Audio Module Class")
+            continue;
+
+        const auto name = text (info.name);
+        if (name.isEmpty() || names.contains (name, true))
+            continue;
+        names.add (name);
+
+        auto description = std::make_unique<juce::PluginDescription>();
+        description->fileOrIdentifier = bundle.getFullPathName();
+        description->lastFileModTime = modified;
+        description->lastInfoUpdateTime = juce::Time::getCurrentTime();
+        description->manufacturerName = company.isNotEmpty() ? company : text (info.vendor);
+        description->name = description->descriptiveName = name;
+        description->pluginFormatName = "VST3";
+        description->version = text (info.version);
+        description->category = text (info.subCategories);
+        if (description->category.isEmpty())
+            description->category = text (info.category);
+        description->isInstrument = description->category.containsIgnoreCase ("Instrument");
+        // Bus layouts are read when an instance is created (as with JUCE's moduleinfo.json path).
+        description->deprecatedUid = hashChars (info.cid);
+        description->uniqueId = hashLongs (info.cid);
+        found.add (description.release());
+    }
+
+    call<uint32_t> (factory2, release);
+    if (found.size() < shellThreshold)
+        found.clear();
+    return found;
+}
+}
+
+constexpr const char* shellProbeVariable = "COTO_SCAN_SHELL_PROBE";
+constexpr int notAShell = 3;
+
+// Runs the shell probe in a child process (the same worker, same sandbox). True when it
+// wrote the result: the module is a large shell and JUCE's per-class scan is skipped.
+bool probeShell (const juce::StringArray& args)
+{
+    const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+    std::vector<std::string> storage { executable.toStdString() };
+    for (const auto& arg : args)
+        storage.push_back (arg.toStdString());
+    std::vector<char*> argv;
+    for (auto& arg : storage)
+        argv.push_back (arg.data());
+    argv.push_back (nullptr);
+
+    std::vector<std::string> environment { std::string (shellProbeVariable) + "=1" };
+    for (auto** variable = environ; *variable != nullptr; ++variable)
+        if (std::strncmp (*variable, shellProbeVariable, std::strlen (shellProbeVariable)) != 0)
+            environment.emplace_back (*variable);
+    std::vector<char*> envp;
+    for (auto& variable : environment)
+        envp.push_back (variable.data());
+    envp.push_back (nullptr);
+
+    pid_t child = -1;
+    if (posix_spawn (&child, argv[0], nullptr, nullptr, argv.data(), envp.data()) != 0)
+        return false;
+    int status = 0;
+    while (waitpid (child, &status, 0) < 0)
+        if (errno != EINTR)
+            return false;
+    const juce::File result (juce::File (args[4]).getChildFile ("result.xml"));
+    if (WIFEXITED (status) && WEXITSTATUS (status) == 0 && result.existsAsFile())
+        return true;
+    result.deleteFile();
+    return false;
+}
 }
 
 bool runWorker (const juce::StringArray& args, int& exitCode)
@@ -210,6 +395,34 @@ bool runWorker (const juce::StringArray& args, int& exitCode)
     struct rlimit coreLimit { 0, 0 };
     setrlimit (RLIMIT_CORE, &coreLimit);
 
+    const auto writeReply = [&] (const juce::OwnedArray<juce::PluginDescription>& found)
+    {
+        juce::XmlElement reply ("COTO_PLUGIN_SCAN");
+        reply.setAttribute ("version", protocolVersion);
+        reply.setAttribute ("job", directory.getFileName());
+        reply.setAttribute ("format", args[2]);
+        reply.setAttribute ("path", args[3]);
+        for (auto* description : found)
+            reply.addChildElement (description->createXml().release());
+        return reply.writeTo (directory.getChildFile ("result.xml")) ? 0 : resultWriteError;
+    };
+
+    if (args[2] == "VST3")
+    {
+        if (juce::SystemStats::getEnvironmentVariable (shellProbeVariable, {}) == "1")
+        {
+            // Probe process: write a large shell's class list, or report that it is not one.
+            const auto shell = vst3abi::listShell (juce::File (args[3]));
+            std::_Exit (shell.isEmpty() ? notAShell : writeReply (shell));
+        }
+
+        if (probeShell (args))
+        {
+            exitCode = 0;
+            return true;
+        }
+    }
+
     juce::AudioPluginFormatManager formats;
     juce::addDefaultFormatsToManager (formats);
     juce::OwnedArray<juce::PluginDescription> found;
@@ -217,15 +430,7 @@ bool runWorker (const juce::StringArray& args, int& exitCode)
         if (format->getName() == args[2])
         {
             format->findAllTypesForFile (found, args[3]);
-            juce::XmlElement reply ("COTO_PLUGIN_SCAN");
-            reply.setAttribute ("version", protocolVersion);
-            reply.setAttribute ("job", directory.getFileName());
-            reply.setAttribute ("format", args[2]);
-            reply.setAttribute ("path", args[3]);
-            for (auto* description : found)
-                reply.addChildElement (description->createXml().release());
-
-            exitCode = reply.writeTo (directory.getChildFile ("result.xml")) ? 0 : resultWriteError;
+            exitCode = writeReply (found);
             return true;
         }
 
@@ -249,7 +454,14 @@ Outcome scanModule (const juce::File& module, const juce::String& format,
     const auto prefix = (settings != juce::File() ? settings : job.file).getChildFile ("PluginScanWine");
     if (prefix.isSymbolicLink() || prefix.createDirectory().failed())
         return failure ("infrastructure", "The private Wine scan prefix is unavailable");
-    const auto wineModule = usesWine (module);
+    // A yabridge bridge must run in the prefix its plug-in is installed in (licences,
+    // registry, Roland Cloud's keys, Waves' data): yabridge finds it from the .dll path, so
+    // no WINEPREFIX is set. That prefix gets a temporary overlay: plug-ins can write while
+    // they start (some refuse to load otherwise) and every change is discarded, so a scan
+    // never touches it, even with FL Studio or COTOSTUDIO using it at the same time. The
+    // private prefix is kept for Windows modules with no installed prefix to run in.
+    const auto installedPrefix = installedWinePrefix (module);
+    const auto wineModule = usesWine (module) && installedPrefix == juce::File();
     const auto preparingPrefix = wineModule && ! prefix.getChildFile (".cotostudio-wine-initialised").existsAsFile();
 
     juce::StringArray args { "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-net",
@@ -271,8 +483,13 @@ Outcome scanModule (const juce::File& module, const juce::String& format,
     }
     addBind (args, "--bind", job.file);
     addBind (args, "--bind", prefix);
+    if (installedPrefix != juce::File())
+        args.addArray ({ "--overlay-src", installedPrefix.getFullPathName(),
+                         "--tmp-overlay", installedPrefix.getFullPathName(),
+                         "--unsetenv", "WINEPREFIX" });
+    else
+        args.addArray ({ "--setenv", "WINEPREFIX", prefix.getFullPathName() });
     args.addArray ({ "--setenv", "XDG_RUNTIME_DIR", runtime.getFullPathName(),
-                     "--setenv", "WINEPREFIX", prefix.getFullPathName(),
                      "--setenv", "COTO_SCAN_WINE", wineModule ? "1" : "0",
                      "--setenv", "TMPDIR", job.file.getFullPathName(),
                      "--setenv", "COTO_SCAN_JOB", job.file.getFileName(),
