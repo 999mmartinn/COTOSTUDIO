@@ -64,6 +64,10 @@ public:
     double getProgress (const juce::String& hash) const;
     /** Abandons transfers that went quiet (sender left) so they can be asked for again. */
     void dropStalledDownloads (juce::uint32 maxSilenceMs);
+
+    /** Counts every download as active now. For when this PC's window was busy (chunks
+        wait in the message queue meanwhile): that silence isn't a stalled sender. */
+    void keepDownloadsAlive();
     void cancelDownloadsFrom (int sourceTag);
 
     /** Called on the message thread when a new asset becomes available. */

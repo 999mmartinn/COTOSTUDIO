@@ -2805,8 +2805,16 @@ void Session::checkAssets()
     if (edit == nullptr || (mode != Mode::hosting && mode != Mode::joined))
         return;
 
-    assets.dropStalledDownloads (15000);
     const auto now = juce::Time::getMillisecondCounter();
+
+    // Chunks are handled on the message thread. While it was busy (loading the song's
+    // plug-ins can take a while) they waited in its queue, and this check may run before
+    // them: a download that only looks silent must not be thrown away and started over.
+    if (lastAssetCheck != 0 && now - lastAssetCheck > 3000)
+        assets.keepDownloadsAlive();
+
+    lastAssetCheck = now;
+    assets.dropStalledDownloads (15000);
 
     for (auto& hash : song::getAssetHashes (*edit))
     {
@@ -2922,8 +2930,10 @@ void Session::handleAssetAdded (const juce::String& hash)
         assetWantedBy.erase (it);
     }
 
+    // Each compile can make the engine rebuild its playback, slow in big songs: when many
+    // files arrive one after another (joining a big song), compile at most once a second.
     if (compiler != nullptr)
-        compiler->compileNow();
+        compiler->compileSoon (1000);
 
     if (onRemoteChange)
         onRemoteChange();

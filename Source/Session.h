@@ -413,6 +413,7 @@ private:
     int tick = 0;
     std::map<juce::String, int> assetAskRound;   // host: whose turn it is to be asked for each missing file
     std::map<juce::String, juce::uint32> lastAssetRequest;
+    juce::uint32 lastAssetCheck = 0;   // when checkAssets last ran (to notice a busy window)
     std::map<juce::String, juce::Array<int>> assetWantedBy;   // host: links waiting for a file it doesn't have yet
 
     // People and chat

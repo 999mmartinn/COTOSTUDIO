@@ -31,6 +31,10 @@ public:
     /** Brings the generated clips up to date right away. */
     void compileNow();
 
+    /** Compiles soon, at most once per gapMs: for bursts that don't need an immediate
+        compile, such as many audio files arriving one after another while joining. */
+    void compileSoon (int gapMs);
+
     /** While held (a clip edge being dragged on this PC), changes don't recompile the song:
         each recompile can make the engine rebuild its playback, and doing that on every
         mouse move made dragging lag in big songs. Letting go compiles once. */

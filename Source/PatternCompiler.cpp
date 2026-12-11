@@ -75,6 +75,22 @@ void PatternCompiler::changed (const juce::ValueTree& v)
         startTimer (juce::jmax (1, (int) (minGapMs - sinceLast)));
 }
 
+void PatternCompiler::compileSoon (int gapMs)
+{
+    if (held)
+    {
+        heldChanges = true;
+        return;
+    }
+
+    const double sinceLast = juce::Time::getMillisecondCounterHiRes() - lastCompileMs;
+
+    if (sinceLast >= gapMs)
+        triggerAsyncUpdate();
+    else if (! isTimerRunning())
+        startTimer (juce::jmax (1, (int) (gapMs - sinceLast)));
+}
+
 void PatternCompiler::timerCallback()
 {
     stopTimer();

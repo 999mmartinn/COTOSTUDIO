@@ -599,6 +599,14 @@ void AssetStore::dropStalledDownloads (juce::uint32 maxSilenceMs)
         abandon (h);
 }
 
+void AssetStore::keepDownloadsAlive()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+
+    for (auto& [hash, d] : downloads)
+        d.lastActivity = now;
+}
+
 void AssetStore::cancelDownloadsFrom (int sourceTag)
 {
     juce::StringArray fromSource;
