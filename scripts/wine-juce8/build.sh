@@ -9,5 +9,5 @@ flags=(--target=x86_64-w64-windows-gnu -O2 -Wall -nostdlib -nostdinc -fno-builti
     -I/usr/include/wine/windows -I/usr/include/wine/msvcrt -isystem "$(clang -print-resource-dir)/include"
     -shared -fuse-ld=lld -Wl,--entry,DllMain)
 mkdir -p -- "$out"
-clang "${flags[@]}" -o "$out/dxgi.dll" "$src/dxgi.c" "$src/dxgi.def" "$lib/libkernel32.a" "$lib/libuser32.a" "$lib/libdxguid.a"
+clang "${flags[@]}" -o "$out/dxgi.dll" "$src/dxgi.c" "$src/dxgi.def" "$lib/libkernel32.a" "$lib/libuser32.a" "$lib/libdxguid.a" "$lib/libuuid.a"
 clang "${flags[@]}" -o "$out/dcomp.dll" "$src/dcomp.c" "$src/dcomp.def" "$lib/libkernel32.a"

@@ -345,6 +345,7 @@ private:
     int playCompilesBefore = 0, playResult = -1;
     int bigSongResult = -1;                          // 2.2 speed test (1 = passed)
     int playlistDrawResult = -1;                     // 2.6 playlist drawing speed (1 = done)
+    int playheadClockResult = -1;                    // 2.6 the playhead's clock (1 = even)
     juce::String bigFake;                            // 2.2: a damaged big transfer
     bool bigFakeAccepted = false, bigFakeChecking = false;
     juce::String secondHash;
@@ -1080,7 +1081,65 @@ private:
         auto f = [] (double v) { return juce::String (v, 1) + " ms"; };
         std::cout << "    whole song: " << f (out) << ", normal zoom scrolling: " << f (normal) << " (lower tracks: " << f (normalLow)
                   << "), zooming: " << f (zooming) << ", zoomed into audio: " << f (audioIn) << ", playhead strip: " << f (strip) << std::endl;
-        return worst < 2000.0;
+
+        // 2.6: the view following the playhead (Settings), at the normal zoom.
+        const auto saved = Playlist::follow;
+        bool followOk = true;
+        auto check = [&] (bool ok, const char* what) { if (! ok) { std::cout << "    follow: " << what << std::endl; followOk = false; } };
+        playlist.timeDrawingForTest (22.0f, { 0, 0 }, { 0, 0, 4, 4 }, 1);
+
+        Playlist::follow = Playlist::Follow::smooth;
+        check (playlist.followForTest (2.0) == 0, "smooth: the song's start should stay at the left");
+        const int a = playlist.followForTest (200.0), b = playlist.followForTest (210.0);
+        check (std::abs ((b - a) - 220) <= 1, "smooth: the view should move with the playhead");
+        check (4400 - a > 0 && 4400 - a < 1600, "smooth: the playhead should stay on screen");
+
+        Playlist::follow = Playlist::Follow::pages;
+        playlist.timeDrawingForTest (22.0f, { 0, 0 }, { 0, 0, 4, 4 }, 1);
+        check (playlist.followForTest (10.0) == 0, "pages: no move while the playhead is on screen");
+        check (playlist.followForTest (100.0) == 2200 - 24, "pages: a new page when it leaves the screen");
+
+        Playlist::follow = Playlist::Follow::off;
+        check (playlist.followForTest (300.0) == 2200 - 24, "off: the view should stay");
+        Playlist::follow = saved;
+
+        return worst < 2000.0 && followOk;
+    }
+
+    /** 2.6: the playhead's clock, fed like the engine feeds it (50 steps a second) and read
+        on every frame of a 60 Hz screen: it should move evenly, close to the real time. */
+    static bool runPlayheadClockTest()
+    {
+        Playlist::PlayheadClock clock;
+        double previous = -1.0, worstStep = 0.0, worstError = 0.0;
+        bool backwards = false;
+
+        for (int frame = 0; frame < 300; ++frame)
+        {
+            const double now = 100.0 + frame / 60.0 + (frame % 3) * 0.0007;   // (a little jitter)
+            const double truth = now - 100.0;
+            const double reported = std::floor (truth * 50.0) / 50.0;   // the engine's position: 20 ms steps
+            const double shown = clock.step (reported, now);
+
+            if (previous >= 0.0 && shown < previous)
+                backwards = true;
+
+            if (frame > 60)
+            {
+                worstStep = std::max (worstStep, std::abs ((shown - previous) - 1.0 / 60.0 - ((frame % 3) - ((frame - 1) % 3)) * 0.0007));
+                worstError = std::max (worstError, std::abs (shown - truth));
+            }
+
+            previous = shown;
+        }
+
+        const double afterJump = clock.step (42.0, 105.1);
+        const double afterLoop = clock.step (1.0, 105.12);
+
+        std::cout << "    steps off even by at most " << juce::String (worstStep * 1000.0, 2) << " ms (the engine's: 20 ms steps), "
+                  << "at most " << juce::String (worstError * 1000.0, 1) << " ms from the real time" << std::endl;
+
+        return ! backwards && worstStep < 0.002 && worstError < 0.03 && afterJump == 42.0 && afterLoop == 1.0;
     }
 
     bool runBigSongSpeedTest()
@@ -8585,6 +8644,11 @@ private:
             [this] { bigSongResult = runBigSongSpeedTest() ? 1 : 0; },
             [this] { return bigSongResult == 1; },
             120000 });
+
+        steps.push_back ({ "2.6 playhead: moves evenly on every frame, between the engine's 50 Hz positions",
+            [this] { playheadClockResult = runPlayheadClockTest() ? 1 : 0; },
+            [this] { return playheadClockResult == 1; },
+            5000 });
 
         steps.push_back ({ "2.6 speed: drawing a big song's playlist (1200 pattern clips, audio, automation with 400 points) - ms a frame zoomed out, scrolling, zooming, zoomed into audio, the playhead strip",
             [this] { playlistDrawResult = runPlaylistDrawTest() ? 1 : 0; },

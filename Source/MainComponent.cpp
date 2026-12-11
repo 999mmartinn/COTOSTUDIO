@@ -950,6 +950,7 @@ MainComponent::MainComponent (te::Engine& e)
     // Automatic backups (Settings): how often; old ones of never-saved songs go (in the background).
     backupMinutes = juce::jlimit (0, 10, prefs->getIntValue ("backupMinutes", 2));
     theme::setAnimations (prefs->getBoolValue ("animations", true));   // (Settings: the short fades of menus and buttons)
+    Playlist::follow = (Playlist::Follow) juce::jlimit (0, 2, prefs->getIntValue ("playlistFollow", (int) Playlist::Follow::smooth));
     if (! recovery::hasPending())
         juce::Thread::launch ([] { backups::pruneOldUnsaved(); });
 
@@ -3710,6 +3711,12 @@ void MainComponent::showSettingsMenu()
                   backupEvery);
 
     m.addItem (5, TRANS ("Animations (short fades in menus and buttons)"), true, theme::animationsOn());
+
+    juce::PopupMenu follow;
+    follow.addItem (60, TRANS ("Smooth (the view glides along, like FL Studio)"), true, Playlist::follow == Playlist::Follow::smooth);
+    follow.addItem (61, TRANS ("A page at a time"), true, Playlist::follow == Playlist::Follow::pages);
+    follow.addItem (62, TRANS ("Off (the view stays where it is)"), true, Playlist::follow == Playlist::Follow::off);
+    m.addSubMenu (TRANS ("Playlist follows the playhead"), follow);
     m.addSeparator();
     m.addItem (3, TRANS ("Show every message"));
     m.addItem (4, TRANS ("About COTOSTUDIO"));
@@ -3724,6 +3731,11 @@ void MainComponent::showSettingsMenu()
         {
             theme::setAnimations (! theme::animationsOn());
             settings()->setValue ("animations", theme::animationsOn());
+        }
+        else if (r >= 60 && r <= 62)
+        {
+            Playlist::follow = r == 60 ? Playlist::Follow::smooth : r == 61 ? Playlist::Follow::pages : Playlist::Follow::off;
+            settings()->setValue ("playlistFollow", (int) Playlist::follow);
         }
         else if (r == 20)  appdata::getRoot().startAsProcess();
         else if (r == 39)  showBackups();

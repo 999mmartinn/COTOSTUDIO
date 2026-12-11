@@ -75,6 +75,25 @@ public:
     std::function<void()> onPunchChanged;
     void setFullScreenState (bool isFullScreen);
 
+    /** How the view follows the playhead while the song plays (Settings, this PC only): not at
+        all, a page at a time, or smoothly (2.6: the view glides along under the playhead, like
+        FL's smooth scrolling; the mouse wheel glides too). */
+    enum class Follow { off = 0, pages = 1, smooth = 2 };
+    static inline Follow follow = Follow::smooth;
+
+    /** The playhead's own clock: runs on by itself between the engine's positions (which only
+        change 50 times a second, in steps) and is nudged towards them; it jumps when they jump. */
+    struct PlayheadClock
+    {
+        double seconds = 0.0, takenAt = 0.0;
+        bool running = false;
+        /** The playhead time to draw now (`now` and `reported` in seconds). */
+        double step (double reported, double now);
+    };
+
+    /** Developer (self-test): follows the playhead at `beat` as on a frame; the view's x. */
+    int followForTest (double beat);
+
     /** Developer (self-test): goes to a zoom and scroll position and draws `area` of the
         view (all of it if empty) as the screen would, `times` times. Returns the median
         time of one go, in ms (going there included: a zoom also lays the lanes out). */
@@ -123,6 +142,16 @@ private:
     static constexpr float minPixelsPerBeat = 1.0f;   // 4 pixels a bar in 4/4: 300 bars in 1200 pixels
     bool wasPlaying = false;
     int lastPlayheadX = -1;   // where the playhead was drawn (only its strip is repainted while playing)
+
+    // The playhead moves on every frame of the screen (not on the 30 Hz timer), from a clock
+    // that runs on its own and is nudged towards the engine's position: that one only changes
+    // 50 times a second, in steps, which made the playhead (and the view following it) jerk.
+    std::unique_ptr<juce::VBlankAttachment> frameSync;
+    void onFrame();
+    double shownPlayBeat = -1.0;     // the playhead drawn (smoothed), -1 when not playing
+    PlayheadClock clock;
+    double viewPaintMs = 0.0, lastFollowScroll = 0.0;   // (smooth follow: how long drawing the view takes, when it last moved)
+    void followPlayhead (double beat);
 
     // Rows, top to bottom: tracks, and a header row above each group of tracks (a folded
     // group shows only its header, with a small picture of its clips).

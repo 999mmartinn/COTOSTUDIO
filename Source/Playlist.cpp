@@ -243,8 +243,71 @@ public:
                       previous.getY() != area.getY() || previous.getHeight() != area.getHeight());
     }
 
+    /** In smooth mode a mouse wheel's notches glide instead of jumping (trackpads already
+        scroll smoothly and are left alone). Same distances and directions as JUCE's own. */
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const bool canX = canScrollHorizontally(), canY = canScrollVertically();
+
+        if (Playlist::follow != Playlist::Follow::smooth || w.isSmooth || w.isInertial || ! (canX || canY))
+        {
+            gliding = false;
+            juce::Viewport::mouseWheelMove (e, w);
+            return;
+        }
+
+        auto step = [] (float d)
+        {
+            if (d == 0.0f)
+                return 0.0f;
+            d *= 14.0f * 16.0f;
+            return d < 0.0f ? juce::jmin (d, -1.0f) : juce::jmax (d, 1.0f);
+        };
+
+        const float dx = step (w.deltaX), dy = step (w.deltaY);
+
+        if (! gliding)
+            glideTarget = glidePos = getViewPosition().toFloat();
+
+        if (dx != 0.0f && dy != 0.0f && canX && canY)                    glideTarget -= { dx, dy };
+        else if (canX && (dx != 0.0f || e.mods.isShiftDown() || ! canY)) glideTarget.x -= dx != 0.0f ? dx : dy;
+        else if (canY && dy != 0.0f)                                      glideTarget.y -= dy;
+        else return;
+
+        if (auto* content = getViewedComponent())
+            glideTarget = { juce::jlimit (0.0f, (float) juce::jmax (0, content->getWidth() - getViewWidth()), glideTarget.x),
+                            juce::jlimit (0.0f, (float) juce::jmax (0, content->getHeight() - getViewHeight()), glideTarget.y) };
+
+        gliding = true;
+    }
+
+    /** One frame of a wheel glide: a third of the way there each frame (about 0.1 s in all). */
+    void stepGlide()
+    {
+        if (! gliding)
+            return;
+
+        if (getViewPosition() != glidePos.roundToInt())   // moved meanwhile (scroll bar, the playhead): let it be
+        {
+            gliding = false;
+            return;
+        }
+
+        glidePos += (glideTarget - glidePos) * 0.35f;
+
+        if (glidePos.getDistanceFrom (glideTarget) < 0.5f)
+        {
+            glidePos = glideTarget;
+            gliding = false;
+        }
+
+        setViewPosition (glidePos.roundToInt());
+    }
+
 private:
     juce::Rectangle<int> lastArea;
+    juce::Point<float> glidePos, glideTarget;
+    bool gliding = false;
 };
 
 /** What Ctrl+C / Ctrl+X in the playlist kept: copies of the clips and where the group started. */
@@ -1006,6 +1069,13 @@ public:
         auto visible = g.getClipBounds();
         const auto audible = getAudibleLanes (*edit);
 
+        // How long drawing most of the view takes (the smooth follow scrolls no more often than that allows).
+        struct Timing
+        {
+            double* average; double start = juce::Time::getMillisecondCounterHiRes();
+            ~Timing() { if (average != nullptr) *average += (juce::Time::getMillisecondCounterHiRes() - start - *average) * 0.3; }
+        } timing { visible.getWidth() * 2 > owner.viewport->getViewWidth() ? &owner.viewPaintMs : nullptr };
+
         // Only the rows on screen (there are 200 tracks).
         const int firstRow = juce::jmax (0, visible.getY() / laneHeight);
         const int lastRow = juce::jmin ((int) owner.rows.size() - 1, visible.getBottom() / laneHeight);
@@ -1272,7 +1342,7 @@ public:
         g.setColour (theme::colours::green.withAlpha (0.55f));
         g.drawVerticalLine ((int) xForBeat (state.songStartBeat), 0.0f, (float) getHeight());
 
-        const double playBeat = state.getSongPlayheadBeat();
+        const double playBeat = owner.shownPlayBeat;
 
         if (playBeat >= 0.0)
         {
@@ -2771,7 +2841,7 @@ public:
 
         paintMarkers (g);
 
-        const double playBeat = state.getSongPlayheadBeat();
+        const double playBeat = owner.shownPlayBeat;
 
         if (playBeat >= 0.0)
         {
@@ -4240,6 +4310,7 @@ Playlist::Playlist (EditorState& s) : state (s)
     setSliceTool (false);
 
     startTimerHz (30);
+    frameSync = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
 }
 
 void Playlist::setSliceTool (bool shouldSlice)
@@ -5116,38 +5187,118 @@ void Playlist::timerCallback()
             header->repaint();
         }
     }
+}
 
+double Playlist::PlayheadClock::step (double reported, double now)
+{
+    const double predicted = seconds + (now - takenAt);
+
+    // A jump (a click on the ruler, a loop going round, a stall): take the engine's position.
+    if (! running || std::abs (reported - predicted) > 0.12)
+        seconds = reported;
+    else   // else run on, a little towards the engine's position each frame (never backwards)
+        seconds = juce::jmax (seconds, predicted + (reported - predicted) * 0.08);
+
+    running = true;
+    takenAt = now;
+    return seconds;
+}
+
+int Playlist::followForTest (double beat)
+{
+    lastFollowScroll = 0.0;
+    followPlayhead (beat);
+    return viewport->getViewPositionX();
+}
+
+void Playlist::followPlayhead (double beat)
+{
+    // Not while the user works in the playlist (dragging a clip, the scroll bar, drawing).
+    if (follow == Follow::off || isMouseButtonDown (true))
+        return;
+
+    // Each move of the view draws all of it again: in a big song that can take longer than a
+    // frame. Then the view moves less often (the playhead still moves every frame), so that
+    // drawing never takes more than about half of the app's time.
+    const double now = juce::Time::getMillisecondCounterHiRes();
+
+    if (follow == Follow::smooth && now - lastFollowScroll < juce::jmin (100.0, viewPaintMs * 2.0))
+        return;
+
+    const auto x = (float) (beat * pixelsPerBeat);
+    const int viewWidth = viewport->getViewWidth(), scroll = viewport->getViewPositionX();
+    const int maxScroll = juce::jmax (0, lanes->getWidth() - viewWidth);
+    int target = scroll;
+
+    if (follow == Follow::pages)
+    {
+        if (x < (float) scroll || x > (float) (scroll + viewWidth - 24))
+            target = juce::roundToInt (x) - 24;
+    }
+    else
+    {
+        target = juce::roundToInt (x - (float) viewWidth * 0.4f);   // the playhead stays at 40 % of the view
+    }
+
+    target = juce::jlimit (0, maxScroll, target);
+
+    if (target != scroll)
+    {
+        lastFollowScroll = now;
+        viewport->setViewPosition (target, viewport->getViewPositionY());
+    }
+}
+
+void Playlist::onFrame()
+{
+    viewport->stepGlide();
+
+    auto* edit = state.getEdit();
     const bool playing = edit != nullptr && edit->getTransport().isPlaying() && state.session.isSongMode();
 
     if (playing != wasPlaying)
     {
         wasPlaying = playing;
+        clock.running = false;
+        shownPlayBeat = -1.0;
         lanes->repaint (viewport->getViewArea());
         ruler->repaint();
         lastPlayheadX = -1;
     }
-    else if (playing)
+
+    if (! playing)
+        return;
+
+    auto& transport = edit->getTransport();
+    double reported = transport.getPosition().inSeconds();
+
+    if (auto* context = transport.getCurrentPlaybackContext())
+        reported = context->getPosition().inSeconds();   // straight from the engine (between the 50 Hz updates)
+
+    const double seconds = clock.step (reported, juce::Time::getMillisecondCounterHiRes() * 0.001);
+    shownPlayBeat = juce::jmax (0.0, edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats());
+    followPlayhead (shownPlayBeat);
+
+    // Only the strips where the playhead was and is now: repainting the whole view every
+    // frame (all its clips and waveforms) made big songs lag, the more so zoomed in. (When
+    // the view itself moves, it is all drawn again anyway.)
+    const auto exact = (float) (shownPlayBeat * pixelsPerBeat);
+    const int x = juce::roundToInt (exact * 4.0f);   // in quarter pixels: the playhead is drawn between pixels
+
+    if (x != lastPlayheadX)
     {
-        // Only the strips where the playhead was and is now: repainting the whole view every
-        // frame (all its clips and waveforms) made big songs lag, the more so zoomed in.
-        const double beat = state.getSongPlayheadBeat();
-        const int x = beat >= 0.0 ? juce::roundToInt (beat * pixelsPerBeat) : -1;
+        const auto view = viewport->getViewArea();
+        const int scroll = viewport->getViewPositionX();
 
-        if (x != lastPlayheadX)
-        {
-            const auto view = viewport->getViewArea();
+        for (int quarter : { lastPlayheadX, x })
+            if (quarter >= 0)
+            {
+                const int px = quarter / 4;
+                lanes->repaint (px - 3, view.getY(), 7, view.getHeight());
+                ruler->repaint (px - scroll - 6, 0, 13, ruler->getHeight());
+            }
 
-            for (int px : { lastPlayheadX, x })
-                if (px >= 0)
-                    lanes->repaint (px - 3, view.getY(), 6, view.getHeight());
-
-            const int scroll = viewport->getViewPositionX();
-
-            for (int px : { lastPlayheadX, x })
-                if (px >= 0)
-                    ruler->repaint (px - scroll - 6, 0, 12, ruler->getHeight());
-
-            lastPlayheadX = x;
-        }
+        lastPlayheadX = x;
     }
+
 }
