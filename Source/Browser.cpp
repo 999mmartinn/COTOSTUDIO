@@ -316,6 +316,15 @@ public:
     {
         theme::drawHeading (g, getLocalBounds().removeFromTop (headingHeight).reduced (10, 0),
                             TRANS ("Audio in the song") + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (assets.size()));
+        if (assets.isEmpty() && list.getHeight() > 100)
+        {
+            auto area = list.getBounds().reduced (12).withTrimmedTop (16);
+            theme::drawIcon (g, theme::Icon::wave, area.removeFromTop (24).toFloat(), theme::colours::accent);
+            g.setFont (theme::type::body());
+            g.setColour (theme::colours::muted);
+            g.drawFittedText (TRANS ("Add audio files (WAV, MP3, FLAC...) to the song"),
+                              area.removeFromTop (52), juce::Justification::centred, 3);
+        }
     }
 
     static constexpr int headingHeight = 26;
