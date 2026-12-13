@@ -777,7 +777,7 @@ Browser::Browser (EditorState& s) : state (s)
 
     collapseButton.setTooltip (TRANS ("Hide the browser (F8 shows it again)"));
     collapseButton.setButtonText ({});
-    theme::setIcon (collapseButton, theme::Icon::chevronLeft);
+    lookAndFeelChanged();
     theme::setStyle (collapseButton, "flat");
     collapseButton.onClick = [this] { if (onCollapse) onCollapse(); };
     addAndMakeVisible (collapseButton);
@@ -855,6 +855,11 @@ void Browser::paint (juce::Graphics& g)
 void Browser::paintOverChildren (juce::Graphics& g)
 {
     theme::framePanel (g, getLocalBounds());
+}
+
+void Browser::lookAndFeelChanged()
+{
+    theme::setIcon (collapseButton, theme::isBoreal() || theme::isCabaret() ? theme::Icon::chevronRight : theme::Icon::chevronLeft);
 }
 
 void Browser::resized()

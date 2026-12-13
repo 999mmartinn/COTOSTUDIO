@@ -59,6 +59,7 @@ public:
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    void lookAndFeelChanged() override;
     void mouseDown (const juce::MouseEvent&) override;
 
     static constexpr int defaultWidth = 280, headerHeight = 42;

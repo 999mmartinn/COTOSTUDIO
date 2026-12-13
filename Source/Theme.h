@@ -6,15 +6,21 @@
 namespace theme
 {
     //==============================================================================
-    enum class Skin { nocturno, studio, orbita };
+    enum class Skin { nocturno, studio, orbita, boreal, cabaret, vector };
     struct Choice { Skin skin; const char* id; const char* name; };
     inline constexpr Choice choices[] {
         { Skin::nocturno, "nocturno", "Nocturno" },
         { Skin::studio, "studio", "Nocturno Studio" },
-        { Skin::orbita, "orbita", "\xc3\x93rbita" }
+        { Skin::orbita, "orbita", "\xc3\x93rbita" },
+        { Skin::boreal, "boreal", "Boreal" },
+        { Skin::cabaret, "cabaret", "Cabaret" },
+        { Skin::vector, "vector", "Vector" }
     };
     Skin currentSkin();
     inline bool isOrbita() { return currentSkin() == Skin::orbita; }
+    inline bool isBoreal() { return currentSkin() == Skin::boreal; }
+    inline bool isCabaret() { return currentSkin() == Skin::cabaret; }
+    inline bool isVector() { return currentSkin() == Skin::vector; }
     void applySkin (const juce::String& id);
 
     struct Palette
@@ -159,7 +165,7 @@ namespace theme
     //==============================================================================
     // Panels are rounded cards (like the design): fillPanel in paint(), framePanel in
     // paintOverChildren() so the corners and border stay clean over scrolling content.
-    inline float panelRadius() { return isOrbita() ? studio::medium : studio::card; }
+    inline float panelRadius() { return isVector() ? 1.0f : isBoreal() ? 14.0f : isOrbita() ? studio::medium : studio::card; }
     void fillPanel (juce::Graphics&, juce::Rectangle<int> area, juce::Colour fill = colours::panel);
     void framePanel (juce::Graphics&, juce::Rectangle<int> area);
     /** A panel's title row text: bold title, then a muted note. Returns what's left of the row. */

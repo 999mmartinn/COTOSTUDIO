@@ -1,3 +1,4 @@
+#include "ThemePalettes.h"
 #include "Recovery.h"
 #if JUCE_LINUX
  #include "PluginScanner.h"
@@ -356,7 +357,14 @@ public:
         g.setColour (owner.floaters[(int) panel].get() == this && isFrontmost() ? theme::colours::wellAlt.brighter (0.08f)
                                                                                   : theme::colours::wellAlt);
         g.fillRect (title);
-        if (theme::isOrbita())
+        if (theme::isCabaret())
+        {
+            g.setColour (theme::colours::accent);
+            g.setFont (theme::ui (13, theme::Weight::bold).withExtraKerningFactor (0.12f));
+            g.drawText (owner.panelName (panel).toUpperCase(), title.reduced (72, 0), juce::Justification::centred, true);
+            return;
+        }
+        if (theme::isOrbita() || theme::isVector() || theme::isBoreal())
         {
             g.setColour (theme::colours::accent);
             g.fillRect (title.removeFromLeft (4));
@@ -496,7 +504,24 @@ public:
     {
         auto r = getLocalBounds().toFloat();
 
-        if (theme::isOrbita())
+        if (theme::isBoreal() || theme::isCabaret() || theme::isVector())
+        {
+            g.setColour (theme::colours::accent);
+            auto mark = r.removeFromLeft (23).withSizeKeepingCentre (20, 20);
+            const auto centre = mark.getCentre();
+            if (theme::isBoreal())
+                for (int i = 0; i < 6; ++i)
+                    g.drawLine ({ centre, centre.getPointOnCircumference (10, i * juce::MathConstants<float>::pi / 3) }, 2);
+            else if (theme::isVector())
+                for (int i = 0; i < 3; ++i)
+                    g.drawLine (mark.getX() + i * 6, mark.getBottom(), mark.getX() + i * 6 + 7, mark.getY(), 3);
+            else
+                for (int i = -3; i <= 3; ++i)
+                    g.drawLine ({ mark.getBottomLeft().translated (10, 0), centre.getPointOnCircumference (10, i * 0.45f) }, 1.5f);
+            g.setFont (theme::isVector() ? theme::mono (13, true) : theme::ui (14, theme::Weight::bold));
+            g.drawFittedText ("COTOSTUDIO", r.toNearestInt().withTrimmedLeft (4), juce::Justification::centredLeft, 1);
+        }
+        else if (theme::isOrbita())
         {
             const auto centre = r.removeFromLeft (26).getCentre();
             for (int i = 0; i < 3; ++i)
@@ -3802,7 +3827,14 @@ void MainComponent::showSettingsMenu()
         const bool selected = choice.skin == theme::currentSkin();
         if (selected)
             activeName = juce::String::fromUTF8 (choice.name);
-        themes.addItem (themeId++, juce::String::fromUTF8 (choice.name), true, selected);
+        const auto swatch = theme::paletteFor (choice.skin);
+        juce::Image icon (juce::Image::ARGB, 32, 32, true);
+        juce::Graphics preview (icon);
+        preview.setColour (swatch.accent);
+        preview.fillRoundedRectangle (2, 2, 28, 28, 7);
+        preview.setColour (choice.skin == theme::Skin::nocturno ? swatch.panel : swatch.lcdText);
+        preview.fillRoundedRectangle (6, 16, 20, 10, 3);
+        themes.addItem (themeId++, juce::String::fromUTF8 (choice.name), true, selected, icon);
     }
     m.addSubMenu (TRANS ("Theme") + "  /  " + activeName, themes);
 
@@ -4005,6 +4037,25 @@ void MainComponent::paint (juce::Graphics& g)
         }
     }
 
+    if (theme::isBoreal())
+    {
+        g.setGradientFill (juce::ColourGradient (theme::colours::accent, 0, 0, theme::colours::sky,
+                                                 bar.getWidth(), 0, false));
+        g.fillRect (bar.withTop (bar.getBottom() - 2));
+    }
+    else if (theme::isCabaret())
+    {
+        g.setColour (theme::colours::accent);
+        for (int dy : { 1, 4 })
+            g.fillRect (0, topBarHeight - dy, getWidth(), 1);
+    }
+    else if (theme::isVector())
+    {
+        g.setColour (theme::colours::accent);
+        for (int x = 0; x < getWidth(); x += 16)
+            g.fillRect (x, topBarHeight - 3, 5, 2);
+    }
+
     // Separators between groups in the top bar
     g.setColour (theme::colours::line);
 
@@ -4104,32 +4155,43 @@ void MainComponent::resized()
         place (lengthBox, x.length, 8);
     };
 
-    if (theme::isOrbita())
-        placePattern();
-
-    place (patModeButton, 50, 0);
-    place (songModeButton, x.song, 10);
-    place (playButton, 48, 4);
-    place (recordButton, 36, 4);
-    clickButton.getProperties().set ("iconOnly", x.click < 60);
-    place (clickButton, x.click, 10);
-
-    lcd.setCompact (x.lcd < LcdDisplay::preferredWidth);
-    lcd.setBounds (bar.removeFromLeft (x.lcd).withSizeKeepingCentre (x.lcd, 44));
-    tempoSlider.setBounds (lcd.getTempoArea() + lcd.getPosition());
+    auto placeTransport = [&]
     {
-        auto side = lcd.getSideArea() + lcd.getPosition();
-        timeSigButton.setBounds (side.removeFromTop (side.getHeight() / 2).withTrimmedBottom (1));
-        tapButton.setBounds (side.withTrimmedTop (1));
-    }
-    bar.removeFromLeft (10);
+        place (patModeButton, 50, 0);
+        place (songModeButton, x.song, 10);
+        place (playButton, 48, 4);
+        place (recordButton, 36, 4);
+        clickButton.getProperties().set ("iconOnly", x.click < 60);
+        place (clickButton, x.click, 10);
+    };
+    auto placeCounter = [&]
+    {
+        lcd.setCompact (x.lcd < LcdDisplay::preferredWidth);
+        lcd.setBounds (bar.removeFromLeft (x.lcd).withSizeKeepingCentre (x.lcd, 44));
+        tempoSlider.setBounds (lcd.getTempoArea() + lcd.getPosition());
+        {
+            auto side = lcd.getSideArea() + lcd.getPosition();
+            timeSigButton.setBounds (side.removeFromTop (side.getHeight() / 2).withTrimmedBottom (1));
+            tapButton.setBounds (side.withTrimmedTop (1));
+        }
+        bar.removeFromLeft (10);
+    };
+    auto placeViews = [&]
+    {
+        place (playlistWindowButton, 28, 2);
+        place (rackWindowButton, 28, 2);
+        place (pianoWindowButton, 28, 2);
+        place (mixerWindowButton, 28, 8);
+    };
 
-    if (! theme::isOrbita())
-        placePattern();
-    place (playlistWindowButton, 28, 2);
-    place (rackWindowButton, 28, 2);
-    place (pianoWindowButton, 28, 2);
-    place (mixerWindowButton, 28, 8);
+    switch (theme::currentSkin())
+    {
+        case theme::Skin::orbita:  placePattern();   placeTransport(); placeCounter();   placeViews(); break;
+        case theme::Skin::boreal:  placeCounter();   placeTransport(); placeViews();     placePattern(); break;
+        case theme::Skin::cabaret: placeViews();     placePattern();   placeTransport(); placeCounter(); break;
+        case theme::Skin::vector:  placeTransport(); placeViews();     placePattern();   placeCounter(); break;
+        default:                   placeTransport(); placeCounter();   placePattern();   placeViews(); break;
+    }
 
     // From the right: settings, undo/redo, session, focus, share.
     placeRight (settingsButton, 32, 4);
@@ -4156,7 +4218,7 @@ void MainComponent::resized()
 
     if (soundsVisible)
     {
-        if (theme::isOrbita())
+        if (theme::isOrbita() || theme::isCabaret())
         {
             sounds.setBounds (r.removeFromRight (SoundBrowser::defaultWidth));
             r.removeFromRight (8);
@@ -4171,12 +4233,18 @@ void MainComponent::resized()
     browser.setVisible (browserVisible);
     showBrowserButton.setVisible (! browserVisible);
 
+    const bool browserOnRight = theme::isBoreal() || theme::isCabaret();
+    const int browserWidth = browserVisible ? Browser::defaultWidth : 20;
+    auto browserArea = browserOnRight ? r.removeFromRight (browserWidth) : r.removeFromLeft (browserWidth);
     if (browserVisible)
-        browser.setBounds (r.removeFromLeft (Browser::defaultWidth));
+        browser.setBounds (browserArea);
     else
-        showBrowserButton.setBounds (r.removeFromLeft (20));
-
-    r.removeFromLeft (8);
+    {
+        theme::setIcon (showBrowserButton, browserOnRight ? theme::Icon::chevronLeft : theme::Icon::chevronRight);
+        showBrowserButton.setBounds (browserArea);
+    }
+    if (browserOnRight) r.removeFromRight (8);
+    else                r.removeFromLeft (8);
 
     // Playlist, rack and the piano roll / mixer / automation tabs - or one of them
     // filling the space (full screen), or the rack's note while it has its own window.

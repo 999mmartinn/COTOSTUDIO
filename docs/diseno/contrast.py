@@ -1,4 +1,4 @@
-"""Check common Nocturno and Orbita text and control pairs from the repository root."""
+"""Check common theme text and control pairs from the repository root."""
 import pathlib
 import re
 
@@ -24,14 +24,18 @@ pairs += [(fg, 'lcd', 4.5) for fg in ('lcdText', 'lcdMuted')]
 pairs += [('accentText', bg, 4.5) for bg in ('accent', 'green', 'red')]
 pairs += [('accent', bg, 3) for bg in ('panel', 'button', 'menu')]
 base = palette.copy()
-source = pathlib.Path("Source/Theme.cpp").read_text()
-orbita = dict(re.findall(r"next\.(\w+)\s+= juce::Colour \(0xff([0-9a-f]{6})", source))
-assert {"accent", "panel", "text", "lcd"} <= orbita.keys()
-for name, alias in re.findall(r"next\.(\w+)\s+= next\.(\w+);", source):
-    orbita[name] = orbita[alias] if alias in orbita else base[alias]
+source = pathlib.Path("Source/ThemePalettes.h").read_text()
+palettes = {"Nocturno / Nocturno Studio": base}
+for skin, body in re.findall(r"if \(skin == Skin::(\w+)\)\n    \{\n(.*?)\n    \}", source, re.S):
+    palette = base.copy()
+    for name, value, alias in re.findall(r"next\.(\w+)\s+= (?:juce::Colour \(0xff([0-9a-f]{6})\)|next\.(\w+));", body):
+        palette[name] = value or palette[alias]
+    assert palette['accent'] != base['accent']
+    palettes[skin] = palette
+assert len(palettes) == 5
 
 failed = []
-for skin, palette in (("Nocturno / Nocturno Studio", base), ("Órbita", {**base, **orbita})):
+for skin, palette in palettes.items():
     for fg, bg, minimum in pairs:
         contrast = ratio(fg, bg)
         print(f'{skin}  {fg} / {bg} = {contrast:.2f}')

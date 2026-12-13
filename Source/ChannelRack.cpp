@@ -10,6 +10,108 @@
 static const juce::Colour& stepOff = theme::colours::stepOff, &stepOffAlt = theme::colours::stepOffAlt;
 
 
+namespace
+{
+void drawPad (juce::Graphics& g, juce::Rectangle<float> r, int step, juce::Colour ink, bool on, bool playing)
+{
+    using namespace theme::colours;
+    const auto centre = r.getCentre();
+    const float diameter = juce::jmin (r.getWidth(), r.getHeight()) - 2;
+    const auto base = step % 8 < 4 ? theme::colours::stepOff : theme::colours::stepOffAlt;
+    if (theme::isBoreal())
+    {
+        const auto disc = r.withSizeKeepingCentre (diameter, diameter);
+        g.setColour (playing ? text : base);
+        g.fillEllipse (disc);
+        g.setGradientFill (juce::ColourGradient (on ? ink.brighter (0.25f) : button, centre.x, disc.getY(),
+                                                 on ? ink : well, centre.x, disc.getBottom(), false));
+        g.fillEllipse (disc.reduced (2));
+        g.setColour (on ? bg : muted.withAlpha (0.5f));
+        const float dot = on ? 6.0f : 2.0f;
+        g.fillEllipse (disc.withSizeKeepingCentre (dot, dot));
+    }
+    else if (theme::isCabaret())
+    {
+        auto jewel = r.reduced (1, 2);
+        g.setColour (on ? ink : base);
+        g.fillRoundedRectangle (jewel, 5);
+        g.setColour (playing ? text : on ? accent : lcdText.withAlpha (0.22f));
+        g.drawRoundedRectangle (jewel.reduced (1), 4, playing ? 2 : 1);
+        const float size = on ? 5.0f : 2.5f;
+        juce::Path diamond;
+        diamond.addPolygon (centre, 4, size);
+        g.setColour (on ? bg : accent.withAlpha (0.65f));
+        g.fillPath (diamond);
+    }
+    else
+    {
+        const auto pad = r.reduced (0, 2);
+        g.setColour (on ? ink : base);
+        g.fillRect (pad);
+        g.setColour (on ? bg : dim.withAlpha (0.55f));
+        g.fillRect (pad.reduced (2).withHeight (on ? 4.0f : 1.0f));
+        if (on && pad.getWidth() > 14)
+            for (int i = 0; i < 3; ++i)
+                g.fillRect (pad.getX() + 3 + i * 4, pad.getBottom() - 7, 2.0f, 4.0f);
+        if (playing)
+        {
+            g.setColour (accent);
+            g.drawRect (r, 2);
+        }
+    }
+}
+
+// Printed details stay below the hit targets and adapt to the unused rack height.
+void drawSignature (juce::Graphics& g, juce::Rectangle<float> area, int steps)
+{
+    using namespace theme::colours;
+    const auto mid = area.getCentre();
+    g.setFont (theme::mono (14, true).withExtraKerningFactor (0.16f));
+    g.setColour (accent);
+    if (theme::isBoreal())
+    {
+        g.drawText ("BOREAL", area.removeFromLeft (108), juce::Justification::centredLeft);
+        for (int i = 0; i < 9; ++i)
+        {
+            juce::Path wave;
+            const float h = area.getHeight() * 0.06f * (i - 4);
+            wave.startNewSubPath (area.getX(), mid.y + h * 0.28f);
+            wave.cubicTo (area.getX() + area.getWidth() * 0.35f, mid.y + h * 3.2f,
+                          area.getRight() - area.getWidth() * 0.34f, mid.y - h * 3.2f,
+                          area.getRight(), mid.y - h * 0.28f);
+            g.setColour (accent.interpolatedWith (sky, i / 8.0f).withAlpha (0.78f));
+            g.strokePath (wave, juce::PathStrokeType (1.25f));
+        }
+    }
+    else if (theme::isCabaret())
+    {
+        g.setFont (theme::ui (15, theme::Weight::bold).withExtraKerningFactor (0.28f));
+        g.drawText ("CABARET", area, juce::Justification::centred);
+        for (float dir : { -1.0f, 1.0f })
+            for (int i = -2; i <= 2; ++i)
+            {
+                const float end = area.getWidth() / 2 - std::abs (i) * 24;
+                g.setColour (i == 0 ? accent : lcdText.withAlpha (0.66f));
+                g.drawLine (mid.x + dir * 65, mid.y + i * 2, mid.x + dir * end, mid.y + i * 6, 1);
+                juce::Path gem;
+                gem.addPolygon ({ mid.x + dir * end, mid.y + i * 6 }, 4, 3);
+                g.fillPath (gem);
+            }
+    }
+    else
+    {
+        g.drawText ("VECTOR  /  " + juce::String (steps).paddedLeft ('0', 2), area.removeFromLeft (160),
+                    juce::Justification::centredLeft);
+        for (int i = 0; i < steps && i < 128; ++i)
+        {
+            const float pitch = area.getWidth() / juce::jmin (128, steps);
+            g.setColour (i % 4 == 0 ? accent : line);
+            g.fillRect (area.getX() + pitch * i, mid.y - 7, juce::jmax (1.0f, pitch - 3), 14.0f);
+        }
+    }
+}
+}
+
 //==============================================================================
 class ChannelRack::Row  : public juce::Component
 {
@@ -241,6 +343,11 @@ public:
         {
             auto r = stepBounds (s, numSteps).reduced (1.5f, 0.0f);
             const bool on = song::hasStep (pattern, channelID, s);
+            if ((theme::isBoreal() || theme::isCabaret() || theme::isVector()) && r.getWidth() >= 10)
+            {
+                drawPad (g, r, s, colour, on, s == playhead);
+                continue;
+            }
             if (theme::isOrbita() && r.getWidth() > 5)
             {
                 // Dark sockets, recessed active keys and a pilot light that also works in greyscale.
@@ -503,7 +610,7 @@ void ChannelRack::paint (juce::Graphics& g)
     if (pattern.isValid())
     {
         const int bars = song::getBars (pattern);
-        if (theme::isOrbita() && ! rows.isEmpty())
+        if (theme::currentSkin() != theme::Skin::studio && theme::currentSkin() != theme::Skin::nocturno && ! rows.isEmpty())
         {
             // Fixed scale under the last row, only when there is room in the rack.
             using namespace theme::colours;
@@ -523,7 +630,12 @@ void ChannelRack::paint (juce::Graphics& g)
                     if (pitch >= 26 || i % 4 == 0)
                         g.drawText (juce::String (i + 1).paddedLeft ('0', 2), x - 12, y + 6, 24, 14, juce::Justification::centred);
                 }
-                if (space >= 66 && getWidth() > 420)
+                if (! theme::isOrbita() && space >= 66 && getWidth() > 420)
+                {
+                    const float height = juce::jmin (76.0f, (float) space - 24);
+                    drawSignature (g, { 22.0f, (float) viewport.getBottom() - height, (float) getWidth() - 44, height }, steps);
+                }
+                else if (space >= 66 && getWidth() > 420)
                 {
                     const int baseline = viewport.getBottom() - 23;
                     g.setFont (theme::mono (15, true).withExtraKerningFactor (0.17f));

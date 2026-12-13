@@ -580,7 +580,7 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
 
     collapseButton.setTooltip (TRANS ("Hide your sounds (Alt+F8 shows them again)"));
     collapseButton.setButtonText ({});
-    theme::setIcon (collapseButton, theme::Icon::chevronLeft);
+    lookAndFeelChanged();
     collapseButton.onClick = [this] { if (onCollapse) onCollapse(); };
     addAndMakeVisible (collapseButton);
 
@@ -1176,6 +1176,11 @@ void SoundBrowser::paintOverChildren (juce::Graphics& g)
     theme::drawIcon (g, theme::Icon::search, juce::Rectangle<float> ((float) sb.getX() + 9.0f, (float) sb.getCentreY() - 6.5f, 13.0f, 13.0f),
                      theme::colours::muted);
     theme::framePanel (g, getLocalBounds());
+}
+
+void SoundBrowser::lookAndFeelChanged()
+{
+    theme::setIcon (collapseButton, theme::isOrbita() || theme::isCabaret() ? theme::Icon::chevronRight : theme::Icon::chevronLeft);
 }
 
 void SoundBrowser::resized()
