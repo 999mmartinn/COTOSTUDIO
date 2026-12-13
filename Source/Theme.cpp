@@ -43,6 +43,85 @@ static juce::Image loadImage (const char* originalName)
 }
 
 //==============================================================================
+float pixel (juce::Graphics& g)
+{
+    return 1.0f / g.getInternalContext().getPhysicalPixelScaleFactor();
+}
+
+void topLight (juce::Graphics& g, juce::Rectangle<float> r, float radius, Elevation level)
+{
+    if (level == Elevation::flat || r.getWidth() <= 2 * radius)
+        return;
+
+    const float px = pixel (g);
+    const auto snap = [px] (float x) { return std::round (x / px) * px; };
+    g.setColour (colours::text.withAlpha (level == Elevation::floating ? 0.23f : 0.14f));
+    g.fillRect (snap (r.getX() + radius), snap (r.getY()), snap (r.getWidth() - 2 * radius), px);
+}
+
+// Only the static material is cached. Tint and interaction states stay live.
+// Bound the cache during resizing and release JUCE images before shutdown.
+struct Materials final : juce::DeletedAtShutdown
+{
+    using Key = std::tuple<int, int, int, int, int>;
+    std::map<Key, juce::Image> images;
+    size_t pixels = 0;
+    inline static Materials* instance = nullptr;
+    ~Materials() override { instance = nullptr; }
+};
+
+template <typename Paint>
+static void material (juce::Graphics& g, juce::Rectangle<float> r, int kind, float radius, Paint paint)
+{
+    const float scale = 1.0f / pixel (g);
+    const int w = juce::roundToInt (r.getWidth() * scale), h = juce::roundToInt (r.getHeight() * scale);
+    if (w <= 0 || h <= 0)
+        return;
+
+    if (Materials::instance == nullptr)
+        Materials::instance = new Materials();
+    auto& cache = *Materials::instance;
+    const Materials::Key key { kind, w, h, juce::roundToInt (radius * scale), juce::roundToInt (scale * 1000) };
+    if (cache.images.count (key) == 0)
+    {
+        if (cache.pixels + size_t (w) * h > 3000000 || cache.images.size() >= 256)
+        {
+            cache.images.clear();
+            cache.pixels = 0;
+        }
+        juce::Image image (juce::Image::ARGB, w, h, true);
+        juce::Graphics layer (image);
+        layer.addTransform (juce::AffineTransform::scale (scale));
+        paint (layer, r.withPosition (0, 0));
+        cache.images.emplace (key, image);
+        cache.pixels += size_t (w) * h;
+    }
+    g.drawImage (cache.images.at (key), r, juce::RectanglePlacement::stretchToFit);
+}
+
+void surface (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float radius, Elevation level)
+{
+    const bool floating = level == Elevation::floating;
+    if (level != Elevation::flat)
+    {
+        const int blur = floating ? 6 : 2;
+        material (g, r.expanded (2.0f * blur), floating ? 2 : 1, radius,
+                  [=] (juce::Graphics& layer, juce::Rectangle<float> bounds)
+        {
+            juce::Path shape;
+            shape.addRoundedRectangle (bounds.reduced (2.0f * blur), radius);
+            juce::DropShadow (juce::Colours::black.withAlpha (floating ? 0.45f : 0.30f),
+                              blur, { 0, blur / 2 }).drawForPath (layer, shape);
+        });
+    }
+    g.setColour (fill);
+    g.fillRoundedRectangle (r, radius);
+    const float px = pixel (g);
+    g.setColour (floating ? studio::strong : studio::stroke);
+    g.drawRoundedRectangle (r.reduced (px * 0.5f), radius, px);
+    topLight (g, r, radius, level);
+}
+
 void fillPanel (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour fill)
 {
     g.setColour (colours::bg);
@@ -62,7 +141,8 @@ void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
     g.fillPath (corners);
 
     g.setColour (colours::line);
-    g.drawRoundedRectangle (r.reduced (0.5f), panelRadius - 0.5f, 1.0f);
+    g.drawRoundedRectangle (r.reduced (0.5f), panelRadius - 0.5f, pixel (g));
+    topLight (g, r, panelRadius, Elevation::raised);
 }
 
 juce::Rectangle<int> drawPanelTitle (juce::Graphics& g, juce::Rectangle<int> row, const juce::String& title, const juce::String& note)
@@ -71,7 +151,7 @@ juce::Rectangle<int> drawPanelTitle (juce::Graphics& g, juce::Rectangle<int> row
     g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, 12.0f).withCentre ({ (float) row.getX() + 1.5f, (float) row.getCentreY() }), 1.5f);
     row.removeFromLeft (9);
 
-    auto f = ui (12.5f, Weight::bold);
+    auto f = type::title();
     const int w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, title)) + 2;
     g.setColour (colours::text);
     g.setFont (f);
@@ -80,7 +160,7 @@ juce::Rectangle<int> drawPanelTitle (juce::Graphics& g, juce::Rectangle<int> row
     if (note.isNotEmpty())
     {
         row.removeFromLeft (6);
-        auto nf = ui (11.0f);
+        auto nf = type::caption();
         const int nw = juce::jmin (row.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (nf, note)) + 2);
         g.setColour (colours::muted);
         g.setFont (nf);
@@ -213,7 +293,9 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
     }
 
     const float size = juce::jmin (area.getWidth(), area.getHeight());
-    const auto box = area.withSizeKeepingCentre (size, size);
+    const auto raw = area.withSizeKeepingCentre (size, size);
+    const float px = pixel (g);
+    const auto box = raw.withPosition (std::round (raw.getX() / px) * px, std::round (raw.getY() / px) * px);
     const auto transform = juce::AffineTransform::scale (size / 16.0f).translated (box.getX(), box.getY());
 
     g.setColour (colour);
@@ -467,7 +549,7 @@ static juce::String styleOf (juce::Button& b)
     return style;
 }
 
-static float cornerFor (juce::Rectangle<float> r)   { return juce::jmin (8.0f, r.getHeight() * 0.3f); }
+static float cornerFor (juce::Rectangle<float> r)   { return r.getHeight() < studio::compact ? studio::medium : studio::large; }
 
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down)
 {
@@ -652,23 +734,21 @@ void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over
 }
 
 //==============================================================================
-void Look::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
+void Look::drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box)
 {
     auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
     const float corner = cornerFor (r);
     const auto fill = box.findColour (juce::ComboBox::backgroundColourId);
     const float glow = motion().hover (box, box.isEnabled() && box.isMouseOver (true));
-    g.setColour (fill.interpolatedWith (fill == button ? buttonHover : fill.brighter (0.1f), glow));
-    g.fillRoundedRectangle (r, corner);
-
-    // The same thin edge as the buttons; the accent while it has the keyboard.
+    const auto tint = fill.interpolatedWith (studio::hover (fill), glow);
+    surface (g, r, ! box.isEnabled() ? studio::disabled (fill) : down ? studio::pressed (fill) : tint,
+             corner, Elevation::raised);
     auto outline = box.hasKeyboardFocus (true) ? accent : box.findColour (juce::ComboBox::outlineColourId);
-
-    if (outline.isTransparent())
-        outline = fill.brighter (0.25f).withMultipliedAlpha (0.75f);
-
-    g.setColour (outline);
-    g.drawRoundedRectangle (r, corner, 1.0f);
+    if (! outline.isTransparent())
+    {
+        g.setColour (outline);
+        g.drawRoundedRectangle (r, corner, pixel (g));
+    }
 
     drawIcon (g, Icon::chevronDown, juce::Rectangle<float> ((float) w - 22.0f, 0.0f, 16.0f, (float) h).withSizeKeepingCentre (12.0f, 12.0f),
               box.findColour (juce::ComboBox::arrowColourId), 1.8f);
@@ -715,7 +795,7 @@ void Look::preparePopupMenuWindow (juce::Component& window)
     fadeIn (window, 110);   // menus (and sub-menus, and the lists of combo boxes) fade in
 }
 
-juce::Font Look::getPopupMenuFont()    { return ui (13.5f); }
+juce::Font Look::getPopupMenuFont()    { return type::body(); }
 
 void Look::getIdealPopupMenuItemSize (const juce::String& itemText, bool isSeparator, int standardHeight, int& w, int& h)
 {
@@ -825,7 +905,7 @@ juce::Font Look::getLabelFont (juce::Label& l)
 
 juce::Font Look::getAlertWindowMessageFont()   { return ui (14.0f); }
 juce::Font Look::getAlertWindowTitleFont()     { return ui (17.0f, Weight::bold); }
-juce::Font Look::getAlertWindowFont()          { return ui (13.5f); }
+juce::Font Look::getAlertWindowFont()          { return type::body(); }
 
 void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Rectangle<int>& textArea, juce::TextLayout& layout)
 {

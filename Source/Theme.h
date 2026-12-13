@@ -5,11 +5,8 @@
 /**
     COTOSTUDIO's look ("Nocturno"): near-black violet, a lilac accent and aqua read-outs.
 
-    Everything is flat (soft fills, few borders, no blur or shadows) so it stays light on
-    the graphics card: only things that move (playhead, meters, the counter) repaint while
-    playing. The only motion is short fades (a menu appearing, a button lighting under the
-    pointer): they repaint just that control, never touch the song, and can be turned off
-    in Settings.
+    Nocturno Studio uses matte surfaces and light from above. Keep the
+    moving parts independent of static artwork and the song model.
 */
 namespace theme
 {
@@ -27,13 +24,13 @@ namespace theme
         inline const juce::Colour menu        { 0xff211d2e };   // pop-up menus, tooltips
         inline const juce::Colour text        { 0xfff6f3ff };
         inline const juce::Colour muted       { 0xffb0a8cc };
-        inline const juce::Colour dim         { 0xff746d92 };
+        inline const juce::Colour dim         { 0xffaaa1c5 };
         inline const juce::Colour accent      { 0xffa98bff };   // light lilac
         inline const juce::Colour accentSoft  { 0xff352b5c };   // selection background
         inline const juce::Colour accentText  { 0xff17131f };   // text on the accent
         inline const juce::Colour lcd         { 0xff07060b };
         inline const juce::Colour lcdText     { 0xff86ecd6 };
-        inline const juce::Colour lcdMuted    { 0xff7d789c };
+        inline const juce::Colour lcdMuted    { 0xff9490ae };
         inline const juce::Colour lane1       { 0xff1b1826 };
         inline const juce::Colour lane2       { 0xff14121c };
         inline const juce::Colour grid        { 0xff272336 };
@@ -53,6 +50,26 @@ namespace theme
         inline const juce::Colour lilac       { 0xffc9b6ff };
     }
 
+    namespace studio
+    {
+        using namespace colours;
+        inline const auto surface0 = bg, surface1 = wellAlt, surface2 = panel, surface3 = button;
+        inline const auto subtle = line.interpolatedWith (panel, 0.45f), stroke = line,
+                          strong = line.interpolatedWith (muted, 0.32f);
+        inline const auto glowLilac = accent.withAlpha (0.22f), glowAqua = lcdText.withAlpha (0.14f),
+                          glowRed = red.withAlpha (0.24f), glowGreen = green.withAlpha (0.20f);
+        inline juce::Colour hover (juce::Colour c)    { return c.interpolatedWith (text, 0.09f); }
+        inline juce::Colour pressed (juce::Colour c)  { return c.interpolatedWith (bg, 0.19f); }
+        inline juce::Colour disabled (juce::Colour c) { return c.interpolatedWith (panel, 0.55f); }
+        constexpr float small = 2, medium = 4, large = 6, card = 10, hairline = 1, iconStroke = 1.5f;
+        constexpr int unit = 4, compact = 24, control = 28, tall = 32;
+    }
+
+    enum class Elevation { flat, raised, floating };
+    float pixel (juce::Graphics&);
+    void topLight (juce::Graphics&, juce::Rectangle<float>, float radius, Elevation);
+    void surface (juce::Graphics&, juce::Rectangle<float>, juce::Colour, float radius, Elevation);
+
     /** Colours for channels, patterns, people (in order). */
     juce::Colour channelColour (int index);
 
@@ -63,6 +80,15 @@ namespace theme
     juce::Font mono (float height, bool bold = false);
 
     //==============================================================================
+    namespace type
+    {
+        inline auto caption() { return ui (11); }
+        inline auto body()    { return ui (13); }
+        inline auto label()   { return ui (12, Weight::semibold); }
+        inline auto title()   { return ui (15, Weight::semibold); }
+        inline auto display() { return mono (19, true); }
+    }
+
     // Icons, drawn (no image files), designed on a 16 x 16 grid.
     enum class Icon
     {
@@ -72,7 +98,7 @@ namespace theme
         pencil, select, slice, magnet, playlist, rack
     };
 
-    void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> area, juce::Colour, float strokeWidth = 1.6f);
+    void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> area, juce::Colour, float strokeWidth = studio::iconStroke);
 
     /** Puts an icon on a TextButton (drawn by the look; the text, if any, follows it). */
     void setIcon (juce::Button&, Icon);
@@ -82,7 +108,7 @@ namespace theme
     //==============================================================================
     // Panels are rounded cards (like the design): fillPanel in paint(), framePanel in
     // paintOverChildren() so the corners and border stay clean over scrolling content.
-    constexpr float panelRadius = 10.0f;
+    constexpr float panelRadius = studio::card;
     void fillPanel (juce::Graphics&, juce::Rectangle<int> area, juce::Colour fill = colours::panel);
     void framePanel (juce::Graphics&, juce::Rectangle<int> area);
     /** A panel's title row text: bold title, then a muted note. Returns what's left of the row. */
