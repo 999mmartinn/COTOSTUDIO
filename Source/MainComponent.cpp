@@ -490,7 +490,7 @@ public:
             const auto fit = juce::RectanglePlacement (juce::RectanglePlacement::centred)
                                  .appliedTo (image.getBounds().toFloat(), r);
             juce::Path clip;
-            clip.addRoundedRectangle (fit, 7.0f);
+            clip.addRoundedRectangle (fit, theme::studio::large);
             g.saveState();
             g.reduceClipRegion (clip);
             g.drawImage (image, fit, juce::RectanglePlacement::stretchToFit);
@@ -523,13 +523,13 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (theme::colours::wellAlt);
-        g.fillRoundedRectangle (r, 8.0f);
+        g.fillRoundedRectangle (r, theme::studio::large);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
         g.setColour (theme::colours::line);
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8.0f, 1.0f);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), theme::studio::large, 1.0f);
     }
 
     void resized() override
@@ -1833,6 +1833,9 @@ void MainComponent::setBrowserVisible (bool shouldBeVisible)
 
 void MainComponent::timerCallback()
 {
+    if (theme::animationsOn() && session.getMode() != collab::Session::Mode::offline)
+        sessionPill.repaint (0, 0, 98, 24);
+
     // Unsaved changes: compare the song with how it was when last saved (every 2 s, if it changed).
     if (++ticksSinceHashCheck >= 10 && songChanged)
     {
@@ -3428,7 +3431,7 @@ void MainComponent::showBackups()
             {
                 auto tag = r.removeFromRight (80).reduced (4, 9).toFloat();
                 g.setColour (theme::colours::accent.withAlpha (0.3f));
-                g.fillRoundedRectangle (tag, 4.0f);
+                g.fillRoundedRectangle (tag, theme::studio::medium);
                 g.setColour (theme::colours::text);
                 g.setFont (theme::ui (10.0f, theme::Weight::bold));
                 g.drawText (TRANS ("this song"), tag, juce::Justification::centred);
@@ -3851,18 +3854,12 @@ void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (theme::colours::bg);
 
-    // The top bar
-    g.setColour (theme::colours::panel);
-    g.fillRect (getLocalBounds().removeFromTop (topBarHeight));
-    g.setColour (theme::colours::line);
-    g.fillRect (0, topBarHeight - 1, getWidth(), 1);
-
-    // A thin line of colour under it: the accent fading through teal to nothing.
-    juce::ColourGradient glowLine (theme::colours::accent, 0.0f, 0.0f,
-                                   theme::colours::teal.withAlpha (0.0f), (float) getWidth() * 0.75f, 0.0f, false);
-    glowLine.addColour (0.5, theme::colours::teal.withAlpha (0.7f));
-    g.setGradientFill (glowLine);
-    g.fillRect (0, topBarHeight - 2, getWidth(), 2);
+    const auto bar = getLocalBounds().removeFromTop (topBarHeight).toFloat();
+    g.setColour (theme::studio::surface2);
+    g.fillRect (bar);
+    theme::topLight (g, bar, 0, theme::Elevation::raised);
+    g.setColour (theme::studio::strong);
+    g.fillRect (bar.withTrimmedTop (bar.getHeight() - theme::pixel (g)));
 
     // Separators between groups in the top bar
     g.setColour (theme::colours::line);
