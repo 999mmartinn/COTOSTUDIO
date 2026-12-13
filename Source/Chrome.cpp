@@ -306,7 +306,7 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
         auto label = target.address + ":" + juce::String (target.port);
         if (target.protocol != 0)
             label = target.name + "  " + label + "  ·  " + TRANS ("Protocol") + " " + juce::String (target.protocol)
-                    + (target.protocol == collab::Session::protocolVersion ? " ✓" : " ≠ " + juce::String (collab::Session::protocolVersion));
+                    + (target.protocol == collab::Session::protocolVersion ? " (OK)" : " != " + juce::String (collab::Session::protocolVersion));
         destination.setText (target.port == 0 ? TRANS ("Invalid invitation or port") : label, juce::dontSendNotification);
         joinButton.setEnabled (offline && target.port != 0 && ! session.isRecording() && ! session.getRecorder().isBusy());
         hostButton.setEnabled (offline && collab::Invitation::validPort (portEditor.getText()));

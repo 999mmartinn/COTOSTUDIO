@@ -144,6 +144,11 @@ endif()
 target_link_libraries(COTOSTUDIO PRIVATE COTOSTUDIOData)
 target_include_directories(COTOSTUDIO PRIVATE "${COTOSTUDIO_VST2_HEADERS}")
 
+# Read shared UI source files as UTF-8 on Windows too.
+if (MSVC)
+    target_compile_options(COTOSTUDIO PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
+
 # MP3 export uses the MP3 encoder that comes with Windows (Media Foundation).
 if (WIN32)
     target_sources(COTOSTUDIO PRIVATE Source/Mp3WriterWin.cpp Source/HardLinkWin.cpp Source/PluginKeysWin.cpp)
