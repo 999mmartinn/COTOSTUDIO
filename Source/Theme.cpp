@@ -1034,17 +1034,27 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     {
         // A mixer fader: a thin groove and a wide cap.
         const float cx = (float) x + (float) w * 0.5f;
-        g.setColour (stepOffAlt);
+        g.setColour (studio::strong);
+        g.fillRoundedRectangle (cx - 3, (float) y, 6, (float) h, studio::small);
+        g.setColour (lcd);
         g.fillRoundedRectangle (cx - 2.0f, (float) y, 4.0f, (float) h, 2.0f);
 
         g.setColour (s.findColour (juce::Slider::trackColourId).withMultipliedAlpha (0.55f));
         g.fillRoundedRectangle (cx - 2.0f, pos, 4.0f, juce::jmax (0.0f, (float) (y + h) - pos), 2.0f);
 
         const auto cap = juce::Rectangle<float> (juce::jmin (26.0f, (float) w - 2.0f), 28.0f).withCentre ({ cx, pos });
-        g.setColour (s.isMouseOverOrDragging() ? juce::Colour (0xfff4f0fd) : juce::Colour (0xffe2dcf3));
-        g.fillRoundedRectangle (cap, 5.0f);
-        g.setColour (juce::Colour (0xff6d4fe0));
-        g.fillRoundedRectangle (cap.withSizeKeepingCentre (cap.getWidth() - 8.0f, 2.0f), 1.0f);
+        surface (g, cap, s.isMouseOverOrDragging() ? text : muted.interpolatedWith (text, 0.52f),
+                 studio::medium, Elevation::raised);
+        g.setColour (accentSoft);
+        g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 6, 2));
+        g.setColour (accentText.withAlpha (0.35f));
+        for (int dy : { -8, -5, 5, 8 })
+            g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 10, pixel (g)).translated (0, (float) dy));
+        if (s.hasKeyboardFocus (true))
+        {
+            g.setColour (accent);
+            g.drawRoundedRectangle (cap, studio::medium, studio::iconStroke);
+        }
         return;
     }
 
