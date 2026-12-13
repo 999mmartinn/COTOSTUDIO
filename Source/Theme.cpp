@@ -1001,9 +1001,13 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     if (capRadius >= 5.0f)
     {
         const auto cap = juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (c);
-        g.setColour (button);
-        g.fillEllipse (cap);
-        g.setColour (buttonHover);
+        material (g, cap, 5, 0, [] (juce::Graphics& layer, juce::Rectangle<float> bounds)
+        {
+            layer.setGradientFill (juce::ColourGradient (studio::strong, bounds.getWidth() * 0.42f, bounds.getHeight() * 0.22f,
+                                                         well, bounds.getCentreX(), bounds.getBottom(), true));
+            layer.fillEllipse (bounds);
+        });
+        g.setColour (s.hasKeyboardFocus (true) ? accent : s.isMouseOverOrDragging() ? muted : buttonHover);
         g.drawEllipse (cap.reduced (0.5f), 1.0f);
     }
 
@@ -1012,6 +1016,15 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     pointer.lineTo (c.getPointOnCircumference (radius - thickness * 0.6f, angle));
     g.setColour (text);
     g.strokePath (pointer, juce::PathStrokeType (juce::jmax (1.5f, thickness * 0.75f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (s.isMouseButtonDown() && s.isEnabled())
+    {
+        auto tag = r.withSizeKeepingCentre ((float) w, juce::jmin (16.0f, size));
+        g.setColour (lcd);
+        g.fillRoundedRectangle (tag, studio::small);
+        g.setColour (lcdText);
+        g.setFont (mono (11));
+        g.drawFittedText (s.getTextFromValue (s.getValue()), tag.toNearestInt(), juce::Justification::centred, 1);
+    }
 }
 
 void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos, float maxPos,
