@@ -805,10 +805,8 @@ void Look::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
 {
     // A rounded card (the window around it is see-through).
     const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
-    g.setColour (menu);
-    g.fillRoundedRectangle (r, 9.0f);
-    g.setColour (line.brighter (0.3f));
-    g.drawRoundedRectangle (r.reduced (0.5f), 9.0f, 1.0f);
+    surface (g, r, menu, studio::large, Elevation::floating);
+
 }
 
 void Look::preparePopupMenuWindow (juce::Component& window)
@@ -828,7 +826,7 @@ void Look::getIdealPopupMenuItemSize (const juce::String& itemText, bool isSepar
     }
 
     // (JUCE measures the text and the shortcut together.) Room for the tick, the sub-menu arrow and the padding.
-    h = standardHeight > 0 ? standardHeight : 28;
+    h = standardHeight > 0 ? standardHeight : studio::control;
     w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (getPopupMenuFont(), itemText)) + 4 + 6 + 18 + 16 + 38;
 }
 
@@ -931,10 +929,7 @@ juce::Font Look::getAlertWindowFont()          { return type::body(); }
 void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Rectangle<int>& textArea, juce::TextLayout& layout)
 {
     auto r = w.getLocalBounds().toFloat();
-    g.setColour (panel);
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (line);
-    g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
+    surface (g, r, panel, studio::large, Elevation::floating);
     const auto strip = r.removeFromTop (3.0f).reduced (14.0f, 0.0f);
     g.setGradientFill (juce::ColourGradient (accent, strip.getX(), 0.0f, teal, strip.getRight(), 0.0f, false));
     g.fillRoundedRectangle (strip, 1.5f);
@@ -944,10 +939,8 @@ void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Re
 void Look::drawTooltip (juce::Graphics& g, const juce::String& t, int w, int h)
 {
     auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
-    g.fillAll (findColour (juce::TooltipWindow::backgroundColourId));   // (its window is not see-through: no rounded corners)
-    g.setColour (line.brighter (0.3f));
-    g.drawRect (r, 1.0f);
-
+    g.fillAll (bg);
+    surface (g, r, menu, studio::large, Elevation::floating);
     juce::AttributedString s;
     s.setJustification (juce::Justification::centredLeft);
     s.append (t, ui (13.0f), text);
@@ -1107,8 +1100,9 @@ void Look::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int
     if (thumbSize <= 0)
         return;
 
-    auto thumb = vertical ? juce::Rectangle<float> ((float) x + 2.5f, (float) thumbStart, (float) w - 5.0f, (float) thumbSize)
-                          : juce::Rectangle<float> ((float) thumbStart, (float) y + 2.5f, (float) thumbSize, (float) h - 5.0f);
+    const float inset = over || down ? 1.0f : 2.5f;
+    auto thumb = vertical ? juce::Rectangle<float> ((float) x + inset, (float) thumbStart, (float) w - inset * 2, (float) thumbSize)
+                          : juce::Rectangle<float> ((float) thumbStart, (float) y + inset, (float) thumbSize, (float) h - inset * 2);
     g.setColour (down ? muted : (over ? gridBar.brighter (0.3f) : gridBar));
     g.fillRoundedRectangle (thumb, juce::jmin (thumb.getWidth(), thumb.getHeight()) * 0.5f);
 }
@@ -1201,8 +1195,8 @@ void Look::drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const
 {
     g.setColour (panel);
     g.fillPath (path);
-    g.setColour (line);
-    g.strokePath (path, juce::PathStrokeType (1.0f));
+    g.setColour (studio::strong);
+    g.strokePath (path, juce::PathStrokeType (pixel (g)));
 }
 
 Look& look()
