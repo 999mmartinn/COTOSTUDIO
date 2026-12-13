@@ -760,6 +760,7 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "There are no unused takes: every recorded take has a clip in the playlist." = "No hay tomas sin usar: todas las tomas grabadas tienen un clip en la playlist."
 "Delete {N} take(s) that have no clip in the playlist ({TIME} of audio)? They leave the song (for everyone in the session) and their files are deleted from this PC. This can't be undone." = "¿Borrar {N} toma(s) que no tienen ningún clip en la playlist ({TIME} de audio)? Salen de la canción (para todos los de la sesión) y sus archivos se borran de este PC. No se puede deshacer."
 "Deleted {N} unused take(s)" = "Borrada(s) {N} toma(s) sin usar"
+"audio dropout ({N} since the sound card started)" = "corte de audio ({N} desde que arrancó la tarjeta)"
 
 // 1.8: cutting and fading clips, stretch and pitch, tempo and time signature, bounce, ghost notes and note properties, backups
 "A backup every {N} min while the song changes, with its audio. The last {K} of each song are kept; never-saved songs' backups are deleted after {D} days." = "Una copia cada {N} min mientras la canción cambia, con su audio. Se guardan las últimas {K} de cada canción; las de canciones nunca guardadas se borran a los {D} días."
@@ -1164,6 +1165,8 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Plugin scanner" = "Escáner de plugins"
 "Scan changes" = "Escanear cambios"
 "Rescan all" = "Volver a escanear todo"
+"Only new or changed" = "Solo nuevos o cambiados"
+"Skips the plugins already scanned whose files did not change, even if Wine or the bridges were updated" = "Salta los plugins ya escaneados cuyos archivos no cambiaron, aunque se hayan actualizado Wine o los puentes"
 "Retry selected" = "Reintentar selección"
 "Allow 32-bit" = "Permitir 32 bits"
 "Filter by name, format or result" = "Filtrar por nombre, formato o resultado"

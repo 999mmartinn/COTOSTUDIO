@@ -269,6 +269,26 @@ juce::Array<juce::PluginDescription> Catalog::descriptions() const
     return result;
 }
 
+bool Catalog::unchangedSince (const Candidate& candidate, const Entry& entry)
+{
+    const auto scanned = juce::Time::fromISO8601 (entry.testedAt);
+    if (entry.testedAt.isEmpty() || scanned.toMilliseconds() <= 0 || entry.binary != candidate.binary.getFullPathName()
+        || ! candidate.binary.exists())
+        return false;
+
+    for (const auto& file : { candidate.binary, candidate.binary.getParentDirectory().getParentDirectory()
+                                                     .getChildFile ("Resources/moduleinfo.json") })
+        if (file.exists() && file.getLastModificationTime() > scanned)
+            return false;
+    return true;
+}
+
+void Catalog::adopt (const Candidate& candidate)
+{
+    if (auto it = entries.find (candidate.key); it != entries.end())
+        it->second.fingerprint = candidate.fingerprint;
+}
+
 juce::Result Catalog::store (const Candidate& candidate, Outcome outcome)
 {
     if (readStatus.failed())

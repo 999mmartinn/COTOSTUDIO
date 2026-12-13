@@ -2711,6 +2711,19 @@ void Session::timerCallback()
 {
     ++tick;
 
+    // Dropouts of the sound card (the audio could not be made in time): logged with the
+    // time, to tell them from other silences.
+    if (auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice())
+    {
+        const int xruns = device->getXRunCount();
+
+        if (xruns > lastXRuns && lastXRuns >= 0)
+            log (juce::Time::getCurrentTime().toString (false, true, true, true) + " - "
+                  + TRANS ("audio dropout ({N} since the sound card started)").replace ("{N}", juce::String (xruns)));
+
+        lastXRuns = xruns;
+    }
+
     // Drop connections that went away.
     {
         const juce::ScopedLock sl (clients.getLock());

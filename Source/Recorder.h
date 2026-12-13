@@ -133,6 +133,13 @@ private:
     uint64_t editGeneration = 0;
     juce::ThreadPool pool { 1 };
 
+    // Takes added in the last minute: if one leaves the song (its clip gone), say so in the
+    // log, and whether it was undone (2.6: takes were reported missing from the playlist).
+    struct RecentTake { juce::ValueTree clip; juce::String name; juce::uint32 addedAt = 0; };
+    std::vector<RecentTake> recentTakes;
+    juce::TimedCallback takeWatch { [this] { watchTakes(); } };
+    void watchTakes();
+
     te::InputDeviceInstance* findInstance (const juce::String& inputID) const;
     void applyChoices();
     void log (const juce::String& s)                     { if (onLog) onLog (s); }

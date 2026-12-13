@@ -4,6 +4,7 @@
 #endif
 #include "MainComponent.h"
 #include "FileDialogs.h"
+#include "PopupMenuOptions.h"
 #include "Backups.h"
 #include "PatternCompiler.h"
 #include "ProjectFile.h"
@@ -3675,7 +3676,12 @@ void MainComponent::showSessionPanel()
     callbacks.leave = [this] { session.leave(); refresh(); };
 
     auto panel = std::make_unique<SessionPanel> (session, *settings(), std::move (callbacks));
-    theme::fadeIn (juce::CallOutBox::launchAsynchronously (std::move (panel), sessionPill.getScreenBounds(), nullptr));
+    // Inside the main window when menus are embedded (Linux): as a window of its own its
+    // see-through edges showed garbage without a compositor.
+    auto* parent = menus::embedded() ? getTopLevelComponent() : nullptr;
+    const auto anchor = parent != nullptr ? parent->getLocalArea (&sessionPill, sessionPill.getLocalBounds())
+                                          : sessionPill.getScreenBounds();
+    theme::fadeIn (juce::CallOutBox::launchAsynchronously (std::move (panel), anchor, parent));
 }
 
 void MainComponent::showSettingsMenu()

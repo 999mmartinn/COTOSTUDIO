@@ -158,6 +158,12 @@ bool runScanTests (const juce::StringArray& args, int& exitCode)
     const Candidate same (hang, "VST", settings);
     expect (reloaded.find (same) != nullptr && reloaded.find (same)->outcome.status == "timeout",
             "reuses a failed result as long as its fingerprint is unchanged");
+    expect (reloaded.find (same) != nullptr && Catalog::unchangedSince (same, *reloaded.find (same)),
+            "only new or changed: a module untouched since its scan is skipped");
+    hang.setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::minutes (1));
+    const Candidate touched (hang, "VST", settings);
+    expect (reloaded.find (same) != nullptr && ! Catalog::unchangedSince (touched, *reloaded.find (same)),
+            "only new or changed: a module modified after its scan is scanned again");
 
     const auto first = directory.getChildFile ("first.so");
     const Candidate firstCandidate (first, "VST", settings);

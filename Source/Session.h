@@ -411,6 +411,7 @@ private:
     juce::uint32 lastResyncRequestTime = 0;
     juce::ValueTree pendingOps { ids::MSG };
     int tick = 0;
+    int lastXRuns = -1;   // the sound card's dropouts so far (each new one is logged, 2.6)
     std::map<juce::String, int> assetAskRound;   // host: whose turn it is to be asked for each missing file
     std::map<juce::String, juce::uint32> lastAssetRequest;
     juce::uint32 lastAssetCheck = 0;   // when checkAssets last ran (to notice a busy window)

@@ -12,6 +12,10 @@ struct Request
     juce::Array<juce::File> files;
     juce::String format;
     bool discover = false, force = false, slow = false, allow32 = false;
+    /** Only plug-ins that are new, or whose own files changed since they were last scanned:
+        the others keep their result even when the scan setup (Wine, yabridge, the bridges)
+        changed, which made "Scan changes" scan everything again. */
+    bool onlyNew = false;
     std::optional<Assessment> assessment;
 };
 

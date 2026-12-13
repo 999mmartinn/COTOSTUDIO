@@ -59,6 +59,14 @@ public:
     juce::Array<juce::PluginDescription> descriptions() const;
     juce::Result store (const Candidate&, Outcome);
     juce::Result assess (const Assessment&);
+    /** Keeps an entry's result for a candidate whose plug-in did not change (only the scan
+        setup did): takes its new fingerprint, saved with the next store() or saveNow(). */
+    void adopt (const Candidate&);
+    juce::Result saveNow() const { return save(); }
+    /** Whether the plug-in's own files (its real binary, and the bundle's module info) were
+        last modified before the entry's scan. A bridge's own files are not looked at: they
+        are rewritten whenever the bridges are synced. */
+    static bool unchangedSince (const Candidate&, const Entry&);
     const std::map<juce::String, Entry>& all() const { return entries; }
     const juce::Result& health() const { return readStatus; }
 

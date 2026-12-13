@@ -6,7 +6,9 @@
      The window is the JUCE window of this thread whose client area has the requested size
      (else a visible one of that size). It also gets a few late repaints after it is shown,
      moved or resized: Wine loses what was presented while X was still placing the window,
-     which left new dialogs (The Glue's authorisation) black.
+     which left new dialogs (The Glue's authorisation) black. A window gets at most one
+     swap chain (JUCE makes several menu windows of the same size: two swap chains on one
+     window corrupted Wine's memory), freed again when JUCE releases the swap chain.
    - IDXGISwapChain1::Present1 with dirty rectangles (Wine ignores them). JUCE redraws only
      what changed and Windows copies the rest of the last frame into the next back buffer;
      Wine rotates the buffers without that copy, so the editor showed stale, white or
@@ -14,7 +16,7 @@
      finished frame and puts it back into the new back buffer.
    - IDXGISwapChain2::GetFrameLatencyWaitableObject. JUCE paints only once that object is
      signalled; Wine's stopped being signalled after a few frames, so the editor froze on
-     its first picture. Here it is always signalled (WaitForVBlank paces the frames). */
+     its first picture. Here it is a 60 Hz timer. */
 #define COBJMACROS
 #include <windows.h>
 #include <dxgi1_3.h>
@@ -26,6 +28,12 @@ typedef HRESULT (STDMETHODCALLTYPE *for_hwnd_fn)(IDXGIFactory2 *, IUnknown *, HW
         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *, IDXGIOutput *, IDXGISwapChain1 **);
 static HMODULE real;
 static LONG patched;
+
+static BOOL env_off(const char *name)   /* (for tests: NAME=0 turns a part off) */
+{
+    char value[4];
+    return GetEnvironmentVariableA(name, value, sizeof(value)) && value[0] == '0';
+}
 
 static BOOL getenv_debug(void)
 {
@@ -61,8 +69,20 @@ static present1_fn real_present1;
 
 static HANDLE STDMETHODCALLTYPE latency_object(IDXGISwapChain2 *chain)
 {
+    /* Signalled 60 times a second, and each wait takes the signal (like the real one, once
+       per frame). An object that stays signalled made JUCE's presenting thread of every
+       window spin at full speed: with a menu open the message thread no longer got its
+       turn and the plug-in, and the host with it, froze. JUCE closes it, which stops it. */
+    HANDLE timer = env_off("COTOSTUDIO_JUCE8_PACE") ? NULL : CreateWaitableTimerA(NULL, FALSE, NULL);
+    LARGE_INTEGER due;
     (void)chain;
-    return CreateEventA(NULL, TRUE, TRUE, NULL);   /* manual reset, set: never waits (JUCE closes it) */
+    due.QuadPart = -10000;   /* in 1 ms, then every 16 ms */
+    if (timer && !SetWaitableTimer(timer, &due, 16, NULL, NULL, FALSE))
+    {
+        CloseHandle(timer);
+        timer = NULL;
+    }
+    return timer ? timer : CreateEventA(NULL, TRUE, TRUE, NULL);
 }
 
 static struct saved_frame *frame_of(IDXGISwapChain1 *chain)
@@ -104,6 +124,18 @@ static HRESULT STDMETHODCALLTYPE present1(IDXGISwapChain1 *chain, UINT sync, UIN
             OutputDebugStringA(line);
         }
     }
+
+    /* JUCE destroys a menu's or dialog's window before its presenting thread stops. On
+       Windows that swap chain belongs to no window; here it is bound to the window, and
+       presenting into a destroyed one corrupted Wine's memory (the plug-in crashed after
+       a right-click menu). Nothing is shown there any more anyway. */
+    {
+        HWND hwnd = NULL;
+        if (SUCCEEDED(IDXGISwapChain1_GetHwnd(chain, &hwnd)) && hwnd && !IsWindow(hwnd))
+            return S_OK;
+    }
+
+    if (env_off("COTOSTUDIO_JUCE8_KEEP")) return real_present1(chain, sync, flags, params);
 
     if ((flags & DXGI_PRESENT_TEST) || FAILED(IDXGISwapChain1_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&back)))
         return real_present1(chain, sync, flags, params);
@@ -158,11 +190,61 @@ static BOOL is_juce_window(HWND hwnd)
         && name[0] == 'J' && name[1] == 'U' && name[2] == 'C' && name[3] == 'E' && name[4] == '_';
 }
 
+/* A window keeps this property while a swap chain is bound to it. JUCE makes several
+   windows of the same size at once (menus start at 1x1): two swap chains bound to one
+   window corrupted Wine's memory and the plug-in crashed. */
+static const char bound_prop[] = "COTOSTUDIO.swapchain";
+
+struct binding { IDXGISwapChain1 *chain; HWND hwnd; };
+static struct binding bindings[64];
+typedef ULONG (STDMETHODCALLTYPE *release_fn)(IDXGISwapChain1 *);
+static release_fn real_release;
+
+static ULONG STDMETHODCALLTYPE release_chain(IDXGISwapChain1 *chain)
+{
+    ULONG left = real_release(chain);
+    UINT i;
+    if (left) return left;
+    EnterCriticalSection(&frames_lock);
+    for (i = 0; i < ARRAYSIZE(bindings); ++i)
+        if (bindings[i].chain == chain)
+        {
+            if (IsWindow(bindings[i].hwnd) && GetPropA(bindings[i].hwnd, bound_prop) == (HANDLE)chain)
+                RemovePropA(bindings[i].hwnd, bound_prop);
+            bindings[i].chain = NULL;
+            bindings[i].hwnd = NULL;
+        }
+    for (i = 0; i < ARRAYSIZE(frames); ++i)
+        if (frames[i].chain == chain)
+        {
+            if (frames[i].copy) ID3D11Texture2D_Release(frames[i].copy);
+            frames[i].copy = NULL;
+            frames[i].chain = NULL;
+        }
+    LeaveCriticalSection(&frames_lock);
+    return 0;
+}
+
+static void bind_chain(IDXGISwapChain1 *chain, HWND hwnd)
+{
+    UINT i;
+    SetPropA(hwnd, bound_prop, (HANDLE)chain);
+    EnterCriticalSection(&frames_lock);
+    for (i = 0; i < ARRAYSIZE(bindings); ++i)
+        if (!bindings[i].chain || !IsWindow(bindings[i].hwnd))
+        {
+            bindings[i].chain = chain;
+            bindings[i].hwnd = hwnd;
+            break;
+        }
+    LeaveCriticalSection(&frames_lock);
+}
+
 static BOOL CALLBACK match_window(HWND hwnd, LPARAM param)
 {
     struct match *m = (struct match *)param;
     RECT r;
-    if (!m->juce && GetClientRect(hwnd, &r)
+    if (!m->juce && !GetPropA(hwnd, bound_prop) && GetClientRect(hwnd, &r)
             && (UINT)(r.right - r.left) == m->width && (UINT)(r.bottom - r.top) == m->height)
     {
         if (is_juce_window(hwnd)) m->juce = hwnd;
@@ -211,6 +293,8 @@ static LRESULT CALLBACK refresh_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 static void keep_fresh(HWND hwnd)
 {
     LONG_PTR old;
+    char off[4];
+    if (GetEnvironmentVariableA("COTOSTUDIO_JUCE8_REFRESH", off, sizeof(off)) && off[0] == '0') return;
     if (GetPropA(hwnd, refresh_proc_prop) || GetWindowThreadProcessId(hwnd, NULL) != GetCurrentThreadId()) return;
     old = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
     if (!old) return;
@@ -251,7 +335,17 @@ static HRESULT STDMETHODCALLTYPE for_composition(IDXGIFactory2 *factory, IUnknow
             VirtualProtect(slot, sizeof(*slot), old, &old);
         }
     }
-    if (SUCCEEDED(hr)) keep_fresh(m.found);
+    if (SUCCEEDED(hr))
+    {
+        if (!real_release)
+        {
+            void **slot = (void **)&(*out)->lpVtbl->Release;
+            real_release = (release_fn)*slot;
+            patch(slot, (void *)release_chain);
+        }
+        bind_chain(*out, m.found);
+        keep_fresh(m.found);
+    }
     if (SUCCEEDED(hr))
     {
         IDXGISwapChain2 *chain2;

@@ -208,9 +208,11 @@ public:
         addAndMakeVisible (progressBar);
         progressBar.setPercentageDisplay (false);
 
-        for (auto* button : { &scan, &rescan, &retry, &cancelButton })
+        for (auto* button : { &scanNew, &scan, &rescan, &retry, &cancelButton })
             addAndMakeVisible (*button);
         scan.onClick = [this] { startScan (false); };
+        scanNew.onClick = [this] { startScan (false, true); };
+        scanNew.setTooltip (TRANS ("Skips the plugins already scanned whose files did not change, even if Wine or the bridges were updated"));
         rescan.onClick = [this] { startScan (true); };
         retry.onClick = [this] { retrySelected(); };
         cancelButton.onClick = [this] { service.cancel(); };
@@ -234,8 +236,8 @@ public:
         paths3Label.setBounds (folders.removeFromLeft (48));
         paths3.setBounds (folders.reduced (0, 3));
         auto toolbar = body.removeFromTop (36);
-        for (auto* button : { &scan, &rescan, &retry, &cancelButton })
-            button->setBounds (toolbar.removeFromLeft (132).reduced (2, 4));
+        for (auto* button : { &scanNew, &scan, &rescan, &retry, &cancelButton })
+            button->setBounds (toolbar.removeFromLeft (button == &scanNew ? 170 : 132).reduced (2, 4));
         allow32.setBounds (toolbar);
         auto inventory = body.removeFromTop (32);
         exportJson.setBounds (inventory.removeFromRight (110).reduced (2, 3));
@@ -404,7 +406,7 @@ private:
             selectedRowsChanged (index);
     }
 
-    void startScan (bool force)
+    void startScan (bool force, bool onlyNew = false)
     {
         properties.setValue ("lastPluginScanPath_VST", paths2.getText());
         properties.setValue ("lastPluginScanPath_VST3", paths3.getText());
@@ -413,6 +415,7 @@ private:
         request.vst3 = juce::FileSearchPath (paths3.getText());
         request.discover = true;
         request.force = force;
+        request.onlyNew = onlyNew;
         request.allow32 = allow32.getToggleState();
         service.start (std::move (request));
     }
@@ -477,6 +480,7 @@ private:
         const bool changed = next.inventory != snapshot.inventory;
         snapshot = std::move (next);
         scan.setEnabled (snapshot.finished);
+        scanNew.setEnabled (snapshot.finished);
         rescan.setEnabled (snapshot.finished);
         cancelButton.setEnabled (! snapshot.finished);
         const auto& counts = snapshot.scan;
@@ -510,7 +514,7 @@ private:
     juce::TextEditor paths2, paths3, filter, detail;
     juce::Label paths2Label { {}, "VST2" }, paths3Label { {}, "VST3" }, inventoryLabel, progressLabel, currentLabel;
     juce::ToggleButton allow32 { TRANS ("Allow 32-bit") };
-    juce::TextButton scan { TRANS ("Scan changes") }, rescan { TRANS ("Rescan all") },
+    juce::TextButton scan { TRANS ("Scan changes") }, scanNew { TRANS ("Only new or changed") }, rescan { TRANS ("Rescan all") },
                      retry { TRANS ("Retry selected") }, cancelButton { TRANS ("Cancel") };
     juce::TextButton exportCsv { TRANS ("Export CSV") }, exportJson { TRANS ("Export JSON") };
     juce::ComboBox vendorFilter, formatFilter, resultFilter;
@@ -635,6 +639,7 @@ void Scanner::run()
         error = catalog.health();
 
         auto candidates = error.wasOk() ? discoverCandidates (request, settings, cancelled) : std::vector<Candidate>();
+        int adopted = 0;
         {
             const std::lock_guard lock (mutex);
             display.scan.total = static_cast<int> (candidates.size());
@@ -651,6 +656,22 @@ void Scanner::run()
 
             const auto* cached = catalog.find (candidate);
             const bool exclude = candidate.architecture == "x86" && ! request.allow32;
+
+            if (request.onlyNew && ! request.force && cached == nullptr)
+                if (auto it = catalog.all().find (candidate.key); it != catalog.all().end()
+                        && it->second.outcome.status != "infrastructure" && it->second.outcome.status != "timeout"
+                        && (it->second.outcome.status == "excluded") == exclude
+                        && Catalog::unchangedSince (candidate, it->second))
+                {
+                    const auto status = it->second.outcome.status;
+                    catalog.adopt (candidate);
+                    ++adopted;
+                    const std::lock_guard lock (mutex);
+                    addResult (display.scan, status);
+                    ++display.scan.reused;
+                    continue;
+                }
+
             if (! request.force && cached != nullptr
                 && ((exclude && cached->outcome.status == "excluded")
                     || (! exclude && (cached->outcome.status == "valid" || failed (cached->outcome.status)))))
@@ -703,6 +724,9 @@ void Scanner::run()
                 display.inventory = std::move (inventory);
             }
         }
+
+        if (adopted > 0 && error.wasOk())   // (their new fingerprints: a later "Scan changes" reuses them too)
+            error = catalog.saveNow();
     }
     if (acquired)
         exclusive.exit();

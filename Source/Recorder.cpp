@@ -66,6 +66,7 @@ void Recorder::attachTo (te::Edit* newEdit)
 
     ++editGeneration;
     edit = newEdit;
+    recentTakes.clear();
 
     if (edit == nullptr)
         return;
@@ -544,6 +545,33 @@ void Recorder::addTake (const AssetStore::ImportResult& result, const juce::File
         log ("Take added: " + channel->getName() + " (" + juce::String (durationSeconds, 1)
               + " s) - it is being sent to the others");
 
+    if (auto* channel = song::findChannel (*edit, clip[song::ids::ch].toString()))
+        recentTakes.push_back ({ clip, channel->getName(), juce::Time::getMillisecondCounter() });
+    takeWatch.startTimer (500);
+
     if (onTakeAdded)
         onTakeAdded (clip);
+}
+
+void Recorder::watchTakes()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+
+    for (auto it = recentTakes.begin(); it != recentTakes.end();)
+    {
+        if (edit != nullptr && ! it->clip.isAChildOf (edit->state))
+        {
+            const bool undone = edit->getUndoManager().canRedo();
+            log ("The take " + it->name + " left the playlist " + juce::String ((now - it->addedAt) / 1000.0, 1) + " s after it was added"
+                  + (undone ? " (undone: Ctrl+Y brings it back)" : ""));
+            it = recentTakes.erase (it);
+        }
+        else if (now - it->addedAt > 60000)
+            it = recentTakes.erase (it);
+        else
+            ++it;
+    }
+
+    if (recentTakes.empty())
+        takeWatch.stopTimer();
 }
