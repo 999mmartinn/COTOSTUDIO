@@ -411,6 +411,10 @@ int Session::getNumConnectedPeers() const
 
 juce::String Session::getStatusText() const
 {
+    if (retrying)
+        return mode == Mode::connecting ? TRANS ("Synchronising...") : TRANS ("Reconnecting...") + " " + juce::String (attempts) + "/4";
+    if (draftNeeded)
+        return TRANS ("Saving local draft...");
     switch (mode)
     {
         case Mode::offline:     return TRANS ("Offline");
@@ -927,13 +931,12 @@ bool Session::startHosting (int port)
         return false;
     }
 
+    sessionID = juce::Uuid().toString();
+    endpointPort = port;
     mode = Mode::hosting;
     peerIndex = 0;
     log ("Hosting on port " + juce::String (port));
 
-    const auto tailscale = findTailscaleAddress();
-    log (tailscale.isNotEmpty() ? "Your friends join with your Tailscale address: " + tailscale
-                                : juce::String ("Tailscale isn't running on this PC; friends on your Wi-Fi can join with your local address"));
     rebuildRoster();
     statusChanged();
     return true;
@@ -941,6 +944,8 @@ bool Session::startHosting (int port)
 
 bool Session::join (const juce::String& hostAddress, int port)
 {
+    if (draftNeeded || isRecording() || recorder->isBusy() || isBusyWithFile())
+        return false;
     if (isProjectInSafeMode())
     {
         log (TRANS ("Reopen the project normally before starting or joining a session."));
@@ -949,6 +954,9 @@ bool Session::join (const juce::String& hostAddress, int port)
 
     leave();
 
+    endpoint = hostAddress;
+    endpointPort = port;
+    localChanges = false;
     hostLink = std::make_unique<PeerConnection> (*this);
     mode = Mode::connecting;
     statusChanged();
@@ -957,17 +965,22 @@ bool Session::join (const juce::String& hostAddress, int port)
     {
         hostLink.reset();
         mode = Mode::offline;
-        log ("Could not connect to " + hostAddress + ":" + juce::String (port));
+        log (TRANS ("Could not connect to the host"));
         statusChanged();
         return false;
     }
 
-    log ("Connected to " + hostAddress + ":" + juce::String (port) + ", waiting for the song...");
+    handshakeDeadline = tick + 30;
+    log (TRANS ("Waiting for the song..."));
     return true;
 }
 
 void Session::leave()
 {
+    retrying = resumePlayback = false;
+    handshakeDeadline = attempts = 0;
+    deferredSnapshot = {};
+    sessionID.clear();
     if (server != nullptr)
         server->stop();
 
@@ -1030,6 +1043,18 @@ void Session::handleConnectionLost (PeerConnection& c)
     if (&c == hostLink.get())
     {
         log ("Lost the connection to the host. You keep your copy of the song.");
+        if (mode == Mode::joined && sessionID.isNotEmpty())
+        {
+            retrying = true;
+            localChanges = localSeq != acknowledged || pendingOps.getNumChildren() != 0
+                           || isRecording() || recorder->isBusy();
+            attempts = 0;
+        }
+        else if (! retrying)
+            log (TRANS ("Handshake failed. Both participants need COTOSTUDIO 2.7."));
+        retryAt = tick + 4;
+        pendingOps.removeAllChildren (nullptr);
+        deferredSnapshot = {};
         resetSessionOnlyState();
         mode = Mode::offline;
 
@@ -1058,7 +1083,12 @@ void Session::handleConnectionLost (PeerConnection& c)
 
 void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
 {
+    if (mode != Mode::hosting && (&from != hostLink.get() || mode == Mode::offline))
+        return;
     const auto type = msg[ids::type].toString();
+
+    if (mode == Mode::connecting && type != "snapshot")
+        return;
 
     if (type == "assetGet" || type == "asset" || type == "assetNone")
     {
@@ -1307,6 +1337,7 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
         if ((int) msg[ids::ack] != localSeq)
             return;
 
+        acknowledged = localSeq;
         const bool match = msg[ids::hash].toString() == juce::String (editSync->computeHash());
 
         if (match != lastHashMatched)
@@ -1336,6 +1367,8 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
 //==============================================================================
 void Session::sendLocalOp (const juce::ValueTree& op)
 {
+    if (retrying || mode == Mode::connecting)
+        localChanges = true;
     if (mode != Mode::hosting && mode != Mode::joined)
         return;
 
@@ -1538,11 +1571,37 @@ void Session::sendTransport (bool patternOnly, const juce::String& recordingBy, 
     }
 }
 
+void Session::clearSection()
+{
+    if (compiler != nullptr && compiler->sectionEnd > 0)
+    {
+        compiler->sectionStart = compiler->sectionEnd = 0;
+        compiler->compileNow();
+    }
+}
+
+void Session::playSection (double start, double end)
+{
+    if (compiler == nullptr || following || isRecording() || recorder->getPunch().isActive() || end <= start)
+        return;
+    compiler->setSongMode (true);
+    compiler->sectionStart = start;
+    compiler->sectionEnd = end;
+    compiler->compileNow();
+    auto& transport = edit->getTransport();
+    transport.setPosition (edit->tempoSequence.toTime (te::BeatPosition::fromBeats (start)));
+    if (! transport.isPlaying())
+        transport.play (false);
+    if (onTransportChanged)
+        onTransportChanged();
+}
+
 void Session::setPlaying (bool shouldPlay, double startSeconds)
 {
     if (edit == nullptr || following)
         return;
 
+    clearSection();
     auto& transport = edit->getTransport();
 
     if (shouldPlay)
@@ -1574,6 +1633,7 @@ bool Session::startRecording (double startSeconds)
     if (edit == nullptr || isRecording() || following)
         return false;
 
+    clearSection();
     if (compiler != nullptr)
     {
         compiler->setSongMode (true);   // takes land in the playlist
@@ -1614,6 +1674,7 @@ void Session::setSongMode (bool shouldBeSong)
     if (compiler == nullptr || following || shouldBeSong == compiler->isSongMode())
         return;
 
+    clearSection();
     compiler->setSongMode (shouldBeSong);
     sendTransport (true);
 
@@ -1853,7 +1914,8 @@ juce::String Session::joinShare (const juce::String& rosterID)
     {
         // Straight from one person's playback to another's (where you were before stays saved).
         const auto old = shareOwner;
-        shareOwner = target;
+        clearSection();
+    shareOwner = target;
         lastOfferedPattern = {};
         log ("Listening along with " + nameOf (shareOwner) + " (they control playback; click the Listen button to leave)");
         sendPresence ("joined", target);
@@ -2328,6 +2390,8 @@ void Session::sendSnapshotTo (PeerConnection& c, const juce::String& reason, con
 
     juce::ValueTree msg (ids::MSG);
     msg.setProperty (ids::type, "snapshot", nullptr);
+    msg.setProperty ("sessionID", sessionID, nullptr);
+    msg.setProperty (ids::protocol, protocolVersion, nullptr);
     msg.setProperty (ids::peer, c.peerIndex, nullptr);
     msg.setProperty (ids::reason, reason, nullptr);
     msg.setProperty (songNumberID, songNumber, nullptr);
@@ -2400,6 +2464,8 @@ juce::String Session::replaceSong (std::unique_ptr<te::Edit> newEdit, const juce
     if (newEdit == nullptr)
         return "Could not open the song";
 
+    if (retrying)
+        leave();
     deferredSnapshot = {};
     lastReplaceReason = "own";
 
@@ -2642,8 +2708,26 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
     if (msg.getNumChildren() != 1)
         return;
 
-    auto state = msg.getChild (0).createCopy();
     const auto reason = msg[ids::reason].toString();
+    if (reason == "join")
+    {
+        if (editSync != nullptr)
+            editSync->flushNow();
+        const auto incoming = msg["sessionID"].toString();
+        if ((int) msg[ids::protocol] != protocolVersion || incoming.isEmpty()
+            || isRecording() || recorder->isBusy() || localChanges
+            || (retrying && (incoming != sessionID || (int) msg[songNumberID] != songNumber)))
+        {
+            keepDraft();
+            return;
+        }
+        sessionID = incoming;
+        localSeq = acknowledged = 0;
+        resumePlayback = retrying;
+        retrying = false;
+        handshakeDeadline = 0;
+    }
+    auto state = msg.getChild (0).createCopy();
 
     // Replacing the song object would end a recording: wait until the take is saved.
     if (reason != "join" && (isRecording() || recorder->isBusy()))
@@ -2710,11 +2794,12 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
     hashMismatchCount = 0;
     lastHashMatched = true;
     mode = Mode::joined;
-    lastReplaceReason = reason;
+    lastReplaceReason = resumePlayback ? "reconnect" : reason;
 
     // Playback is this PC's own: a fresh copy of the same song keeps it going where it was;
     // a different song (joining, or the host switched songs) starts stopped at the beginning.
-    const bool sameSong = edit != nullptr && reason != "join" && reason != "newSong";
+    const bool sameSong = edit != nullptr && (resumePlayback || (reason != "join" && reason != "newSong"));
+    resumePlayback = false;
     const auto playback = captureLocalPlayback();
 
     if (edit != nullptr && edit->getTransport().isPlaying())
@@ -2746,9 +2831,85 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
 }
 
 //==============================================================================
+// Do not dispose of a PeerConnection from inside its own message callback.
+void Session::keepDraft()
+{
+    retrying = false;
+    draftNeeded = true;
+    mode = Mode::offline;
+    deferredSnapshot = {};
+    pendingOps.removeAllChildren (nullptr);
+    statusChanged();
+}
+
+void Session::retryConnection()
+{
+    if (draftNeeded)
+    {
+        if (hostLink != nullptr)
+            leave();
+        if (isRecording() || recorder->isBusy())
+            return;
+
+        draftNeeded = false;
+        const auto file = appdata::projectsFolder().getChildFile ("Drafts")
+                            .getChildFile (juce::Uuid().toString()).getChildFile ("Draft.cotosong");
+        saveProject (file, true, [weak = juce::WeakReference<Session> (this), file] (project::SaveResult r)
+        {
+            if (weak == nullptr)
+                return;
+            weak->log (r.ok() ? TRANS ("Local draft saved. Use Join to return to the shared song.") + " " + file.getFullPathName()
+                              : TRANS ("Draft failed. Save your copy before joining.") + " " + r.error);
+            if (r.audioMissing > 0)
+                weak->log (TRANS ("Some audio is still missing from the draft."));
+            weak->statusChanged();
+        });
+        return;
+    }
+
+    if (mode == Mode::connecting && handshakeDeadline > 0 && tick >= handshakeDeadline)
+    {
+        if (isRecording() || recorder->isBusy() || localChanges)
+            keepDraft();
+        else
+            leave();
+        return;
+    }
+
+    if (! retrying || mode != Mode::offline || tick < retryAt || hostLink != nullptr)
+        return;
+    if (editSync != nullptr)
+        editSync->flushNow();
+    if (localChanges || isRecording() || recorder->isBusy())
+    {
+        keepDraft();
+        return;
+    }
+    if (attempts >= 4)
+    {
+        leave();
+        log (TRANS ("Reconnect stopped. Your local copy is still open."));
+        statusChanged();
+        return;
+    }
+
+    ++attempts;
+    mode = Mode::connecting;
+    handshakeDeadline = tick + 30;
+    hostLink = std::make_unique<PeerConnection> (*this);
+    if (! hostLink->connectToSocket (endpoint, endpointPort, 500))
+    {
+        hostLink.reset();
+        mode = Mode::offline;
+        retryAt = tick + (2 << attempts);
+    }
+    statusChanged();
+}
+
 void Session::timerCallback()
 {
     ++tick;
+    retryConnection();
 
     // Dropouts of the sound card (the audio could not be made in time): logged with the
     // time, to tell them from other silences.

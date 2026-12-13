@@ -3,6 +3,9 @@
 //   SyncTest --selftest [--plugin=<path to a VST3 effect>] [--dump=<dir>]
 
 #include "SelfTest.h"
+#include "Invitation.h"
+#include "Sections.h"
+#include "PianoRoll.h"
 #include "Recovery.h"
 #include "Watchdog.h"
 #include "Bouncer.h"
@@ -1888,6 +1891,57 @@ private:
                     && compiled (host, "Kick").size() == 4 && compiled (host, "Hat").size() == 4;
             } });
 
+        steps.push_back ({ "2.7 invitations: manual Join, Unicode, invalid addresses and incompatible protocol",
+            {}, []
+            {
+                using collab::Invitation;
+                Invitation invite { "100.85.1.2", juce::String::fromUTF8 ("Música + uno"), 47800, 14 };
+                auto parsed = Invitation::parse (invite.encode(), "1");
+                return parsed.name == invite.name && parsed.address == invite.address && parsed.port == 47800
+                    && parsed.protocol == collab::Session::protocolVersion
+                    && Invitation::parse ("127.0.0.1", "47800").port == 47800
+                    && Invitation::parse ("cotostudio://100.64.1.1:42/13/test", "1").protocol == 13
+                    && ! Invitation::parse ("cotostudio://100.64.0.256:42/14/test", "1").port
+                    && ! Invitation::parse ("cotostudio://bad", "1").port
+                    && ! Invitation::parse ("invalid text", "1").port
+                    && ! Invitation::parse ("localhost", "65536").port;
+            } });
+
+        steps.push_back ({ "2.7 wheel: a wide one-bar Piano Roll keeps the beat under the pointer",
+            {}, [this]
+            {
+                EditorState st (host);
+                PianoRoll piano (st);
+                return piano.checkWheelAnchorForTest();
+            } });
+
+        steps.push_back ({ "2.7 sections: coincident markers, edge clips, late collision, new IDs, references and one Undo",
+            {}, [this]
+            {
+                auto songEdit = te::createEmptyEdit (engine, juce::File());
+                auto& e = *songEdit;
+                song::createDefaultSong (e);
+                auto pat = song::addPattern (e, "Section", 1)[song::ids::sid].toString();
+                auto a = song::addMarker (e, 64, "A", "test")[song::ids::sid].toString();
+                song::addMarker (e, 64, "B", "test");
+                auto c = song::addMarker (e, 72, "C", "test")[song::ids::sid].toString();
+                auto r = sections::rangeFor (e, a);
+                auto cl = song::addClip (e, pat, 2, 65);
+                song::addClip (e, pat, 3, 70);
+                auto preview = sections::inspect (e, r, 80);
+                if (r.end != 72 || sections::rangeFor (e, c, 92).end != 92 || preview.clips.size() != 1
+                    || preview.excluded != 1 || ! preview.allowed()) return false;
+                auto late = song::addClip (e, pat, 2, 80);
+                if (sections::duplicate (e, r, 80)) return false;
+                song::removeClip (e, late);
+                auto n = song::getClips (e).size();
+                if (! sections::duplicate (e, r, 80)) return false;
+                auto copy = song::getClips (e).getLast();
+                return copy[song::ids::sid] != cl[song::ids::sid] && copy[song::ids::pattern].toString() == pat
+                       && (double) copy[song::ids::start] == 81 && e.getUndoManager().undo()
+                       && song::getClips (e).size() == n;
+            } });
+
         steps.push_back ({ "An untouched new song still counts as unchanged once the engine has settled (no '*' in the title)",
             {},
             [this] { return host.getSync()->computeContentHash() == newSongHash; },
@@ -1901,6 +1955,11 @@ private:
         steps.push_back ({ "Two peers join and receive the song",
             [this] { peer1.join ("127.0.0.1", port); peer2.join ("127.0.0.1", port); },
             [this] { return allJoined() && hashesEqual() && compiledEqualEverywhere(); } });
+
+        steps.push_back ({ "2.7 reconnect: an interrupted TCP session rejoins the same song exactly once",
+            [this] { peer1.interruptLinkForTest(); },
+            [this] { return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
+                             && peer1.getLastReplaceReason() == "reconnect"; }, 12000, 2400 });
 
         steps.push_back ({ "Session RTT: ignore stale and duplicate replies, expire samples and report both directions",
             {},

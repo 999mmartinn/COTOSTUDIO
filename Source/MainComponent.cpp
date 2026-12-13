@@ -3,6 +3,8 @@
  #include "PluginScanner.h"
 #endif
 #include "MainComponent.h"
+#include "ActionSearch.h"
+#include "Sections.h"
 #include "FileDialogs.h"
 #include "PopupMenuOptions.h"
 #include "Backups.h"
@@ -702,6 +704,7 @@ MainComponent::MainComponent (te::Engine& e)
     patternMenuButton.onClick = [this] { showPatternMenu(); };
 
     state.onSelectionChanged = [this] { refresh(); };
+    playlist.showSections = [this] { showActions (true); };
     state.showPianoRoll = [this] { showPanel (Panel::pianoRoll); };
     state.showPianoRollFullScreen = [this] { showPianoRollFullScreen(); };
 
@@ -774,6 +777,8 @@ MainComponent::MainComponent (te::Engine& e)
     session.onEditAboutToBeReplaced = [this] { unwatchEdit(); };
     session.onEditReplaced = [this]
     {
+        history.clear();
+        sectionEnds.clear();
         watchEdit();
         playlist.modelChanged ({});
         songStartedAt = juce::Time::getCurrentTime();
@@ -1384,6 +1389,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     const auto cmd = juce::ModifierKeys::commandModifier;
 
+    if (key == juce::KeyPress ('p', cmd | juce::ModifierKeys::shiftModifier, 0))
+    {
+        if (dynamic_cast<juce::TextEditor*> (getCurrentlyFocusedComponent()) != nullptr
+            || getCurrentlyModalComponent() != nullptr)
+            return false;
+        showActions();
+        return true;
+    }
     if (key == juce::KeyPress ('z', cmd, 0))                                        { undo (false); return true; }
     if (key == juce::KeyPress ('s', cmd, 0))                                        { saveSong (false); return true; }
     if (key == juce::KeyPress ('s', cmd | juce::ModifierKeys::shiftModifier, 0))     { saveSong (true); return true; }
@@ -2580,6 +2593,9 @@ void MainComponent::showFileMenu()
         return i;
     };
 
+    m.addItem (item (36, TRANS ("Search actions..."), true, "Ctrl+Shift+P"));
+    m.addItem (37, TRANS ("Sections"));
+    m.addSeparator();
     const auto templates = appdata::findTemplates();
     const auto startFrom = defaultTemplate();
 
@@ -2659,7 +2675,8 @@ void MainComponent::showFileMenu()
             return;
         }
 
-        if (r == 30)       saveAsTemplate();
+        if (r == 36 || r == 37) showActions (r == 37);
+        else if (r == 30)  saveAsTemplate();
         else if (r == 34)  importFlTemplate();
         else if (r == 35)  showRecovery();
         else if (r == 36)  openSong (true);
@@ -3676,7 +3693,19 @@ void MainComponent::showSessionPanel()
 {
     SessionPanel::Callbacks callbacks;
     callbacks.host = [this] (int port) { session.startHosting (port); refresh(); };
-    callbacks.join = [this] (const juce::String& address, int port) { session.join (address, port); refresh(); };
+    callbacks.join = [this] (const juce::String& address, int port)
+    {
+        auto join = [safe = juce::Component::SafePointer<MainComponent> (this), address, port]
+        {
+            if (safe && safe->session.getMode() == collab::Session::Mode::offline)
+            {
+                safe->session.join (address, port);
+                safe->refresh();
+            }
+        };
+        if (dirty) askToSaveChanges (join);
+        else join();
+    };
     callbacks.leave = [this] { session.leave(); refresh(); };
 
     auto panel = std::make_unique<SessionPanel> (session, *settings(), std::move (callbacks));
@@ -4103,4 +4132,179 @@ void MainComponent::resized()
     statusBar.toFront (false);   // (a floating panel dragged low goes under it)
 
     updateWindowButtons();
+}
+
+void MainComponent::rememberView()
+{
+    if (history.size() >= 24) history.erase (history.begin());
+    history.push_back ({ state.viewedPattern, state.selectedChannel, state.selectedInsert,
+                         state.placeAudioChannel, state.placeAudioClip, playlist.currentView(),
+                         bottomTabs.getCurrentTabIndex(), maximised, state.songStartBeat, getCurrentlyFocusedComponent() });
+}
+
+void MainComponent::goBack()
+{
+    auto* edit = state.getEdit();
+    if (! edit || history.empty()) return;
+    auto h = history.back();
+    history.pop_back();
+    if (h.pattern.isEmpty() || song::findPattern (*edit, h.pattern).isValid()) state.viewedPattern = h.pattern;
+    if (h.channel.isEmpty() || song::findChannel (*edit, h.channel)) state.selectedChannel = h.channel;
+    if (h.insert.isEmpty() || song::findInsert (*edit, h.insert)) state.selectedInsert = h.insert;
+    if (h.audioChannel.isEmpty() || song::findChannel (*edit, h.audioChannel))
+    {
+        state.placeAudioChannel = h.audioChannel;
+        state.placeAudioClip = h.audioClip;
+    }
+    state.songStartBeat = h.beat;
+    setMaximised (h.size);
+    bottomTabs.setCurrentTabIndex (h.tab);
+    refresh();
+    playlist.restoreView (h.view);
+    if (h.focus && h.focus->isShowing())
+        h.focus->grabKeyboardFocus();
+}
+
+void MainComponent::showActions (bool sectionsOnly)
+{
+    auto* edit = state.getEdit();
+    if (! edit) return;
+    auto search = std::make_unique<ActionSearch>();
+    auto safe = juce::Component::SafePointer<MainComponent> (this);
+    auto root = edit->state;
+    auto command = [safe, root] (auto action)
+    {
+        return [safe, root, action]
+        {
+            if (safe && safe->state.getEdit() && safe->state.getEdit()->state == root)
+                action (*safe, *safe->state.getEdit());
+        };
+    };
+    const juce::String ok;
+    if (! sectionsOnly)
+    {
+        search->add (TRANS ("Back to previous view"), "back volver", command ([] (auto& m, auto&) { m.goBack(); }),
+                     {}, history.empty() ? TRANS ("No previous view") : ok);
+        search->add (TRANS ("Export audio"), "stems export audio exportar pistas wav mp3 flac",
+                     command ([] (auto& m, auto&) { m.showExportDialog(); }), "Ctrl+R",
+                     exporter.isRunning() ? TRANS ("Export in progress") : session.isProjectInSafeMode() ? TRANS ("Reopen the project normally to scan or render with external plugins.") : ok);
+        search->add (TRANS ("Open song..."), "open project abrir proyecto", command ([] (auto& m, auto&)
+        {
+            if (m.session.canReplaceSong()) m.openSong();
+        }), "Ctrl+O", session.canReplaceSong() ? ok : TRANS ("Only the host can open a song"));
+        auto clip = playlist.actionClip();
+        auto sid = clip[song::ids::sid].toString();
+        search->add (TRANS ("Strip silence (cut the quiet parts out)"), "strip silence quitar silencios recortar",
+                     command ([sid] (auto& m, auto&) { m.playlist.stripSelected (sid); }), {},
+                     song::isAudioClip (clip) && ! clip.hasProperty ("compGroup") ? ok : TRANS ("Select one audio clip"));
+        const auto patternID = clip.isValid() ? clip[song::ids::pattern].toString() : state.getPattern()[song::ids::sid].toString();
+        auto pattern = song::findPattern (*edit, patternID);
+        juce::StringArray channels;
+        if (clip.isValid() && pattern.isValid())
+        {
+            for (auto* track : song::getChannels (*edit))
+                if (! song::isAudioChannel (*track) && ! song::getNotes (pattern, song::getChannelID (*track)).isEmpty())
+                    channels.add (song::getChannelID (*track));
+        }
+        else if (song::isAudioClip (clip))
+            channels.add (clip[song::ids::ch].toString());
+        else if (! clip.isValid() && state.selectedChannel.isNotEmpty())
+            channels.add (state.selectedChannel);
+
+        if (channels.isEmpty())
+            search->add (TRANS ("Open insert"), "insert mixer mezclador", {}, {}, TRANS ("Select a channel or pattern clip"));
+        for (auto id : channels)
+        {
+            auto* channel = song::findChannel (*edit, id);
+            if (! channel) continue;
+            auto label = "  ·  " + channel->getName();
+            auto valid = [sid, id, patternID] (auto& m, auto& e)
+            {
+                if (! song::findChannel (e, id)) return false;
+                if (sid.isEmpty()) return true;
+                auto c = m.playlist.actionClip();
+                if (c[song::ids::sid].toString() != sid) return false;
+                if (song::isAudioClip (c)) return c[song::ids::ch].toString() == id;
+                return c[song::ids::pattern].toString() == patternID && ! song::getNotes (song::findPattern (e, patternID), id).isEmpty();
+            };
+            search->add (TRANS ("Open insert") + label, "insert mixer mezclador canal channel",
+                         command ([valid, id] (auto& m, auto& e)
+            {
+                if (! valid (m, e)) return;
+                m.rememberView();
+                auto* insert = song::resolveRoute (e, *song::findChannel (e, id));
+                m.state.selectedChannel = id;
+                m.state.selectedInsert = insert ? insert->itemID.toString() : juce::String();
+                m.showMixer();
+                m.refresh();
+            }));
+            if (! song::isAudioChannel (*channel) && pattern.isValid())
+                search->add (TRANS ("Piano roll") + label, "pattern canal channel patron patrón piano",
+                             command ([id, patternID, valid] (auto& m, auto& e)
+                {
+                    if (! valid (m, e) || ! song::findPattern (e, patternID).isValid()) return;
+                    m.rememberView();
+                    m.state.viewPattern (patternID);
+                    m.state.selectedChannel = id;
+                    m.state.rememberChannel();
+                    m.showPanel (Panel::pianoRoll);
+                    m.refresh();
+                }), pattern[song::ids::name].toString());
+        }
+    }
+
+    auto markers = song::getMarkers (*edit);
+    if (markers.isEmpty())
+        search->add (TRANS ("Sections"), "markers marcadores", {}, {}, TRANS ("Add a marker on the Playlist ruler"));
+    for (auto marker : markers)
+    {
+        auto id = marker[song::ids::sid].toString();
+        auto range = sections::rangeFor (*edit, id, sectionEnds[id]);
+        auto name = marker[song::ids::text].toString();
+        auto colour = song::getMarkerColour (marker);
+        auto bars = state.getBeatsPerBar();
+        auto hint = TRANS ("Bars") + " " + juce::String (1 + range.start / bars, 2) + " – " + juce::String (1 + range.end / bars, 2);
+        auto title = name + "   ·   ";
+        auto keyword = "marker marcador section sección " + name;
+        search->add (title + TRANS ("Go to marker"), keyword + " ir go", command ([id] (auto& m, auto& e)
+        {
+            auto markerNow = song::findMarker (e, id);
+            if (! markerNow.isValid()) return;
+            m.rememberView();
+            if (m.maximised == Maximised::pianoRoll) m.setMaximised (Maximised::none);
+            m.playlist.revealBeat (song::getMarkerBeat (markerNow));
+        }), hint, {}, colour);
+        search->add (title + TRANS ("Loop locally"), keyword + " loop bucle", command ([id] (auto& m, auto& e)
+        {
+            auto section = sections::rangeFor (e, id, m.sectionEnds[id]);
+            if (section.valid()) m.session.playSection (section.start, section.end);
+        }), hint, session.isFollowingShare() || session.isRecording() || session.getRecorder().getPunch().isActive()
+                      ? TRANS ("Stop recording, Listen and punch first") : ok, colour);
+        search->add (title + TRANS ("Duplicate section"), keyword + " duplicate duplicar", command ([id] (auto& m, auto&)
+        {
+            m.playlist.duplicateSection (id, m.sectionEnds[id]);
+        }), hint, {}, colour);
+        if (range.last)
+            search->add (title + TRANS ("Set end bar"), keyword + " end final", command ([id, safe, root] (auto& m, auto& e)
+            {
+                auto section = sections::rangeFor (e, id, m.sectionEnds[id]);
+                if (! section.last) return;
+                auto* w = new juce::AlertWindow (TRANS ("Set end bar"), TRANS ("Loop ends at the start of this bar"),
+                                                 juce::MessageBoxIconType::NoIcon, filedialogs::owner (&m));
+                w->addTextEditor ("bar", juce::String (1 + (int) std::ceil (section.end / m.state.getBeatsPerBar())));
+                w->getTextEditor ("bar")->setInputRestrictions (5, "0123456789");
+                w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([w, safe, root, id] (int result)
+                {
+                    if (! safe || result != 1 || ! safe->state.getEdit() || safe->state.getEdit()->state != root) return;
+                    auto last = sections::rangeFor (*safe->state.getEdit(), id);
+                    double end = (w->getTextEditorContents ("bar").getIntValue() - 1) * safe->state.getBeatsPerBar();
+                    if (last.last && end > last.start) safe->sectionEnds[id] = end;
+                }), true);
+            }), hint, {}, colour);
+    }
+    auto anchor = sectionsOnly ? juce::Rectangle<int> (8, getHeight() / 2, 1, 1)
+                               : juce::Rectangle<int> (getWidth() / 2, 48, 1, 1);
+    search.release()->open (*this, anchor);
 }

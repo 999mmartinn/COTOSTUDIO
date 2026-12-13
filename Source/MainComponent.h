@@ -209,6 +209,9 @@ private:
     void togglePanelFullScreen (Panel);
     /** The piano roll full screen, wherever it lives (docked, floating or its own window). */
     void showPianoRollFullScreen();
+    void showActions (bool sectionsOnly = false);
+    void rememberView();
+    void goBack();
     void showMixer()                             { showPanel (Panel::mixer); }
 
     // Full screen inside the main window: the playlist or the piano roll fills the body.
@@ -216,6 +219,17 @@ private:
     Maximised maximised = Maximised::none;
     void setMaximised (Maximised);
     void updateFullScreenButtons();
+    struct Navigation
+    {
+        juce::String pattern, channel, insert, audioChannel, audioClip;
+        Playlist::View view;
+        int tab;
+        Maximised size;
+        double beat;
+        juce::Component::SafePointer<juce::Component> focus;
+    };
+    std::vector<Navigation> history;
+    std::map<juce::String, double> sectionEnds;
 
     juce::String lastSoundsState;
     int ticksSinceSoundsSave = 0;

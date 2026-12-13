@@ -2557,3 +2557,25 @@ void PianoRoll::timerCallback()
         }
     }
 }
+
+bool PianoRoll::checkWheelAnchorForTest()
+{
+    setSize (2100, 620);
+    const float x = 1372.0f;
+    const auto now = juce::Time::getCurrentTime();
+    const juce::Point<float> pt (x, 6);
+    auto* r = ruler.get();
+    juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), pt, {}, 0, 0, 0, 0, 0, r, r, now, pt, now, 0, false);
+    auto before = grid->pixelsPerBeat;
+    auto beat = r->gridX (x) / before;
+    juce::MouseWheelDetails wheel {};
+    wheel.deltaY = 1;
+    for (int i = 0; i < 5; ++i)
+        r->mouseWheelMove (e, wheel);
+    if (grid->pixelsPerBeat <= before * 2 || std::abs (r->xForBeat (beat) - x) > 3.0f)
+        return false;
+    wheel.deltaY = -1;
+    for (int i = 0; i < 6; ++i)
+        r->mouseWheelMove (e, wheel);
+    return grid->pixelsPerBeat == before && viewport.getViewPositionX() == 0;
+}

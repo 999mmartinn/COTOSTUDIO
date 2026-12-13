@@ -85,6 +85,9 @@ private:
     juce::TextEditor portEditor, addressEditor;
     juce::TextButton hostButton { TRANS ("Host") }, joinButton { TRANS ("Join") }, leaveButton { TRANS ("Leave the session") }, copyButton { TRANS ("Copy") };
     juce::String invite;
+    juce::Label destination;
+    juce::ComboBox recent;
+    juce::StringArray endpoints;
 };
 
 //==============================================================================

@@ -1,4 +1,5 @@
 #include "Playlist.h"
+#include "Sections.h"
 #include "FileDialogs.h"
 #include "AudioTools.h"
 #include "FileImport.h"
@@ -4293,6 +4294,8 @@ Playlist::Playlist (EditorState& s) : state (s)
     importButton.setTooltip (TRANS ("Add audio files (WAV, MP3, FLAC...) to the song. You can also drag them onto a lane"));
     importButton.onClick = [this] { showImportDialog(); };
     addAndMakeVisible (importButton);
+    addAndMakeVisible (sectionsButton);
+    sectionsButton.onClick = [this] { if (showSections) showSections(); };
 
     automateButton.setTooltip (TRANS ("Make an automation clip for any knob: the one you moved last, or pick one (channels, mixer, plugins). Automation plays in SONG mode"));
     automateButton.onClick = [this] { showAutomateMenu(); };
@@ -5036,7 +5039,9 @@ void Playlist::resized()
     drawToolButton.setBounds (top.removeFromRight (30));
     top.removeFromRight (8);
     const int titleWidth = (int) std::ceil (juce::GlyphArrangement::getStringWidth (theme::type::title(), TRANS ("Playlist"))) + 14;
-    title.setBounds (top.withTrimmedLeft (4 + titleWidth));
+    top.removeFromLeft (4 + titleWidth);
+    sectionsButton.setBounds (top.getWidth() >= 84 ? top.removeFromLeft (84) : juce::Rectangle<int>());
+    title.setBounds (top.withTrimmedLeft (6));
 
     auto rulerRow = r.removeFromTop (rulerHeight);
     rulerRow.removeFromLeft (laneHeaderWidth);
@@ -5338,4 +5343,96 @@ void Playlist::onFrame()
         lastPlayheadX = x;
     }
 
+}
+
+Playlist::View Playlist::currentView() const
+{
+    return { viewport->getViewPosition(), lanes->selected };
+}
+
+void Playlist::restoreView (const View& v)
+{
+    viewport->setViewPosition (v.position);
+    lanes->selected.clear();
+    if (auto* edit = state.getEdit())
+        for (auto c : getClips (*edit))
+            if (v.selection.contains (c[ids::sid].toString()))
+                lanes->selected.add (c[ids::sid].toString());
+    lanes->repaint();
+}
+
+juce::ValueTree Playlist::actionClip() const
+{
+    if (auto* edit = state.getEdit())
+    {
+        auto sid = lanes->selected.isEmpty() ? state.placeAudioClip : lanes->selected[0];
+        if (lanes->selected.size() > 1 || sid.isEmpty()) return {};
+        for (auto c : getClips (*edit))
+            if (c[ids::sid].toString() == sid && (! lanes->selected.isEmpty()
+                || (isAudioClip (c) && c[ids::ch].toString() == state.placeAudioChannel)))
+                return c;
+    }
+    return {};
+}
+
+void Playlist::stripSelected (const juce::String& sid)
+{
+    auto clip = actionClip();
+    if (clip.isValid() && clip[ids::sid].toString() == sid && ! clip.hasProperty ("compGroup"))
+        stripSilence (state, clip);
+}
+
+void Playlist::revealBeat (double beat)
+{
+    viewport->setViewPosition (juce::jmax (0, juce::roundToInt (beat * pixelsPerBeat) - 24), viewport->getViewPositionY());
+    state.songStartBeat = beat;
+    repaint();
+}
+
+void Playlist::duplicateSection (juce::String sid, double endBeat)
+{
+    auto* edit = state.getEdit();
+    if (edit == nullptr) return;
+    auto range = sections::rangeFor (*edit, sid, endBeat);
+    if (! range.valid()) return;
+    auto bar = state.getBeatsPerBar();
+    auto* ask = new juce::AlertWindow (TRANS ("Duplicate section"), TRANS ("Only complete clips on clear tracks."),
+                                       juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
+    ask->addTextEditor ("bar", juce::String ((int) std::ceil (range.end / bar) + 1), TRANS ("Destination bar"));
+    ask->getTextEditor ("bar")->setInputRestrictions (5, "0123456789");
+    ask->addButton (TRANS ("Preview"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    ask->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    auto safe = juce::Component::SafePointer<Playlist> (this);
+    auto root = edit->state;
+    ask->enterModalState (true, juce::ModalCallbackFunction::create ([safe, ask, sid, root, bar, range] (int r)
+    {
+        if (! safe || r != 1) return;
+        auto* e = safe->state.getEdit();
+        const int to = ask->getTextEditorContents ("bar").getIntValue();
+        if (! e || e->state != root || to < 1 || bar != safe->state.getBeatsPerBar()) return;
+        auto now = sections::rangeFor (*e, sid, range.end);
+        if (now.start != range.start || now.end != range.end) return;
+        const double destination = bar * (to - 1);
+        auto p = sections::inspect (*e, range, destination);
+        juce::StringArray lanesUsed;
+        for (auto lane : p.lanes) lanesUsed.add (juce::String (lane + 1));
+        juce::String info;
+        info << TRANS ("Bars") << " " << juce::String (1 + range.start / bar, 2) << " – " << juce::String (1 + range.end / bar, 2)
+             << " → " << to << "\n" << TRANS ("Tracks") << "  " << lanesUsed.joinIntoString (", ")
+             << "\n" << TRANS ("Clips") << "  " << p.clips.size() << "    " << TRANS ("Collisions") << "  " << p.collisions
+             << "\n" << TRANS ("Excluded clips") << "  " << p.excluded << "\n"
+             << TRANS ("Edges, comps, automation, tempo and markers stay in place.");
+        auto hash = safe->state.session.getSync()->computeContentHash();
+        auto options = juce::MessageBoxOptions().withTitle (TRANS ("Duplicate section")).withMessage (info)
+                         .withAssociatedComponent (safe.getComponent()).withButton (p.allowed() ? TRANS ("Duplicate") : TRANS ("Close"), 1);
+        if (p.allowed()) options = options.withButton (TRANS ("Cancel"), 0);
+        juce::AlertWindow::showAsync (options, [safe, root, range, destination, hash, allowed = p.allowed()] (int choice)
+        {
+            if (! safe || ! allowed || choice != 1) return;
+            auto* target = safe->state.getEdit();
+            if (! target || target->state != root || hash != safe->state.session.getSync()->computeContentHash()
+                || ! sections::duplicate (*target, range, destination))
+                safe->state.session.logMessage (TRANS ("Song changed. Preview the section again."));
+        });
+    }), true);
 }

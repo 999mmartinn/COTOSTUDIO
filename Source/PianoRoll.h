@@ -39,6 +39,7 @@ public:
     /** Gives the keyboard to the notes (so the shortcuts work straight away). */
     void focusNotes();
 
+    bool checkWheelAnchorForTest();
     static constexpr int lowestPitch = 24, highestPitch = 96, rowHeight = 14, keyboardWidth = 48;
 
     /** Own window (e.g. a second monitor) and full screen (set up by the main window). */

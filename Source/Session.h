@@ -148,6 +148,8 @@ public:
         everyone listens to their own part. While you share your playback, everyone
         following your share hears exactly what you hear. While you follow someone
         else's share, these do nothing (only the person sharing controls playback). */
+    void playSection (double start, double end);
+    void clearSection();
     void setPlaying (bool shouldPlay, double startSeconds = 0.0);
 
     /** Moves the playhead. */
@@ -255,7 +257,7 @@ public:
     /** Starts a new, empty song (no channels, no patterns) that `fill` builds before it
         replaces the current one (e.g. an imported FL Studio template). */
     juce::String newProject (std::function<void (te::Edit&)> fill, const juce::String& title = "Untitled");
-    bool canReplaceSong() const noexcept           { return mode == Mode::offline || mode == Mode::hosting; }
+    bool canReplaceSong() const noexcept           { return ! draftNeeded && (mode == Mode::offline || mode == Mode::hosting); }
     bool isBusyWithFile() const noexcept           { return fileJobsRunning > 0; }
     bool isBusyWithManualFile() const noexcept     { return fileJobsRunning > backupJobsRunning; }
     /** Why the song was last replaced: "own" (new/open here), "join", "newSong" (the host
@@ -380,11 +382,16 @@ public:
 
     juce::String peerName = juce::SystemStats::getComputerName();
 
-    static constexpr int protocolVersion = 13;  // 9 (1.2): 200 playlist tracks instead of 16
+    static constexpr int protocolVersion = 14;  // 9 (1.2): 200 playlist tracks instead of 16
                                                 // 10 (1.12.2): changes carry the song's number; fresh copies merge in place
                                                 // 11 (2.0): everyone's playback is shared; listening along is each person's choice
                                                 // 12 (2.3): five new built-in effects an older version can't load
                                                 // 13 (2.4): the Track delay effect and the Sampler's glide
+                                                // 14 (2.7): session identity, comps and shared renders
+    int hostPort() const noexcept { return endpointPort; }
+    void interruptLinkForTest() { if (hostLink) hostLink->disconnect(); }
+    bool isReconnecting() const noexcept { return retrying || draftNeeded; }
+
     static constexpr juce::uint32 magicNumber = 0x53594e43; // "SYNC"
     static constexpr juce::int64 idRangePerPeer = 1000000000; // keeps new IDs from clashing
 
@@ -433,6 +440,12 @@ private:
     Mode mode = Mode::offline;
     int peerIndex = 0;
     int nextPeerIndex = 1;
+    juce::String sessionID, endpoint;
+    int endpointPort = 0, retryAt = 0, attempts = 0, handshakeDeadline = 0;
+    bool retrying = false, draftNeeded = false, localChanges = false, resumePlayback = false;
+    int acknowledged = 0;
+    void retryConnection();
+    void keepDraft();
     int localSeq = 0;
     int hashMismatchCount = 0;
     int resyncCount = 0;

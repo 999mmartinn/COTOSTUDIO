@@ -1,3 +1,4 @@
+#include "Invitation.h"
 #include "Chrome.h"
 
 using namespace theme::colours;
@@ -233,8 +234,8 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
     const int ms = session.getRoundTripMs();
     switch (mode)
     {
-        case Mode::offline:     status = TRANS ("Offline");  detail = TRANS ("Click to host or join"); break;
-        case Mode::connecting:  status = TRANS ("Connecting..."); break;
+        case Mode::offline:     status = session.getStatusText();  detail = TRANS ("Click to host or join"); break;
+        case Mode::connecting:  status = session.getStatusText(); break;
         case Mode::hosting:
         {
             status = TRANS ("Hosting") + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (people.size()) + " "
@@ -271,7 +272,7 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
     : session (s), settings (p), callbacks (std::move (c))
 {
     using Mode = collab::Session::Mode;
-    const bool offline = session.getMode() == Mode::offline;
+    const bool offline = session.getMode() == Mode::offline && ! session.isReconnecting();
 
     portEditor.setText (settings.getValue ("port", "47800"), false);
     portEditor.setInputRestrictions (5, "0123456789");
@@ -299,14 +300,56 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
         close();
     };
 
+    auto preview = [this, offline]
+    {
+        auto target = collab::Invitation::parse (addressEditor.getText().trim(), portEditor.getText());
+        auto label = target.address + ":" + juce::String (target.port);
+        if (target.protocol != 0)
+            label = target.name + "  " + label + "  ·  " + TRANS ("Protocol") + " " + juce::String (target.protocol)
+                    + (target.protocol == collab::Session::protocolVersion ? " ✓" : " ≠ " + juce::String (collab::Session::protocolVersion));
+        destination.setText (target.port == 0 ? TRANS ("Invalid invitation or port") : label, juce::dontSendNotification);
+        joinButton.setEnabled (offline && target.port != 0 && ! session.isRecording() && ! session.getRecorder().isBusy());
+        hostButton.setEnabled (offline && collab::Invitation::validPort (portEditor.getText()));
+    };
+    addressEditor.onTextChange = portEditor.onTextChange = preview;
+    recent.setTextWhenNothingSelected (TRANS ("Recent hosts"));
+    for (int i = 0; i < 5; ++i)
+    {
+        auto key = "recentHost" + juce::String (i);
+        auto address = settings.getValue (key);
+        auto port = settings.getValue (key + "Port");
+        if (address.isEmpty() || ! collab::Invitation::validPort (port))
+            continue;
+        endpoints.add (address + "	" + port);
+        recent.addItem (settings.getValue (key + "Name") + "  " + address + ":" + port, endpoints.size());
+    }
+    recent.onChange = [this]
+    {
+        auto item = endpoints[recent.getSelectedItemIndex()];
+        addressEditor.setText (item.upToFirstOccurrenceOf ("\t", false, false));
+        portEditor.setText (item.fromFirstOccurrenceOf ("\t", false, false));
+    };
     joinButton.onClick = [this, close]
     {
-        settings.setValue ("port", portEditor.getText());
-        settings.setValue ("address", addressEditor.getText().trim());
+        auto target = collab::Invitation::parse (addressEditor.getText().trim(), portEditor.getText());
+        if (target.port == 0 || session.isRecording() || session.getRecorder().isBusy())
+            return;
 
+        settings.setValue ("port", target.port);
+        settings.setValue ("address", target.address);
+        auto name = target.name;
+        int index = endpoints.indexOf (target.address + "\t" + juce::String (target.port));
+        if (index >= 0 && name.isEmpty())
+            name = settings.getValue ("recentHost" + juce::String (index) + "Name");
+        for (int i = index < 0 ? 4 : index; i > 0; --i)
+            for (auto suffix : { "", "Name", "Port" })
+                settings.setValue ("recentHost" + juce::String (i) + suffix,
+                                   settings.getValue ("recentHost" + juce::String (i - 1) + suffix));
+        settings.setValue ("recentHost0", target.address);
+        settings.setValue ("recentHost0Port", target.port);
+        settings.setValue ("recentHost0Name", name);
         if (callbacks.join)
-            callbacks.join (addressEditor.getText().trim(), portEditor.getText().getIntValue());
-
+            callbacks.join (target.address, target.port);
         close();
     };
 
@@ -319,8 +362,15 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
     };
 
     invite = collab::Session::findTailscaleAddress();
-    copyButton.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (invite); };
-    copyButton.setTooltip (TRANS ("Copy your address to send it to a friend"));
+    copyButton.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (
+        collab::Invitation { invite, session.getUserName(), session.hostPort(), collab::Session::protocolVersion }.encode()); };
+    copyButton.setButtonText (TRANS ("Copy invitation"));
+    copyButton.setTooltip (TRANS ("Private network address only. Anyone on the network may connect."));
+    addAndMakeVisible (destination);
+    addAndMakeVisible (recent);
+    recent.setEnabled (offline);
+    if (session.isReconnecting())
+        leaveButton.setButtonText (TRANS ("Cancel reconnect"));
 
     for (auto* c : std::initializer_list<juce::Component*> { &portEditor, &addressEditor, &hostButton, &joinButton, &leaveButton, &copyButton })
         addAndMakeVisible (c);
@@ -330,8 +380,9 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
     portEditor.setEnabled (offline);
     addressEditor.setEnabled (offline);
     leaveButton.setVisible (! offline);
-    copyButton.setVisible (invite.isNotEmpty());
-    setSize (330, offline ? 268 : 300);
+    copyButton.setVisible (invite.isNotEmpty() && session.getMode() == Mode::hosting);
+    preview();
+    setSize (410, offline ? 280 : 326);
 }
 
 void SessionPanel::paint (juce::Graphics& g)
@@ -380,7 +431,9 @@ void SessionPanel::resized()
 {
     portEditor.setBounds (56, 98, 70, 28);
     hostButton.setBounds (getWidth() - 16 - 120, 98, 120, 28);
-    copyButton.setBounds (getWidth() - 16 - 60, 126, 60, 22);
+    copyButton.setBounds (getWidth() - 16 - 148, 127, 148, 22);
+    destination.setBounds (12, 203, getWidth() - 24, 30);
+    recent.setBounds (16, 236, getWidth() - 32, 26);
     addressEditor.setBounds (16, 172, getWidth() - 32 - 96, 30);
     joinButton.setBounds (getWidth() - 16 - 88, 172, 88, 30);
     leaveButton.setBounds (16, getHeight() - 16 - 30, getWidth() - 32, 30);

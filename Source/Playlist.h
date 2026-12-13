@@ -51,6 +51,14 @@ public:
     /** A model notification. An empty node requests a conservative refresh. */
     void modelChanged (juce::ValueTree node, const juce::ValueTree& parent = {});
     /** Asks for audio files and imports them at the song start marker. */
+    struct View { juce::Point<int> position; juce::StringArray selection; };
+    View currentView() const;
+    void restoreView (const View&);
+    juce::ValueTree actionClip() const;
+    void stripSelected (const juce::String& sid);
+    void revealBeat (double beat);
+    void duplicateSection (juce::String sid, double endBeat);
+    std::function<void()> showSections;
     void showImportDialog();
     /** Imports audio files in the background and places them from a lane/beat on. */
     void importFiles (const juce::Array<juce::File>& files, int lane, double startBeat);
@@ -112,6 +120,7 @@ private:
     std::unique_ptr<Ruler> ruler;
     std::unique_ptr<LaneHeader> header;
     std::unique_ptr<ScrollViewport> viewport;
+    juce::TextButton sectionsButton { TRANS ("Sections") };
     juce::Label title;
     juce::ComboBox snapBox;
     juce::TextButton importButton { TRANS ("Import audio...") }, automateButton { TRANS ("Automate...") }, fullScreenButton;
