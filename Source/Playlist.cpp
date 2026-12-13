@@ -963,7 +963,7 @@ public:
     struct ClipShape { juce::Image left, right; int edge = 0; std::vector<std::pair<int, juce::Colour>> bands; };
     using ShapeKey = std::tuple<juce::uint32, juce::uint32, juce::uint32, int, int, int, int>;
     mutable std::map<ShapeKey, ClipShape> clipShapes;
-    static constexpr float shapeMargin = 1.5f, shapeCap = 8.0f, shapeCorner = 5.0f, stripHeight = 14.0f;
+    static constexpr float shapeMargin = 1.5f, shapeCap = 8.0f, shapeCorner = theme::studio::medium, stripHeight = 14.0f;
 
     static void drawClipBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, juce::Colour strip,
                              juce::Colour outline, float thickness)
@@ -1199,6 +1199,7 @@ public:
         auto assetName = [edit, &cache] (const juce::String& hash) { return assetNameOf (*edit, cache, hash); };
 
         const auto clips = getClips (*edit);
+        const auto patternFont = theme::ui (10.5f, theme::Weight::bold);
         juce::Array<juce::Rectangle<float>> selectionOutlines;
 
         for (const auto& clip : clips)
@@ -1262,8 +1263,8 @@ public:
 
             const auto colour = pattern.isValid() ? patternColour (pattern) : theme::colours::dim;
             const bool viewed = patternSid == viewedSid;
-            fastClipBox (g, r, colour.withAlpha (0.30f), colour.withAlpha (0.85f),   // with the name strip
-                         viewed ? theme::colours::text : colour, viewed ? 1.6f : 1.0f);
+            fastClipBox (g, r, colour.withAlpha (0.18f), colour.withAlpha (1.0f),   // with the name strip
+                         viewed ? theme::colours::accent : colour, viewed ? theme::studio::iconStroke : 1.0f);
 
             if (! pattern.isValid())
                 continue;
@@ -1274,9 +1275,9 @@ public:
 
             if (preview.numRows > 0 && h > 0.0f)
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
-                             clipLength (*edit, cache, clip), colour.brighter (0.6f));
+                             clipLength (*edit, cache, clip), colour.interpolatedWith (theme::colours::text, 0.48f));
 
-            drawLabel (g, pattern[ids::name].toString(), theme::ui (10.5f, theme::Weight::bold), theme::colours::accentText,
+            drawLabel (g, pattern[ids::name].toString(), patternFont, theme::colours::lcd,
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
         }
 
@@ -1296,10 +1297,10 @@ public:
         // The selection stays above the muted-track tint.
         for (const auto& outline : selectionOutlines)
         {
-            g.setColour (juce::Colours::white.withAlpha (0.22f));
-            g.fillRoundedRectangle (outline, 5.0f);
-            g.setColour (juce::Colours::white);
-            g.drawRoundedRectangle (outline, 5.0f, 2.0f);
+            g.setColour (theme::studio::glowLilac);
+            g.fillRoundedRectangle (outline, theme::studio::medium);
+            g.setColour (theme::colours::accent);
+            g.drawRoundedRectangle (outline, theme::studio::medium, theme::studio::iconStroke);
         }
 
         if (marquee)
@@ -1321,9 +1322,9 @@ public:
                                                 xForBeat (dropPreview.beat + length) - xForBeat (dropPreview.beat),
                                                 (float) laneHeight - 3.0f);
                 g.setColour (theme::colours::accent.withAlpha (0.18f));
-                g.fillRoundedRectangle (r, 5.0f);
+                g.fillRoundedRectangle (r, theme::studio::medium);
                 g.setColour (theme::colours::accent);
-                g.drawRoundedRectangle (r, 5.0f, 1.5f);
+                g.drawRoundedRectangle (r, theme::studio::medium, 1.5f);
             }
         }
 
@@ -1355,7 +1356,7 @@ public:
     {
         const juce::Colour colour = theme::colours::teal;
         const bool selected = state.selectedAutomation == clip[ids::sid].toString();
-        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::text : colour, selected ? 1.6f : 1.0f);
+        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::accent : colour, selected ? theme::studio::iconStroke : 1.0f);
 
         // The curve across the clip.
         const double len = getClipLength (edit, clip);
@@ -1588,7 +1589,7 @@ public:
         const auto colour = laneColour.isTransparent() ? EditorState::channelColour (index) : laneColour;
         const bool selected = state.selectedChannel == channelID;
 
-        fastClipBox (g, r, colour.withAlpha (0.22f), {}, selected ? theme::colours::text : colour, selected ? 1.6f : 1.0f);
+        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::accent : colour, selected ? theme::studio::iconStroke : 1.0f);
 
         // A very narrow clip or an exposed handle can have no waveform pixels to draw.
         const auto body = r.reduced (2.0f, 2.0f);
@@ -1603,7 +1604,7 @@ public:
                 const auto file = store.getFile (hash);
                 const double offset = clip[ids::offset], duration = clip[ids::duration];
                 const float zoom = juce::jlimit (0.05f, 4.0f, juce::Decibels::decibelsToGain ((float) getClipGainDb (clip)));
-                g.setColour (colour.brighter (0.4f).withAlpha (0.9f));
+                g.setColour (colour.interpolatedWith (theme::colours::text, 0.40f));
 
                 const double span = duration * getClipSpeed (clip);   // seconds of the file across the clip
                 const double from = offset + span * (double) ((shown.getX() - body.getX()) / body.getWidth());
@@ -1710,8 +1711,8 @@ public:
         }
 
         const auto tab = maxTab.withWidth (tabWidth);
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.fillRoundedRectangle (tab, 4.0f);
+        g.setColour (colour.interpolatedWith (theme::colours::lcd, 0.63f));
+        g.fillRoundedRectangle (tab, theme::studio::medium);
 
         if (roomForText)
         {
@@ -2824,7 +2825,7 @@ public:
                 g.setColour (theme::colours::amber);
                 g.fillRect (at, 8.0f, 1.0f, (float) barsH - 8.0f);
                 g.setColour (theme::colours::amber.withAlpha (i == draggingTempo ? 1.0f : 0.85f));
-                g.fillRoundedRectangle (tag, 3.0f);
+                g.fillRoundedRectangle (tag, theme::studio::small);
 
                 if (changes[i].ramp)
                 {
@@ -2909,7 +2910,7 @@ public:
             const auto c = markerColour (m);
             const bool dragged = m[ids::sid].toString() == draggingMarker;
             g.setColour (c.withAlpha (dragged ? 0.5f : 0.28f));
-            g.fillRoundedRectangle (r, 3.0f);
+            g.fillRoundedRectangle (r, theme::studio::small);
             g.setColour (c);
             g.fillRect (r.getX(), r.getY() - 1.0f, 2.0f, r.getHeight() + 2.0f);   // the exact spot
             g.setColour (theme::colours::text);
@@ -3581,7 +3582,7 @@ public:
                     const auto badge = ins != nullptr ? juce::String (getInsertNumber (*edit, *ins)) : juce::String ("M");
                     auto box = juce::Rectangle<float> ((float) getWidth() - 25.0f, (float) y + 3.0f, 21.0f, 11.0f);
                     g.setColour (theme::colours::accentSoft);
-                    g.fillRoundedRectangle (box, 3.0f);
+                    g.fillRoundedRectangle (box, theme::studio::small);
                     g.setColour (theme::colours::lilac);
                     g.setFont (theme::mono (8.5f, true));
                     g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92") + badge, box.toNearestInt(), juce::Justification::centred, false);
@@ -3605,7 +3606,7 @@ public:
 
                 auto arm = armBox (y, indent).toFloat();
                 g.setColour (armed ? theme::colours::red.withAlpha (0.25f) : theme::colours::well.withAlpha (0.8f));
-                g.fillRoundedRectangle (arm, 3.0f);
+                g.fillRoundedRectangle (arm, theme::studio::small);
                 g.setColour (armed ? theme::colours::red : theme::colours::muted.withMultipliedAlpha (dimmed));
                 const auto dot = arm.withSizeKeepingCentre (7.0f, 7.0f);
 
@@ -3616,7 +3617,7 @@ public:
 
                 auto mon = monitorBox (y, indent).toFloat();
                 g.setColour (theme::colours::well.withAlpha (0.8f));
-                g.fillRoundedRectangle (mon, 3.0f);
+                g.fillRoundedRectangle (mon, theme::studio::small);
                 const auto c = (hasInput && monitored ? theme::colours::text : theme::colours::muted).withMultipliedAlpha (dimmed);
                 g.setColour (c);
                 juce::Path speaker;
@@ -3701,7 +3702,7 @@ public:
         // Mute button for the whole group
         const auto box = muteBox (y).toFloat();
         g.setColour (row.group.muted ? theme::colours::red : theme::colours::well);
-        g.fillRoundedRectangle (box, 3.0f);
+        g.fillRoundedRectangle (box, theme::studio::small);
         g.setColour (row.group.muted ? theme::colours::accentText : theme::colours::muted);
         g.setFont (theme::mono (9.0f, true));
         g.drawText ("M", box.toNearestInt(), juce::Justification::centred, false);
@@ -4192,7 +4193,7 @@ public:
     {
         const auto r = getLocalBounds().toFloat().reduced (2.0f, 10.0f);
         g.setColour (isMouseOverOrDragging() ? theme::colours::accent : theme::colours::muted);
-        g.fillRoundedRectangle (r, 2.0f);
+        g.fillRoundedRectangle (r, theme::studio::small);
     }
 
     void mouseEnter (const juce::MouseEvent&) override         { repaint(); }
