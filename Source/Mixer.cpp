@@ -121,13 +121,13 @@ public:
             level[ch] = target > level[ch] ? target : juce::jmax (target, level[ch] - 0.025f);
             changed = changed || std::abs (before - level[ch]) > 0.002f;
 
-            const bool wasClipped = clipped[ch];
-            clipped[ch] = db > 0.0f || (clipped[ch] && ++clipHold[ch] < 60);
-
-            if (db > 0.0f)
-                clipHold[ch] = 0;
-
-            changed = changed || wasClipped != clipped[ch];
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            if (target >= peak[ch] || now >= releaseAt[ch])
+            {
+                changed = changed || peak[ch] != target;
+                peak[ch] = target;
+                releaseAt[ch] = now + 1500.0;
+            }
         }
 
         if (changed)
@@ -136,38 +136,51 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // Two bars (left / right): green, amber from -12 dB, a red light when it clips.
-        auto r = getLocalBounds().toFloat();
-        const float w = (r.getWidth() - 2.0f) * 0.5f;
-        const float amberFrom = 48.0f / 66.0f;   // -12 dB
+        using namespace theme::colours;
+        const int h = getHeight(), w = (getWidth() - 2) / 2;
+        if (h < 4 || w <= 0)
+            return;
+
+        if (segments.getHeight() != h || segments.getWidth() != w)
+        {
+            segments = juce::Image (juce::Image::ARGB, w, h, true);
+            juce::Graphics leds (segments);
+            for (int y = h; y > 0; y -= 4)
+            {
+                const auto db = 6.0f - 66.0f * (float) (y - 2) / (float) h;
+                leds.setColour (db > 0 ? red : db >= -12 ? amber : green);
+                leds.fillRect (0, y - 3, w, 3);
+            }
+        }
 
         for (int ch = 0; ch < 2; ++ch)
         {
-            auto bar = juce::Rectangle<float> (r.getX() + ch * (w + 2.0f), r.getY(), w, r.getHeight());
-            g.setColour (theme::colours::stepOff);
-            g.fillRoundedRectangle (bar, 2.0f);
-
-            auto inner = bar.withTrimmedTop (5.0f);
-            const float h = inner.getHeight();
-            const float greenH = h * juce::jmin (level[ch], amberFrom);
-            const float amberH = h * juce::jmax (0.0f, level[ch] - amberFrom);
-
-            g.setColour (theme::colours::green);
-            g.fillRect (inner.getX(), inner.getBottom() - greenH, inner.getWidth(), greenH);
-            g.setColour (theme::colours::amber);
-            g.fillRect (inner.getX(), inner.getBottom() - greenH - amberH, inner.getWidth(), amberH);
-
-            g.setColour (clipped[ch] ? theme::colours::red : theme::colours::stepOffAlt);
-            g.fillRoundedRectangle (bar.withHeight (4.0f), 1.5f);
+            const int x = ch * (w + 2);
+            g.setColour (lcd);
+            g.fillRect (x, 0, w, h);
+            g.setOpacity (0.12f);
+            g.drawImageAt (segments, x, 0);
+            g.setOpacity (1.0f);
+            {
+                juce::Graphics::ScopedSaveState clip (g);
+                const int lit = juce::roundToInt (level[ch] * h);
+                g.reduceClipRegion (x, h - lit, w, lit);
+                g.drawImageAt (segments, x, 0);
+            }
+            if (peak[ch] > 0)
+            {
+                g.setColour (peak[ch] > 60.0f / 66 ? red : peak[ch] >= 48.0f / 66 ? amber : green);
+                g.fillRect (x, juce::jlimit (0, h - 2, juce::roundToInt ((1 - peak[ch]) * h)), w, 2);
+            }
         }
     }
 
 private:
     te::LevelMeasurer::Client client;
     juce::WeakReference<te::LevelMeasurer> attached;
-    float level[2] = { 0.0f, 0.0f };
-    bool clipped[2] = { false, false };
-    int clipHold[2] = { 0, 0 };
+    juce::Image segments;
+    float level[2] {}, peak[2] {};
+    double releaseAt[2] {};
 
     void detach()
     {
