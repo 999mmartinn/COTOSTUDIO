@@ -571,6 +571,15 @@ void ChannelRack::refresh()
             content.addAndMakeVisible (rows.add (new Row (*this, ids[i], colourIndexes[i])));
 
         layoutRows();
+        repaint(); // The scale moves when the last visible row changes.
+    }
+
+    const auto pattern = state.getPattern();
+    const int steps = pattern.isValid() ? song::getNumSteps (pattern) : 0;
+    if (steps != scaleSteps)
+    {
+        scaleSteps = steps;
+        repaint();
     }
 
     // A channel just added from a file: bring it into view.

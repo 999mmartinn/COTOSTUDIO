@@ -64,7 +64,7 @@ private:
     juce::TextButton detachButton, fullScreenButton;
     juce::StringArray rowIDs;
     juce::Array<int> rowColourIndexes;
-    int lastPlayhead = -2;
+    int lastPlayhead = -2, scaleSteps = 0;
 
     juce::ThreadPool importPool { 1 };
     std::unique_ptr<juce::FileChooser> chooser;
