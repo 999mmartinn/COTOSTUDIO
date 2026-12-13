@@ -186,7 +186,7 @@ void SamplerEditor::renderWave()
 
     const auto box = wave.toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (box, 6.0f);
+    g.fillRoundedRectangle (box, theme::studio::large);
 
     const auto plot = plotArea();
     const float mid = plot.getCentreY();
@@ -275,7 +275,7 @@ void SamplerEditor::renderWave()
         g.fillRect (juce::Rectangle<float> (x - 1.0f, box.getY() + 4.0f, 2.0f, box.getHeight() - 8.0f));
         auto flag = i == 0 ? juce::Rectangle<float> (x, box.getY() + 4.0f, 16.0f, 14.0f)
                            : juce::Rectangle<float> (x - 16.0f, box.getBottom() - 18.0f, 16.0f, 14.0f);
-        g.fillRoundedRectangle (flag, 3.0f);
+        g.fillRoundedRectangle (flag, theme::studio::small);
         g.setColour (accentText);
         g.setFont (theme::mono (10.0f, true));
         g.drawText (i == 0 ? "S" : "E", flag, juce::Justification::centred, false);
@@ -293,7 +293,7 @@ void SamplerEditor::paintEnvelope (juce::Graphics& g)
 {
     const auto box = envelopeGraph.toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (box, 6.0f);
+    g.fillRoundedRectangle (box, theme::studio::large);
 
     const bool on = plugin.envOnParam->getCurrentValue() >= 0.5f;
     auto plot = box.reduced (10.0f, 12.0f);
@@ -328,7 +328,7 @@ void SamplerEditor::paintEnvelope (juce::Graphics& g)
         // A label on a dark pill, so it reads over the shape.
         const auto label = envelopeGraph.reduced (10).withSizeKeepingCentre (envelopeGraph.getWidth() - 20, 38).toFloat();
         g.setColour (lcd.withAlpha (0.9f));
-        g.fillRoundedRectangle (label, 5.0f);
+        g.fillRoundedRectangle (label, theme::studio::medium);
         g.setColour (lcdMuted);
         g.setFont (theme::ui (10.5f, theme::Weight::semibold));
         g.drawFittedText (TRANS ("Off: one-shot (the whole sound plays)"), label.toNearestInt().reduced (4, 0), juce::Justification::centred, 2);
