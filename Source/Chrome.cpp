@@ -166,10 +166,13 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 {
     using Mode = collab::Session::Mode;
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (down ? well.darker (0.1f) : (over ? raised : well));
-    g.fillRoundedRectangle (r, 9.0f);
-    g.setColour (line);
-    g.drawRoundedRectangle (r, 9.0f, 1.0f);
+    theme::surface (g, r, down ? theme::studio::pressed (well) : over ? theme::studio::hover (well) : well,
+                    theme::studio::large, theme::Elevation::raised);
+    if (hasKeyboardFocus (true))
+    {
+        g.setColour (accent);
+        g.drawRoundedRectangle (r, theme::studio::large, theme::studio::iconStroke);
+    }
 
     auto area = getLocalBounds().reduced (6, 4);
     const auto people = session.getPeople();
@@ -184,9 +187,10 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
         const auto circle = juce::Rectangle<float> (x, avatars.getCentreY() - 12.0f, 24.0f, 24.0f);
         g.setColour (well);
         g.fillEllipse (circle);
-        g.setColour (people[i].colour.isTransparent() ? accent : people[i].colour);
+        auto tint = people[i].colour.isTransparent() ? accent : people[i].colour;
+        g.setColour (tint);
         g.fillEllipse (circle.reduced (2.0f));
-        g.setColour (juce::Colours::white);
+        g.setColour (tint.contrasting());
         g.setFont (theme::ui (11.0f, theme::Weight::bold));
         g.drawText (people[i].name.substring (0, 1).toUpperCase(), circle, juce::Justification::centred, false);
         x += 17.0f;
@@ -197,8 +201,15 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 
     // Status: green dot = connected and in sync, amber = checking, grey = offline.
     const auto dot = mode == Mode::offline ? dim : (mode == Mode::connecting || ! session.isInSync()) ? amber : green;
+    const auto led = top.removeFromLeft (8).toFloat().withSizeKeepingCentre (7, 7).translated (0, 1);
+    if (dot == green)
+    {
+        const float pulse = theme::animationsOn() ? (float) std::sin (juce::Time::getMillisecondCounterHiRes() * 0.004) : 0;
+        g.setColour (theme::studio::glowGreen.withMultipliedAlpha (1.0f + 0.5f * pulse));
+        g.fillEllipse (led.expanded (2.0f + pulse));
+    }
     g.setColour (dot);
-    g.fillEllipse (top.removeFromLeft (8).toFloat().withSizeKeepingCentre (7.0f, 7.0f).translated (0.0f, 1.0f));
+    g.fillEllipse (led);
     top.removeFromLeft (5);
 
     juce::String status, detail;
