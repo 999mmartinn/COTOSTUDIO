@@ -170,7 +170,7 @@ void SidechainEditor::paint (juce::Graphics& g)
     // --- The last few seconds: trigger hits (bottom) and how loud this sound is let through (top) ---
     auto d = display.toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (d, 6.0f);
+    g.fillRoundedRectangle (d, theme::studio::large);
 
     auto plot = display.reduced (14, 10).withTrimmedTop (16).toFloat();
     const float triggerH = plot.getHeight() * 0.35f;
