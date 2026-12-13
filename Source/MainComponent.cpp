@@ -316,7 +316,7 @@ public:
         if (isMaximised())
             setBounds (owner.floatArea);
         else
-            setBounds (fit (getBounds()));
+            setBounds (fit (getBounds()).constrainedWithin (owner.floatArea));
     }
 
     juce::Rectangle<int> fit (juce::Rectangle<int> r) const
