@@ -5035,7 +5035,7 @@ void Playlist::resized()
     top.removeFromRight (3);
     drawToolButton.setBounds (top.removeFromRight (30));
     top.removeFromRight (8);
-    const int titleWidth = (int) juce::GlyphArrangement::getStringWidth (theme::ui (12.5f, theme::Weight::bold), TRANS ("Playlist")) + 10;
+    const int titleWidth = (int) std::ceil (juce::GlyphArrangement::getStringWidth (theme::type::title(), TRANS ("Playlist"))) + 14;
     title.setBounds (top.withTrimmedLeft (4 + titleWidth));
 
     auto rulerRow = r.removeFromTop (rulerHeight);
