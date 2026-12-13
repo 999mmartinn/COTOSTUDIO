@@ -135,7 +135,7 @@ public:
         if (isSelected())
         {
             g.setColour (theme::colours::accentSoft);
-            g.fillRoundedRectangle (r, 5.0f);
+            g.fillRoundedRectangle (r, theme::studio::medium);
         }
 
         if (kind == Kind::note)
@@ -827,11 +827,11 @@ void SoundBrowser::paint (juce::Graphics& g)
     if (! noteArea.isEmpty())
     {
         juce::Path outline, dashed;
-        outline.addRoundedRectangle (noteArea.toFloat().reduced (0.5f), 7.0f);
+        outline.addRoundedRectangle (noteArea.toFloat().reduced (0.5f), theme::studio::large);
         const float dashes[] = { 4.0f, 3.0f };
         juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
         g.setColour (well);
-        g.fillRoundedRectangle (noteArea.toFloat(), 7.0f);
+        g.fillRoundedRectangle (noteArea.toFloat(), theme::studio::large);
         g.setColour (gridBar);
         g.fillPath (dashed);
 
@@ -854,9 +854,9 @@ void SoundBrowser::paint (juce::Graphics& g)
         return;
 
     g.setColour (lcd);
-    g.fillRoundedRectangle (previewArea.toFloat(), 9.0f);
+    g.fillRoundedRectangle (previewArea.toFloat(), theme::studio::large);
     g.setColour (line);
-    g.drawRoundedRectangle (previewArea.toFloat().reduced (0.5f), 9.0f, 1.0f);
+    g.drawRoundedRectangle (previewArea.toFloat().reduced (0.5f), theme::studio::large, 1.0f);
 
     if (shownFile == juce::File())
     {
