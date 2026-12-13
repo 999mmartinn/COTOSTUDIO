@@ -1252,3 +1252,7 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Choose which plugin states to use in the recovered copy." = "Elige qué estados de plugins usar en la copia recuperada."
 "Use states from the backup" = "Usar los estados del respaldo"
 "Use retained previous states" = "Usar los estados anteriores conservados"
+
+"RTT" = "RTT"
+"Max RTT" = "RTT máx."
+"{N} ms" = "{N} ms"

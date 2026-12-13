@@ -1018,6 +1018,7 @@ void Session::handleConnectionMade (PeerConnection& c)
         hello.setProperty (ids::protocol, protocolVersion, nullptr);
         hello.setProperty (ids::peerName, peerName, nullptr);
         hello.setProperty (zipID, true, nullptr);   // (2.2) this PC reads compressed messages
+        hello.setProperty ("rttCapable", true, nullptr);
         c.sendTree (hello);
     }
 }
@@ -1078,6 +1079,7 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
 
             from.peerName = msg[ids::peerName].toString().substring (0, 30);
             from.peerTakesCompressed = (bool) msg[zipID];   // (before the song goes: it's the biggest message)
+            from.rtt.supported = (bool) msg["rttCapable"];
             sendSnapshotTo (from, "join");
             log (from.peerName + " joined as peer " + juce::String (from.peerIndex));
 
@@ -1095,6 +1097,10 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
             broadcastSystemChat (from.peerName + " joined");
             rebuildRoster();
             statusChanged();
+        }
+        else if (type == "rttReply" && from.welcomed && from.rtt.supported)
+        {
+            from.rtt.acknowledge ((int) msg["probe"], juce::Time::getMillisecondCounterHiRes());
         }
         else if (type == "ops")
         {
@@ -1278,6 +1284,22 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
         applyTransport (msg);
     else if (type == "hash" && editSync != nullptr && mode == Mode::joined)
     {
+        // A legacy host sends neither field. Echo only the probe number,
+        // never the song state or a timestamp supplied by the other PC.
+        if (&from == hostLink.get() && msg.hasProperty ("rttMs"))
+        {
+            const int ms = msg["rttMs"];
+            from.rtt.milliseconds = ms >= 0 && ms <= 5000 ? ms : -1;
+            from.rtt.received = juce::Time::getMillisecondCounterHiRes();
+            if (const int probe = msg["probe"]; probe > 0)
+            {
+                juce::ValueTree reply (ids::MSG);
+                reply.setProperty (ids::type, "rttReply", nullptr);
+                reply.setProperty ("probe", probe, nullptr);
+                from.sendTree (reply);
+            }
+        }
+
         flushOutgoing();
 
         // Only compare once the host has everything we sent, otherwise the
@@ -2324,6 +2346,23 @@ void Session::sendSnapshotTo (PeerConnection& c, const juce::String& reason, con
     flushOutgoing();   // plugin states written by the snapshot go to everyone else
 }
 
+int Session::getRoundTripMs() const
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (mode == Mode::joined && hostLink != nullptr && ! hostLink->dead)
+        return hostLink->rtt.read (now);
+
+    int worst = -1;
+    if (mode == Mode::hosting)
+    {
+        const juce::ScopedLock sl (clients.getLock());
+        for (auto* c : clients)
+            if (c->welcomed && ! c->dead)
+                worst = juce::jmax (worst, c->rtt.read (now));
+    }
+    return worst;
+}
+
 Session::Traffic Session::getMessageTraffic() const
 {
     Traffic t;
@@ -2778,6 +2817,13 @@ void Session::timerCallback()
         msg.setProperty (ids::type, "hash", nullptr);
         msg.setProperty (ids::hash, hash, nullptr);
         msg.setProperty (ids::ack, c->lastSeqApplied, nullptr);
+        if (c->rtt.supported)
+        {
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            msg.setProperty ("rttMs", c->rtt.read (now), nullptr);
+            if (const int probe = c->rtt.start (now); probe > 0)
+                msg.setProperty ("probe", probe, nullptr);
+        }
         c->sendTree (msg);
     }
 }

@@ -56,8 +56,10 @@ public:
     explicit SessionPill (collab::Session&);
     void paintButton (juce::Graphics&, bool over, bool down) override;
     static constexpr int preferredWidth = 230;
+    void refreshLatency();
 
 private:
+    int lastLatency = -1;
     collab::Session& session;
 };
 

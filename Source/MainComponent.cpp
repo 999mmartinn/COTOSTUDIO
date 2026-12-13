@@ -1833,6 +1833,7 @@ void MainComponent::setBrowserVisible (bool shouldBeVisible)
 
 void MainComponent::timerCallback()
 {
+    sessionPill.refreshLatency();
     if (theme::animationsOn() && session.getMode() != collab::Session::Mode::offline)
         sessionPill.repaint (0, 0, 98, 24);
 

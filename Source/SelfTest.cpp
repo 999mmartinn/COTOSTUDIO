@@ -1902,6 +1902,24 @@ private:
             [this] { peer1.join ("127.0.0.1", port); peer2.join ("127.0.0.1", port); },
             [this] { return allJoined() && hashesEqual() && compiledEqualEverywhere(); } });
 
+        steps.push_back ({ "Session RTT: ignore stale and duplicate replies, expire samples and report both directions",
+            {},
+            [this]
+            {
+                collab::PeerConnection::RoundTrip probe;
+                const int id = probe.start (100);
+                probe.acknowledge (id + 1, 120);
+                if (probe.read (121) != -1 || probe.start (125) != 0)
+                    return false;
+                probe.acknowledge (id, 132);
+                probe.acknowledge (id, 145);
+                if (probe.read (146) != 32 || probe.read (6132) != -1)
+                    return false;
+
+                return host.getRoundTripMs() >= 0 && peer1.getRoundTripMs() >= 0
+                    && peer2.getRoundTripMs() >= 0 && hashesEqual();
+            }, 12000 });
+
         steps.push_back ({ "Every drum channel plays its own sound on every PC (host included)",
             {},
             [this]

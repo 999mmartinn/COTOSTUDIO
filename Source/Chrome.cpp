@@ -168,6 +168,16 @@ SessionPill::SessionPill (collab::Session& s) : juce::Button ("session"), sessio
     setTooltip (TRANS ("Your session: host one or join a friend's (click)"));
 }
 
+void SessionPill::refreshLatency()
+{
+    const int latency = session.getRoundTripMs();
+    if (latency != lastLatency)
+    {
+        lastLatency = latency;
+        repaint();
+    }
+}
+
 void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 {
     using Mode = collab::Session::Mode;
@@ -220,6 +230,7 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 
     juce::String status, detail;
 
+    const int ms = session.getRoundTripMs();
     switch (mode)
     {
         case Mode::offline:     status = TRANS ("Offline");  detail = TRANS ("Click to host or join"); break;
@@ -228,7 +239,7 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
         {
             status = TRANS ("Hosting") + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (people.size()) + " "
                       + (people.size() == 1 ? TRANS ("person") : TRANS ("people"));
-            const auto ts = collab::Session::findTailscaleAddress();
+            const auto ts = ms < 0 ? collab::Session::findTailscaleAddress() : juce::String();
             detail = ts.isNotEmpty() ? ts : TRANS ("waiting for friends");
             break;
         }
@@ -238,11 +249,20 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
             break;
     }
 
+    const bool showRtt = ms >= 0 && (mode == Mode::hosting || session.isInSync());
+    if (showRtt)
+    {
+        const auto value = ms == 0 ? juce::String ("<1") : juce::String (ms);
+        detail = TRANS ("{N} ms").replace ("{N}", value);
+        if (area.getWidth() >= 82)
+            detail = (mode == Mode::hosting ? TRANS ("Max RTT") : TRANS ("RTT")) + " " + detail;
+    }
+
     g.setColour (theme::colours::text);
     g.setFont (theme::ui (11.5f, theme::Weight::bold));
     g.drawText (status, top, juce::Justification::bottomLeft, true);
     g.setColour (muted);
-    g.setFont (mode == Mode::hosting ? theme::mono (10.5f) : theme::ui (10.5f));
+    g.setFont (showRtt || mode == Mode::hosting ? theme::mono (10.5f) : theme::ui (10.5f));
     g.drawText (detail, area, juce::Justification::topLeft, true);
 }
 

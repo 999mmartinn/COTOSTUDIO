@@ -54,6 +54,35 @@ public:
     int peerIndex = -1;          // assigned by the host
     juce::String peerName;
     int lastSeqApplied = 0;      // host side: last op batch received from this peer
+    // Optional session round trip, owned by the message thread. No clock
+    // synchronisation required. A reconnect starts with a fresh link.
+    struct RoundTrip
+    {
+        bool supported = false;
+        int sequence = 0, pending = 0, milliseconds = -1;
+        double sent = 0, received = 0;
+
+        int start (double now)
+        {
+            if (pending != 0 && now - sent < 5000)
+                return 0;
+            sent = now;
+            sequence = sequence >= 1000000000 ? 1 : sequence + 1;
+            return pending = sequence;
+        }
+
+        void acknowledge (int id, double now)
+        {
+            if (id == 0 || pending != id || now < sent || now - sent >= 5000)
+                return;
+            pending = 0;
+            received = now;
+            milliseconds = juce::roundToInt (now - sent);
+        }
+
+        int read (double now) const { return now - received < 6000 ? milliseconds : -1; }
+    };
+    RoundTrip rtt;
     bool welcomed = false;
     juce::String viewing;        // host side: presence of this peer (pattern sid)
     bool recording = false, focus = false, listening = false;
@@ -326,6 +355,8 @@ public:
     /** Messages sent by this PC so far (all links): bytes before compression and bytes sent. */
     struct Traffic { juce::int64 raw = 0, sent = 0; };
     Traffic getMessageTraffic() const;
+    /** Last session RTT in ms, slowest measured link on the host. -1 if unavailable. */
+    int getRoundTripMs() const;
     void logMessage (const juce::String& s)        { log (s); }
     MixerRouter* getRouter() const noexcept        { return router.get(); }
 
