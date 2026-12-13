@@ -560,6 +560,9 @@ public:
         std::map<juce::String, int> channelOrder;            // channel ID -> its place in the rack
         std::optional<std::map<juce::String, juce::String>> assetNames;
         std::map<juce::String, Preview> previews;
+        struct Placement { juce::ValueTree clip; int lane; double start; };
+        std::vector<Placement> placements;
+        bool placementsValid = false;
     };
     mutable SongCache songCache;
 
@@ -1201,9 +1204,18 @@ public:
         auto& cache = songData (*edit);
         auto assetName = [edit, &cache] (const juce::String& hash) { return assetNameOf (*edit, cache, hash); };
 
-        const auto clips = getClips (*edit);
+        // Keep paint order, but avoid rebuilding a ValueTree array and reading
+        // every lane and start beat for each narrow playhead repaint.
+        if (! cache.placementsValid)
+        {
+            cache.placements.clear();
+            for (const auto& clip : getClips (*edit))
+                cache.placements.push_back ({ clip, (int) clip[ids::lane], (double) clip[ids::start] });
+            cache.placementsValid = true;
+        }
+
         const auto patternFont = theme::ui (10.5f, theme::Weight::bold);
-        if (clips.isEmpty() && view.getHeight() >= 96)
+        if (cache.placements.empty() && view.getHeight() >= 96)
         {
             auto hint = view.withSizeKeepingCentre (juce::jmin (360, view.getWidth()), 68);
             theme::drawIcon (g, theme::Icon::playlist, hint.removeFromTop (28).toFloat(), theme::colours::muted);
@@ -1214,15 +1226,14 @@ public:
         }
         juce::Array<juce::Rectangle<float>> selectionOutlines;
 
-        for (const auto& clip : clips)
+        for (const auto& [clip, lane, startBeat] : cache.placements)
         {
-            const int lane = clip[ids::lane];
             const int y = owner.laneTop (lane);
 
             // Avoid tempo conversions and pattern lookups for clips that can't reach
             // this damage, even when their full bounds would be expensive to compute.
             if (y >= visible.getBottom() + 2 || y + laneHeight <= visible.getY() - 2
-                || xForBeat (clip[ids::start]) >= (float) visible.getRight() + 2.0f)
+                || xForBeat (startBeat) >= (float) visible.getRight() + 2.0f)
                 continue;
 
             const auto bounds = clipBounds (*edit, cache, clip);
@@ -4953,6 +4964,10 @@ void Playlist::modelChanged (juce::ValueTree node, const juce::ValueTree& parent
         && model.hasType (ids::SONGMODEL) && model.getParent() == edit->state
         && changedClips.size() < 128)
     {
+        // Clip-only changes bypass the full SongCache generation. Invalidate
+        // before any paint, including one preceding the batched refresh.
+        if (lanes != nullptr)
+            lanes->songCache.placementsValid = false;
         changedClips.addIfNotAlreadyThere (sid);
         return;
     }
@@ -4981,6 +4996,7 @@ void Playlist::refresh (bool allowClipChanges)
     const auto placing = audio != nullptr ? audio->getName() : state.getPattern()[ids::name].toString();
     title.setText (juce::String::fromUTF8 ("\xc2\xb7 ") + TRANS ("click to place") + " \"" + placing + "\"", juce::dontSendNotification);
     title.setTooltip (TRANS ("Click to place") + " \"" + placing + "\". " + TRANS ("Drag to move, drag the edges to resize, right-click to delete (right-click a clip's name: rename, colour, insert), Alt: no snap. Drop audio files here"));
+    lanes->songCache.placementsValid = false;
     lanes->forgetPaintedClips();
     updateRows();
     layoutContent();
