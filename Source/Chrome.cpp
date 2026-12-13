@@ -30,7 +30,7 @@ juce::String LcdDisplay::positionText (juce::String& timeText) const
     if (edit == nullptr)
     {
         timeText = "-:--.---";
-        return "---.-.-";
+        return "---:-:-";
     }
 
     const bool playing = edit->getTransport().isPlaying();
@@ -47,7 +47,7 @@ juce::String LcdDisplay::positionText (juce::String& timeText) const
     timeText = juce::String (ms / 60000) + ":" + juce::String ((ms / 1000) % 60).paddedLeft ('0', 2) + "."
                 + juce::String (ms % 1000).paddedLeft ('0', 3);
 
-    return juce::String (bar).paddedLeft ('0', 3) + "." + juce::String (beatInBar) + "." + juce::String (step);
+    return juce::String (bar).paddedLeft ('0', 3) + ":" + juce::String (beatInBar) + ":" + juce::String (step);
 }
 
 void LcdDisplay::timerCallback()
@@ -65,10 +65,26 @@ void LcdDisplay::timerCallback()
 void LcdDisplay::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (lcd);
-    g.fillRoundedRectangle (r, 8.0f);
-    g.setColour (line);
-    g.drawRoundedRectangle (r, 8.0f, 1.0f);
+    const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const int w = juce::roundToInt (getWidth() * scale), h = juce::roundToInt (getHeight() * scale);
+    if (w <= 0 || h <= 0)
+        return;
+
+    // Share the glass across counters, independent of the changing digits.
+    const auto key = juce::String ("NocturnoLCD/") + juce::String (w) + "/" + juce::String (h) + "/" + juce::String (scale, 3);
+    auto glass = juce::ImageCache::getFromHashCode (key.hashCode64());
+    if (! glass.isValid())
+    {
+        glass = juce::Image (juce::Image::ARGB, w, h, true);
+        juce::Graphics face (glass);
+        face.addTransform (juce::AffineTransform::scale (scale));
+        face.setGradientFill (juce::ColourGradient (lcd, 0, 0, lcd.overlaidWith (theme::studio::glowAqua), 0, r.getBottom() * 1.7f, false));
+        face.fillRoundedRectangle (r, theme::studio::large);
+        face.setColour (theme::studio::strong);
+        face.drawRoundedRectangle (r, theme::studio::large, 1.0f / scale);
+        juce::ImageCache::addImageToCache (glass, key.hashCode64());
+    }
+    g.drawImage (glass, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 
     juce::String time;
     const auto pos = positionText (time);
@@ -77,7 +93,7 @@ void LcdDisplay::paint (juce::Graphics& g)
     auto label = [&g] (juce::Rectangle<int> a, const juce::String& t)
     {
         g.setColour (lcdMuted);
-        g.setFont (theme::ui (9.5f, theme::Weight::bold));
+        g.setFont (theme::type::caption());
         g.drawText (t, a.removeFromTop (12), juce::Justification::bottomLeft, false);
     };
 
@@ -90,7 +106,7 @@ void LcdDisplay::paint (juce::Graphics& g)
     auto posArea = area.removeFromLeft (104);
     label (posArea, bigLabel);
     g.setColour (lcdText);
-    g.setFont (theme::mono (19.0f, true));
+    g.setFont (theme::type::display());
     g.drawFittedText (bigText, posArea.withTrimmedTop (12), juce::Justification::centredLeft, 1, 0.8f);
 
     g.setColour (juce::Colours::white.withAlpha (0.08f));
