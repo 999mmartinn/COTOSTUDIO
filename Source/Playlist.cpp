@@ -908,11 +908,16 @@ public:
         g.restoreState();
     }
 
-    // Clip names drawn once as small images and copied (laying out and rasterising the same
-    // names every frame was a fifth of the drawing). A name that doesn't fit is drawn the
-    // usual way, cut short with an ellipsis.
+    // Keep a full label and a few ellipsised variants per name. At whole-song
+    // zoom many clips have the same narrow width and repeat across lanes.
     using LabelKey = std::tuple<juce::String, juce::String, float, int, juce::uint32, int, int>;
-    mutable std::map<LabelKey, juce::Image> labels;
+    struct LabelImages
+    {
+        int naturalWidth = 0;
+        juce::Image full;
+        std::map<int, juce::Image> narrow;
+    };
+    mutable std::map<LabelKey, LabelImages> labels;
 
     void drawLabel (juce::Graphics& g, const juce::String& text, const juce::Font& font, juce::Colour colour,
                     juce::Rectangle<int> box) const
@@ -923,36 +928,34 @@ public:
         const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
         const LabelKey key { text, font.getTypefaceName(), font.getHeight(), font.getStyleFlags(), colour.getARGB(), box.getHeight(),
                              juce::roundToInt (scale * 100.0f) };
-        auto it = labels.find (key);
+        if (labels.size() > 2000)
+            labels.clear();
 
-        if (it == labels.end())
+        auto& entry = labels[key];
+        if (entry.naturalWidth == 0)
+            entry.naturalWidth = (int) std::ceil (juce::GlyphArrangement::getStringWidth (font, text)) + 2;
+
+        const int w = juce::jmin (entry.naturalWidth, box.getWidth());
+        const bool truncate = w < entry.naturalWidth;
+        if (truncate && entry.narrow.size() >= 4 && entry.narrow.count (w) == 0)
+            entry.narrow.clear();
+
+        auto& image = truncate ? entry.narrow[w] : entry.full;
+        if (! image.isValid())
         {
-            if (labels.size() > 2000)
-                labels.clear();
-
-            const int w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (font, text)) + 2;
-            juce::Image image (juce::Image::ARGB, juce::jmax (1, (int) std::ceil ((float) w * scale)),
-                               juce::jmax (1, (int) std::ceil ((float) box.getHeight() * scale)), true);
+            image = juce::Image (juce::Image::ARGB, juce::jmax (1, (int) std::ceil ((float) w * scale)),
+                                 juce::jmax (1, (int) std::ceil ((float) box.getHeight() * scale)), true);
             juce::Graphics ig (image);
             ig.addTransform (juce::AffineTransform::scale (scale));
             ig.setFont (font);
             ig.setColour (colour);
-            ig.drawText (text, juce::Rectangle<int> (0, 0, w, box.getHeight()), juce::Justification::centredLeft, false);
-            it = labels.emplace (key, image).first;
-        }
-
-        if ((float) it->second.getWidth() > (float) box.getWidth() * scale)
-        {
-            g.setFont (font);
-            g.setColour (colour);
-            g.drawText (text, box, juce::Justification::centredLeft, true);
-            return;
+            ig.drawText (text, juce::Rectangle<int> (0, 0, w, box.getHeight()), juce::Justification::centredLeft, truncate);
         }
 
         g.saveState();
         g.addTransform (juce::AffineTransform::scale (1.0f / scale));
         g.setOpacity (1.0f);
-        g.drawImageAt (it->second, juce::roundToInt ((float) box.getX() * scale), juce::roundToInt ((float) box.getY() * scale));
+        g.drawImageAt (image, juce::roundToInt ((float) box.getX() * scale), juce::roundToInt ((float) box.getY() * scale));
         g.restoreState();
     }
 
