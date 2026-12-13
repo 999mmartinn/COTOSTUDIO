@@ -1203,6 +1203,15 @@ public:
 
         const auto clips = getClips (*edit);
         const auto patternFont = theme::ui (10.5f, theme::Weight::bold);
+        if (clips.isEmpty() && view.getHeight() >= 96)
+        {
+            auto hint = view.withSizeKeepingCentre (juce::jmin (360, view.getWidth()), 68);
+            theme::drawIcon (g, theme::Icon::playlist, hint.removeFromTop (28).toFloat(), theme::colours::muted);
+            g.setFont (theme::type::body());
+            g.setColour (theme::colours::muted);
+            g.drawFittedText (TRANS ("Add audio files (WAV, MP3, FLAC...) to the song. You can also drag them onto a lane"),
+                              hint, juce::Justification::centred, 2);
+        }
         juce::Array<juce::Rectangle<float>> selectionOutlines;
 
         for (const auto& clip : clips)
@@ -1350,8 +1359,16 @@ public:
 
         if (playBeat >= 0.0)
         {
+            const float x = xForBeat (playBeat);
+            if (theme::animationsOn())
+            {
+                // Stay inside the existing seven-pixel damage strip.
+                const float pulse = (float) std::cos (juce::MathConstants<double>::twoPi * playBeat);
+                g.setColour (theme::studio::glowLilac.withMultipliedAlpha (0.75f + 0.25f * pulse));
+                g.fillRect (x - 3.0f, 0.0f, 6.0f, (float) getHeight());
+            }
             g.setColour (theme::colours::text);
-            g.fillRect (juce::Rectangle<float> (xForBeat (playBeat) - 1.0f, 0.0f, 2.0f, (float) getHeight()));
+            g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
         }
     }
 
