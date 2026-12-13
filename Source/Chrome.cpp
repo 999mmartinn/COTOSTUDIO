@@ -80,6 +80,12 @@ void LcdDisplay::paint (juce::Graphics& g)
         face.addTransform (juce::AffineTransform::scale (scale));
         face.setGradientFill (juce::ColourGradient (lcd, 0, 0, lcd.overlaidWith (theme::studio::glowAqua), 0, r.getBottom() * 1.7f, false));
         face.fillRoundedRectangle (r, theme::studio::large);
+        juce::ColourGradient reflection (lcdText.withAlpha (0.0f), 0, 0, lcdText.withAlpha (0.0f),
+                                         r.getWidth() * 0.7f, r.getHeight(), false);
+        reflection.addColour (0.28, lcdText.withAlpha (0.055f));
+        reflection.addColour (0.31, lcdText.withAlpha (0.008f));
+        face.setGradientFill (reflection);
+        face.fillRoundedRectangle (r, theme::studio::large);
         face.setColour (theme::studio::strong);
         face.drawRoundedRectangle (r, theme::studio::large, 1.0f / scale);
         juce::ImageCache::addImageToCache (glass, key.hashCode64());
