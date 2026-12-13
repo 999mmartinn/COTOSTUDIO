@@ -341,7 +341,7 @@ void ParametricEQEditor::paint (juce::Graphics& g)
 
     auto area = graphArea().toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (area.expanded (4.0f), 6.0f);
+    g.fillRoundedRectangle (area.expanded (4.0f), theme::studio::large);
 
     // Grid: frequencies
     g.setFont (theme::mono (10.0f));
@@ -470,7 +470,7 @@ void ParametricEQEditor::paint (juce::Graphics& g)
         auto box = juce::Rectangle<int> (w, 22).withCentre ({ (int) p.x, (int) p.y - 26 });
         box = box.constrainedWithin (area.toNearestInt());
         g.setColour (raised.withAlpha (0.95f));
-        g.fillRoundedRectangle (box.toFloat(), 4.0f);
+        g.fillRoundedRectangle (box.toFloat(), theme::studio::medium);
         g.setColour (text);
         g.drawText (s, box, juce::Justification::centred, false);
     }
