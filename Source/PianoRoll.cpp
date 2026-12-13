@@ -1446,7 +1446,7 @@ private:
 
 //==============================================================================
 /** Time ruler above the piano roll: click or drag to set where Play starts.
-    While playing, clicking jumps there (for everyone). Ctrl+wheel zooms. */
+    While playing, clicking jumps there (for everyone). Wheel zooms. */
 class PianoRoll::Ruler  : public juce::Component
 {
 public:
@@ -1522,7 +1522,8 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        if (e.mods.isCommandDown() && onZoom != nullptr)
+        if (e.position.x >= keyboardWidth && onZoom != nullptr
+            && (e.mods.isCommandDown() || std::abs (w.deltaY) > std::abs (w.deltaX)))
         {
             const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : w.deltaX;
 
@@ -1980,7 +1981,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
 
     // Tools: Pencil, Select, Slice (one of them on, like FL).
     const auto keysHelp = TRANS ("Keys: Ctrl+A all, Ctrl+C / X / V copy / cut / paste, Ctrl+B duplicate, Ctrl+L legato, "
-                                 "Ctrl+Q quantize, Delete, arrows move (Ctrl+Up/Down: an octave), Ctrl+wheel zoom");
+                                 "Ctrl+Q quantize, Delete, arrows move (Ctrl+Up/Down: an octave), wheel on ruler or Ctrl+wheel to zoom");
     pencilButton.setTooltip (TRANS ("Pencil (P): click to add a note, drag it to move it, drag its right edge to change "
                                     "its length; right-click or right-drag deletes. Shift+drag copies, Ctrl+drag selects") + "\n" + keysHelp);
     selectButton.setTooltip (TRANS ("Select (E): drag a box around notes to select them, then drag one of them to move "
@@ -2464,8 +2465,8 @@ void PianoRoll::updateGridSize()
     const double length = juce::jmax (1.0, song::getLengthBeats (state.getPattern()));
     const double fit = visibleWidth / length;
 
-    // 1 = the pattern fits; zoomed in up to 400 pixels a beat (a step = 100).
-    zoom = juce::jlimit (1.0, juce::jmax (1.0, 400.0 / fit), zoom);
+    // 1 = the pattern fits; zoomed in up to at least 8x, even for one bar on a wide screen.
+    zoom = juce::jlimit (1.0, juce::jmax (8.0, 400.0 / fit), zoom);
     grid->pixelsPerBeat = fit * zoom;
     sizedForLength = length;
     grid->setSize (juce::jmax (visibleWidth, (int) std::ceil (length * grid->pixelsPerBeat)), grid->getHeight());

@@ -13,7 +13,7 @@
     Keys: Ctrl+A / Ctrl+D select all / none, Ctrl+C / X / V copy / cut / paste,
     Ctrl+B duplicate after itself, Ctrl+L legato, Ctrl+Q quantize, Delete,
     Up / Down a semitone (Ctrl or Shift: an octave), Left / Right one grid step.
-    Ctrl+wheel zooms in time, around the mouse. The instrument whose notes you edit is
+    Wheel on the ruler or Ctrl+wheel on the grid zooms around the mouse. The instrument whose notes you edit is
     picked in the title row (its menu, or < >, or Alt+Up / Alt+Down). Notes snap to the chosen grid (Alt = free).
     Ghost notes (button "Ghosts"): the other instruments' notes in the pattern, faded behind
     yours; double-click one to edit that instrument. The lane under the notes edits each
