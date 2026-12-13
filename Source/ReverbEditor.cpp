@@ -125,7 +125,7 @@ void ReverbEditor::paint (juce::Graphics& g)
     const auto s = plugin.getSettings();
     auto d = display.toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (d, 6.0f);
+    g.fillRoundedRectangle (d, theme::studio::large);
 
     auto plot = display.reduced (14, 10).withTrimmedTop (20).withTrimmedLeft (22).withTrimmedBottom (12).toFloat();
     const double pre = s.predelaySeconds();
