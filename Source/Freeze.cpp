@@ -42,8 +42,8 @@ juce::String blocked (te::Edit& edit, te::AudioTrack& track, bool rendering)
     return {};
 }
 
-// Match the network's canonical treatment of changing automated values and
-// opaque plugin chunks. Other instruments' notes and the live fader are outside
+// Keep the session hash independent of opaque plugin data. Only the render
+// fingerprint includes the captured sound. Other notes and the live fader are outside
 // this stem, so editing them does not invalidate it.
 juce::String revision (te::Edit& e, te::AudioTrack& track)
 {
@@ -68,6 +68,12 @@ juce::String revision (te::Edit& e, te::AudioTrack& track)
                 continue;
             plugins.add (p->itemID.toString());
             append (p->state);
+            auto copy = root.getChild (root.getNumChildren() - 1);
+            const auto chunk = p->state["state"].toString();
+            if (chunk.isNotEmpty())
+                copy.setProperty ("renderPreset", juce::SHA256 (chunk.toRawUTF8(), chunk.getNumBytesAsUTF8()).toHexString(), nullptr);
+            if ((bool) p->state["renderParamPending"])
+                copy.setProperty ("uncaptured", true, nullptr);
         }
     for (auto pattern : song::getPatterns (e))
     {

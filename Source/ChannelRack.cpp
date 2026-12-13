@@ -886,6 +886,10 @@ void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
         if (! result.ok())
             return current.logMessage (result.error);
         auto* channel = edit && edit->state == root ? song::findChannel (*edit, id) : nullptr;
+        // Some VST programs expose no parameter notifications. Capture them
+        // once more before accepting the asynchronous result.
+        if (channel && current.getSync() && ! current.isRecording())
+            current.getSync()->createSnapshot();
         if (! channel || ! current.getCompiler() || current.isRecording()
             || ! current.getSync() || current.getSync()->hasPluginChangesSince (sequence)
             || source != freeze::revision (*edit, *channel) || freeze::blocked (*edit, *channel, false).isNotEmpty())

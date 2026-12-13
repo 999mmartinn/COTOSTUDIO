@@ -2033,13 +2033,22 @@ private:
                         else
                             privateChoice = false;
                     }
+                    auto plugin = song::getInstrument (*kick)->state;
+                    auto original = plugin["state"];
+                    auto networkHash = local.getSync()->computeHash();
+                    plugin.setProperty ("state", "changed-preset", nullptr);
+                    r.publish (*kick, file);
+                    const bool invalidated = freeze::revision (e, *kick) != r.source
+                        && ! freeze::Render::published (*kick).valid() && networkHash == local.getSync()->computeHash();
+                    if (original.isVoid()) plugin.removeProperty ("state", nullptr);
+                    else plugin.setProperty ("state", original, nullptr);
                     r.publish (*kick, file);
                     bool published = freeze::Render::published (*kick).hash == r.hash && song::getAssetUseCount (e, r.hash) > 0;
                     song::setStep (e, pat (e, "Pattern 1"), *kick, 1, true);
                     bool stale = freeze::revision (e, *kick) != r.source;
                     compiler.frozen.release (*kick);
                     compiler.compileNow();
-                    trial->pass = selected && playing && privateChoice && published && stale
+                    trial->pass = selected && playing && privateChoice && published && invalidated && stale
                                   && ! song::getInstrument (*kick)->isFrozen() && ! compiler.frozen.audible (id)
                                   && trial->peak > 0.05f && std::abs (trial->peak - rendered) < 0.03f
                                   && std::abs (file.lengthSeconds - song::beatsToSeconds (e, song::getSongLengthBeats (e)) - 8.0) < 0.001;

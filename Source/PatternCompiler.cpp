@@ -370,11 +370,10 @@ void PatternCompiler::compileNow()
 
     auto& transport = edit.getTransport();
 
-    frozen.update (edit, assets, songMode);
-
-    // A take owns its fixed capture range, including while peers edit.
+    // Never restart the playback graph or replace the fixed range during a take.
     if (transport.isRecording())
         return;
+    frozen.update (edit, assets, songMode);
 
     const auto loopRange = songMode && sectionEnd > sectionStart
         ? edit.tempoSequence.toTime ({ te::BeatPosition::fromBeats (sectionStart), te::BeatPosition::fromBeats (sectionEnd) })

@@ -24,7 +24,7 @@ static const juce::Identifier localNodeTypes[] =
 static const juce::Identifier localProperties[] =
 {
     "windowX", "windowY", "windowLocked", "windowState",
-    "frozen", // Local render playback, never propagate a disabled instrument to a peer.
+    "renderParamPending", "frozen", // Local render playback, never propagate a disabled instrument to a peer.
     "lastSignificantChange", "modifiedBy", "mtime",
     "playSlotClips", "soloIsolate",   // written by the engine itself while it plays; not used by this app
 };
@@ -907,6 +907,10 @@ void EditSync::parameterChanged (te::AutomatableParameter& param, float newValue
         return;
 
     notePluginChange (plugin->state);
+    // A knob or program change can precede the next full VST chunk.
+    // Invalidate only the affected route, including remote tweaks.
+    if (! param.hasAutomationPoints())
+        plugin->state.setProperty ("renderParamPending", true, nullptr);
 
     if (applyingDepth > 0)
         return;
@@ -1257,6 +1261,8 @@ juce::ValueTree EditSync::createSnapshot()
         if (id.isEmpty())
             continue;
 
+        auto captured = node;
+        captured.removeProperty ("renderParamPending", nullptr);
         auto& record = pluginStateRecords[id];
         const auto lastChange = record.node == node ? record.changeSequence : 0;
         record = { node, chunk, at, lastChange, sequenceBeforeCapture };
