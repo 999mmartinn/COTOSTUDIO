@@ -161,7 +161,7 @@ void AutomationEditor::paint (juce::Graphics& g)
 
     auto r = graphArea();
     g.setColour (theme::colours::lane1);
-    g.fillRoundedRectangle (r.expanded (1.0f), 4.0f);
+    g.fillRoundedRectangle (r.expanded (1.0f), theme::studio::medium);
 
     // Grid: beats and bars, plus 25 / 50 / 75 %.
     const double len = clipLength();
@@ -239,7 +239,7 @@ void AutomationEditor::paint (juce::Graphics& g)
         juce::Rectangle<float> box (at.x + 10.0f, at.y - 22.0f, 110.0f, 18.0f);
         box = box.constrainedWithin (r);
         g.setColour (theme::colours::raised);
-        g.fillRoundedRectangle (box, 5.0f);
+        g.fillRoundedRectangle (box, theme::studio::medium);
         g.setColour (theme::colours::text);
         g.setFont (theme::mono (11.0f));
         g.drawText (text, box.reduced (5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
