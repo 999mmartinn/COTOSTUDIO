@@ -3,6 +3,8 @@
 #include "SamplePreviewer.h"
 #include "FileImport.h"
 #include "Theme.h"
+#include "SoundLibrary.h"
+#include <set>
 
 /**
     "Sounds": your own folders of drum kits, loops, one-shots and MIDI, in a
@@ -27,6 +29,10 @@ public:
     ~SoundBrowser() override;
 
     /** Your folders (restored from the settings at start-up). */
+    void restoreLibrary (const juce::String&);
+    std::function<void (const juce::String&)> onLibraryChanged;
+    std::function<double()> songTempo, beatsPerBar;
+    double dragSpeed (const juce::File& f) const { return f == draggedFile ? draggedSpeed : 0.0; }
     void setFolders (const juce::StringArray& paths);
     juce::StringArray getFolders() const;
     void addFolder (const juce::File&);
@@ -59,7 +65,21 @@ public:
 
 private:
     class Item;
-    class SearchJob;
+    soundlibrary::Library library;
+    std::shared_ptr<soundlibrary::Cache> cache;
+    std::shared_ptr<std::atomic<bool>> searchCancelled, analysisCancelled;
+    juce::ThreadPool searches { 1 }, analyses { 1 };
+    std::map<juce::String, juce::String> resultLabels;
+    juce::TextEditor minBpm, maxBpm, keyFilter;
+    juce::ComboBox collection, syncMode;
+    juce::TextButton favourite { juce::String::charToString (0x2605) }, editButton { TRANS ("Edit") };
+    juce::File draggedFile;
+    double durationSeconds = 0.0, previewSpeed = 0.0, draggedSpeed = 0.0;
+    bool awaitingSync = false;
+    void updateLibrary (bool);
+    void editSound (juce::File);
+    void relocate (juce::File, bool folder);
+    void runSearch (juce::String);
 
     SamplePreviewer& previewer;
     juce::Array<juce::File> folders;
@@ -83,7 +103,6 @@ private:
     bool wasPlaying = false;
 
     // Search
-    std::unique_ptr<SearchJob> search;
     int searchId = 0, searchCountdown = 0;
     std::unique_ptr<juce::XmlElement> opennessBeforeSearch;
     bool showingResults = false;

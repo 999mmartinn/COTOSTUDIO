@@ -80,7 +80,25 @@ public:
         bool isActive() const noexcept                   { return on && hasRange(); }
     };
 
-    void setPunch (const Punch& p)                       { punch = p; punch.preRollBars = juce::jlimit (0, 4, punch.preRollBars); }
+    void setPunch (const Punch& p)
+    {
+        punch = p;
+        punch.preRollBars = juce::jlimit (0, 4, punch.preRollBars);
+        if (punch.on || ! punch.hasRange())
+            loopTakes = false;
+    }
+
+    /** Finalise continuous input before the transport applies its native take splitter. */
+    void finishLoop();
+    bool isLoopEnabled() const noexcept { return loopTakes; }
+    void setLoopEnabled (bool enable)
+    {
+        if (isRecording())
+            return;
+        loopTakes = enable && punch.hasRange();
+        if (loopTakes)
+            punch.on = false;
+    }
     const Punch& getPunch() const noexcept               { return punch; }
 
     /** Starts recording every armed insert from this position (with punch in/out on:
@@ -125,6 +143,11 @@ private:
     int countInBars = 0;
     bool monitoring = true;
     Punch punch;
+    bool loopTakes = false;
+    bool continuousStop = false;
+    juce::File loopSource, emergencySource;
+    void recordingAboutToStop (te::InputDeviceInstance&, te::EditItemID) override;
+    juce::int64 recordingPeriod = 0; // frozen sample count, independent of later tempo/range changes
     double takePunchIn = -1.0, takePunchOut = -1.0;   // seconds, for the take being recorded (-1 = no punch)
     void timerCallback() override;
     std::map<juce::String, Choice> choices;   // insert ID -> this PC's choice
@@ -148,7 +171,7 @@ private:
                             const juce::ReferenceCountedArray<te::Clip>& recordedClips) override;
     void addTake (const AssetStore::ImportResult&, const juce::File& original,
                   uint64_t generation, const juce::String& insertID,
-                  double startSeconds, double offsetSeconds, double durationSeconds);
+                  double startSeconds, double offsetSeconds, double durationSeconds, juce::int64 period);
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Recorder)
 };

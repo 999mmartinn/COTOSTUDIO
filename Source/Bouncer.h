@@ -44,6 +44,9 @@ public:
     /** Starts bouncing a clip of this song state (from EditSync::createSnapshot). Returns an
         error text, or "" if it started. onDone runs on the message thread. */
     juce::String start (const juce::ValueTree& songState, const juce::String& clipSid, std::function<void (const Result&)> onDone);
+    /** SONG, including an exclusive insert up to its fader. Original tracks stay intact. */
+    juce::String freeze (const juce::ValueTree&, const juce::String& channelID, std::function<void (const Result&)>);
+    void cancel();
     bool isRunning() const noexcept            { return running; }
 
     /** Puts the bounced audio into the song in place of the clip (message thread): one new
@@ -62,6 +65,7 @@ private:
     std::unique_ptr<te::RenderQueue> queue;
     juce::ThreadPool pool { 1 };
     bool running = false;
+    std::atomic<bool> cancelled { false };
 
     struct Planned { juce::String channelID, channelName; juce::File file; };
     std::vector<Planned> planned;

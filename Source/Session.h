@@ -257,7 +257,7 @@ public:
     /** Starts a new, empty song (no channels, no patterns) that `fill` builds before it
         replaces the current one (e.g. an imported FL Studio template). */
     juce::String newProject (std::function<void (te::Edit&)> fill, const juce::String& title = "Untitled");
-    bool canReplaceSong() const noexcept           { return ! draftNeeded && (mode == Mode::offline || mode == Mode::hosting); }
+    bool canReplaceSong() const noexcept           { return ! draftNeeded && ! savingDraft && (mode == Mode::offline || mode == Mode::hosting); }
     bool isBusyWithFile() const noexcept           { return fileJobsRunning > 0; }
     bool isBusyWithManualFile() const noexcept     { return fileJobsRunning > backupJobsRunning; }
     /** Why the song was last replaced: "own" (new/open here), "join", "newSong" (the host
@@ -390,7 +390,9 @@ public:
                                                 // 14 (2.7): session identity, comps and shared renders
     int hostPort() const noexcept { return endpointPort; }
     void interruptLinkForTest() { if (hostLink) hostLink->disconnect(); }
-    bool isReconnecting() const noexcept { return retrying || draftNeeded; }
+    bool isReconnecting() const noexcept { return retrying || draftNeeded || savingDraft; }
+    juce::File lastDraft() const { return recentDraft; }
+    bool canResumeListen (const juce::String& id) const { return previousListener.isNotEmpty() && previousListener == id; }
 
     static constexpr juce::uint32 magicNumber = 0x53594e43; // "SYNC"
     static constexpr juce::int64 idRangePerPeer = 1000000000; // keeps new IDs from clashing
@@ -436,7 +438,7 @@ private:
     std::unique_ptr<MixerRouter> router;
     std::unique_ptr<Server> server;
     juce::OwnedArray<PeerConnection, juce::CriticalSection> clients;   // host side (added from the server thread)
-    std::unique_ptr<PeerConnection> hostLink;     // joining side
+    std::shared_ptr<PeerConnection> hostLink;     // joining side
     Mode mode = Mode::offline;
     int peerIndex = 0;
     int nextPeerIndex = 1;
@@ -444,6 +446,9 @@ private:
     int endpointPort = 0, retryAt = 0, attempts = 0, handshakeDeadline = 0;
     bool retrying = false, draftNeeded = false, localChanges = false, resumePlayback = false;
     int acknowledged = 0;
+    juce::String previousListener;
+    bool savingDraft = false;
+    juce::File recentDraft;
     void retryConnection();
     void keepDraft();
     int localSeq = 0;

@@ -61,7 +61,8 @@ public:
     std::function<void()> showSections;
     void showImportDialog();
     /** Imports audio files in the background and places them from a lane/beat on. */
-    void importFiles (const juce::Array<juce::File>& files, int lane, double startBeat);
+    void importFiles (const juce::Array<juce::File>& files, int lane, double startBeat, double speed = 1.0);
+    std::function<double (const juce::File&)> browserDragSpeed;
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
@@ -80,6 +81,7 @@ public:
     /** Full screen: the playlist fills the main window (set up by the main window). */
     std::function<void()> onFullScreenToggle;
     /** The punch in / out range was changed on the ruler (Ctrl + drag, right-click). */
+    std::function<void (juce::File, double, double)> previewTake;
     std::function<void()> onPunchChanged;
     void setFullScreenState (bool isFullScreen);
 

@@ -3,6 +3,7 @@
 
 PatternCompiler::PatternCompiler (te::Edit& e, AssetStore& a) : edit (e), assets (a)
 {
+    frozen.restore (edit, assets);
     edit.state.addListener (this);
     compileNow();
 }
@@ -369,11 +370,19 @@ void PatternCompiler::compileNow()
 
     auto& transport = edit.getTransport();
 
-    if (transport.getLoopRange() != range)
-        transport.setLoopRange (range);
+    frozen.update (edit, assets, songMode);
 
-    // While recording the take just runs on (looping would start a second take).
-    transport.looping = ! transport.isRecording();
+    // A take owns its fixed capture range, including while peers edit.
+    if (transport.isRecording())
+        return;
+
+    const auto loopRange = songMode && sectionEnd > sectionStart
+        ? edit.tempoSequence.toTime ({ te::BeatPosition::fromBeats (sectionStart), te::BeatPosition::fromBeats (sectionEnd) })
+        : range;
+    if (transport.getLoopRange() != loopRange)
+        transport.setLoopRange (loopRange);
+
+    transport.looping = true;
 }
 
 void PatternCompiler::compileAudio (te::AudioTrack& track)

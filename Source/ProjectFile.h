@@ -26,7 +26,7 @@
 */
 namespace project
 {
-    constexpr int formatVersion = 2;
+    constexpr int formatVersion = 3;  // 2.7: comps and published renders
 
     /** One audio file of the song, as the song calls it. */
     struct AudioFile

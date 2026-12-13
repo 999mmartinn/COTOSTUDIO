@@ -24,6 +24,7 @@ static const juce::Identifier localNodeTypes[] =
 static const juce::Identifier localProperties[] =
 {
     "windowX", "windowY", "windowLocked", "windowState",
+    "frozen", // Local render playback, never propagate a disabled instrument to a peer.
     "lastSignificantChange", "modifiedBy", "mtime",
     "playSlotClips", "soloIsolate",   // written by the engine itself while it plays; not used by this app
 };

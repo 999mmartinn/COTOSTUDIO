@@ -717,6 +717,19 @@ MainComponent::MainComponent (te::Engine& e)
     showBrowserButton.setTooltip (TRANS ("Show the browser (F8)"));
     showBrowserButton.onClick = [this] { setBrowserVisible (true); };
     // Your sounds (far left): folders saved on this PC only; a sound joins the song when dropped in.
+    sounds.restoreLibrary (prefs->getValue ("localSoundLibrary"));
+    sounds.onLibraryChanged = [this] (const juce::String& xml) { settings()->setValue ("localSoundLibrary", xml); };
+    sounds.beatsPerBar = [this] { return state.getBeatsPerBar(); };
+    sounds.songTempo = [this]
+    {
+        if (auto* edit = state.getEdit())
+        {
+            const auto& ts = edit->tempoSequence;
+            return ts.getTempoAt (ts.toTime (te::BeatPosition::fromBeats (state.songStartBeat))).getBpm();
+        }
+        return 0.0;
+    };
+    playlist.browserDragSpeed = [this] (const juce::File& file) { return sounds.dragSpeed (file); };
     sounds.setFolders (juce::StringArray::fromLines (prefs->getValue ("soundFolders")));
     sounds.setPreviewVolume ((float) prefs->getDoubleValue ("previewVolume", 0.8));
     sounds.restoreState (lastSoundsState = prefs->getValue ("soundsState"));   // where you left it
@@ -883,7 +896,9 @@ MainComponent::MainComponent (te::Engine& e)
             const double barBeats = state.getBeatsPerBar();
             auto bar = [barBeats] (double beat) { return juce::String (beat / barBeats + 1.0, std::abs (std::fmod (beat, barBeats)) < 0.001 ? 0 : 2); };
 
-            if (punch.isActive())
+            if (session.getRecorder().isLoopEnabled())
+                appendLog (TRANS ("Recording loop takes. Press Stop to keep the last partial pass."));
+            else if (punch.isActive())
                 appendLog (TRANS ("Punch recording bars {FROM} to {TO}: the song plays from bar {START}; recording stops by itself at the punch-out")
                              .replace ("{FROM}", bar (punch.inBeat)).replace ("{TO}", bar (punch.outBeat))
                              .replace ("{START}", bar (juce::jmax (0.0, punch.inBeat - barBeats * punch.preRollBars))));
@@ -1054,7 +1069,7 @@ MainComponent::MainComponent (te::Engine& e)
 
             ids.add (p.id);
             const auto busy = p.recording ? "  (" + TRANS ("recording") + ")" : juce::String();
-            m.addColouredItem (ids.size(), TRANS ("Listen along with {NAME}").replace ("{NAME}", p.name) + busy, p.colour);
+            m.addColouredItem (ids.size(), (session.canResumeListen (p.id) ? TRANS ("Resume listening to {NAME}") : TRANS ("Listen along with {NAME}")).replace ("{NAME}", p.name) + busy, p.colour);
         }
 
         if (ids.isEmpty())
@@ -1129,6 +1144,15 @@ MainComponent::MainComponent (te::Engine& e)
         rec.setPunch (punch);
     }
 
+    playlist.previewTake = [safe = juce::Component::SafePointer<MainComponent> (this)] (juce::File file, double start, double length)
+    {
+        if (safe == nullptr)
+            return;
+        if (length <= 0.0)
+            safe->previewer.stop();
+        else if (! safe->previewer.playRange (file, start, length))
+            safe->appendLog (TRANS ("Cannot preview this take."));
+    };
     playlist.onPunchChanged = [this] { refresh(); };
 
     // Developer option for screenshots: SyncTest --demo-mixer
@@ -2124,6 +2148,7 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
         punchFrom.addItem (10 + n, TRANS ("{N} bar(s)").replace ("{N}", juce::String (n)));
 
     m.addSubMenu (TRANS ("Punch range from the start marker (bar {BAR})").replace ("{BAR}", bar (state.songStartBeat)), punchFrom);
+    m.addItem (20, TRANS ("Loop recording in this range (one mono input)"), punch.hasRange() && ! rec.isRecording(), rec.isLoopEnabled());
     m.addItem (19, TRANS ("Clear the punch range"), punch.hasRange());
 
     for (int n = 0; n <= 2; ++n)
@@ -2159,6 +2184,12 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
         {
             session.setMetronome (! session.isMetronomeOn());
             settings()->setValue ("metronome", session.isMetronomeOn());
+        }
+        else if (r == 20)
+        {
+            recorder.setLoopEnabled (! recorder.isLoopEnabled());
+            appendLog (recorder.isLoopEnabled() ? TRANS ("Loop recording on. Count-in once, no punch or pre-roll.")
+                                                : TRANS ("Loop recording off."));
         }
         else if (r == 10)
         {
@@ -2329,7 +2360,10 @@ void MainComponent::startExport (const Exporter::Options& opts)
     if (sync == nullptr || session.isProjectInSafeMode())
         return;
 
-    const auto error = exporter.start (sync->createSnapshot(), opts, [this] (const Exporter::Result& r) { exportFinished (r); });
+    auto localOptions = opts;
+    if (opts.wholeSong && session.getCompiler())
+        localOptions.localRenders = session.getCompiler()->frozen.forExport();
+    const auto error = exporter.start (sync->createSnapshot(), localOptions, [this] (const Exporter::Result& r) { exportFinished (r); });
 
     if (error.isNotEmpty())
     {
@@ -2595,6 +2629,8 @@ void MainComponent::showFileMenu()
 
     m.addItem (item (36, TRANS ("Search actions..."), true, "Ctrl+Shift+P"));
     m.addItem (37, TRANS ("Sections"));
+    if (session.lastDraft().existsAsFile())
+        m.addItem (38, TRANS ("Open last local draft"), canReplace);
     m.addSeparator();
     const auto templates = appdata::findTemplates();
     const auto startFrom = defaultTemplate();
@@ -2676,6 +2712,8 @@ void MainComponent::showFileMenu()
         }
 
         if (r == 36 || r == 37) showActions (r == 37);
+        else if (r == 38 && session.canReplaceSong())
+            askToSaveChanges ([this] { openSongFile (session.lastDraft()); });
         else if (r == 30)  saveAsTemplate();
         else if (r == 34)  importFlTemplate();
         else if (r == 35)  showRecovery();

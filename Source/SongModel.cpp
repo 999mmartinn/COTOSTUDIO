@@ -175,6 +175,11 @@ juce::ValueTree copyClip (te::Edit& edit, const juce::ValueTree& clip, int lane,
     };
 
     renew (c);
+    // An ordinary duplicate is an independent clip, never a second member of
+    // the original comp at another time. Splitting in place keeps membership.
+    if (c.hasProperty ("compGroup"))
+        for (auto key : { "compGroup", "compPeriod", "compFirst", "compSamples", "compRate", "compPass", "compFrom" })
+            c.removeProperty (key, nullptr);
     c.setProperty (ids::lane, juce::jlimit (0, numLanes - 1, lane), nullptr);
     c.setProperty (ids::start, juce::jmax (0.0, startBeat), nullptr);
     getPlaylist (edit, true).appendChild (c, um (edit));
@@ -304,6 +309,9 @@ juce::ValueTree splitClip (te::Edit& edit, juce::ValueTree clip, double beat)
         const double fadeIn = getClipFadeIn (clip), fadeOut = getClipFadeOut (clip);
         right.setProperty (ids::offset, (double) clip[ids::offset] + cutSeconds * getClipSpeed (clip), nullptr);
         right.setProperty (ids::duration, duration - cutSeconds, nullptr);
+        if (clip.hasProperty ("compGroup"))
+            right.setProperty ("compFrom", (juce::int64) clip["compFrom"]
+                                + (juce::int64) std::llround (cutSeconds * (double) clip["compRate"]), nullptr);
         right.removeProperty (ids::fi, nullptr);
         right.removeProperty (ids::fo, nullptr);
 
@@ -2375,6 +2383,9 @@ juce::Array<juce::ValueTree> getAssets (te::Edit& edit)
 int getAssetUseCount (te::Edit& edit, const juce::String& hash)
 {
     int n = 0;
+    for (auto* track : getChannels (edit))
+        if (track->state["renderHash"].toString() == hash)
+            ++n;
 
     for (auto& c : getClips (edit))
         if (isAudioClip (c) && c[ids::asset].toString() == hash)

@@ -316,7 +316,16 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
     const auto now = juce::Time::getCurrentTime();
 
     juce::XmlElement info ("COTOSONG");
-    info.setAttribute ("format", formatVersion);
+    // Keep ordinary songs readable on older clients. They cannot safely
+    // edit references to alternative passes or published instrument renders.
+    const auto needs27 = [] (const auto& self, const juce::ValueTree& v) -> bool
+    {
+        if (v.hasProperty ("compGroup") || v.hasProperty ("renderHash")) return true;
+        for (auto child : v)
+            if (self (self, child)) return true;
+        return false;
+    };
+    info.setAttribute ("format", needs27 (needs27, song) ? formatVersion : 2);
     info.setAttribute ("app", juce::JUCEApplicationBase::getInstance() != nullptr
                                 ? juce::JUCEApplicationBase::getInstance()->getApplicationVersion() : juce::String());
     info.setAttribute ("savedBy", savedBy);

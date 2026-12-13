@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorState.h"
+#include "Bouncer.h"
 
 /**
     FL-style channel rack: one row per channel with mute, volume, pan, name
@@ -77,6 +78,8 @@ private:
     void dropFile (const juce::File&, juce::Point<int>);
     void soundImported (const juce::File&, const AssetStore::ImportResult&, const juce::String& ontoChannelID);
 
+    Bouncer freezer { engine, state.session.getAssetStore() };
+    void freezeChannel (te::AudioTrack&, bool publish);
     void showAddChannelMenu();
     void layoutRows();
     void timerCallback() override;

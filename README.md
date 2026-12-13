@@ -1,6 +1,6 @@
 # COTOSTUDIO — make music together, in sync
 
-A multiplayer, FL-style DAW for Windows. Several people work on the **same song at
+A multiplayer, FL-style DAW for Windows and Linux. Several people work on the **same song at
 the same time**, each on their own PC, each using their own **VST3 and VST2 plugins**
 (Waves, FabFilter, Omnisphere...). Friends connect over **Tailscale** (or the same Wi-Fi).
 
@@ -28,6 +28,45 @@ Free software under the **GNU AGPLv3** (see `LICENSE`), built on
    "WaveShell" files.
 4. **Settings → Sound card and MIDI...** picks your audio interface (ASIO for the
    lowest delay, e.g. *UMC ASIO Driver* on a Behringer).
+
+## 2.7.0 development build
+
+Use 2.7 on every computer. Protocol 14 checks the version on connection.
+Songs containing comp groups or published renders use file format 3. Older
+clients will ask for an update. Keep a separate copy before editing.
+
+* **Piano roll**. Roll the wheel over the timeline to zoom around the pointer.
+  Over notes, hold Ctrl to zoom or use the wheel alone to scroll pitches.
+* **File → Search actions** (Ctrl+Shift+P). Find commands, track inserts,
+  patterns and markers by name. Use arrows, Enter or Escape. Search for
+  *Back* to restore an earlier view.
+* **Playlist → Sections**. Markers at the same beat share the next boundary.
+  Set the final section's end bar locally. Start a local loop with Listen and
+  punch off. Stop ends the loop. Preview a duplication before confirming.
+  It copies whole clips into clear lanes in one Undo step, leaving crossing
+  clips, comp groups, automation, tempo changes and markers alone.
+* **Sounds**. Save favourites and collections on this computer. Filter by
+  name, BPM and key, correct the suggested values and audition a loop at
+  the song tempo. Try double tempo for 75 BPM material in a 150 BPM song.
+  Drop the loop on the Playlist to choose the preview timing or the original.
+* **Session**. A host on Tailscale can copy an invitation for the Join box.
+  Treat it as private network information. It grants no authentication.
+  Join by address and port still works. After a drop, cancel from the session
+  panel or let the app try up to four times. A changed project or divergent
+  edits stay local in Projects/Drafts. Check the log for missing audio and
+  save any further edits before joining again. Restore phrases manually.
+* **Loop takes**. In SONG, Ctrl-drag a range of at least two seconds on the
+  ruler, arm one mono input, then right-click Record and enable loop recording.
+  Count-in happens once. Punch and its pre-roll are off. Stop to retain all
+  passes, including the last partial pass. Right-click the recorded clip and
+  choose Loop takes. Click a pass to audition it, drag to choose a phrase
+  and adjust the join fade. Each choice can be undone.
+* **Freeze**. Use the channel menu for an instrument with its own insert
+  routed directly to master. The song and eight seconds of tail are printed
+  through insert effects, before the insert fader. Publish the render so a
+  guest without the plugin can select it after download. The listening choice
+  is local. PAT uses the original source. Regenerate a stale render or switch
+  back to the instrument.
 
 ## What's new in 2.6
 

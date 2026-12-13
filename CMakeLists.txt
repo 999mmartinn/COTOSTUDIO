@@ -82,6 +82,7 @@ target_sources(COTOSTUDIO PRIVATE
     Source/SelfTest.cpp
     Source/SongModel.cpp
     Source/PatternCompiler.cpp
+    Source/Freeze.cpp
     Source/DrumSynthPlugin.cpp
     Source/ChannelRack.cpp
     Source/PianoRoll.cpp

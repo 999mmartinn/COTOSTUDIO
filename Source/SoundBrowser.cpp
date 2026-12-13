@@ -1,6 +1,62 @@
 #include "SoundBrowser.h"
 #include "FileDialogs.h"
 #include "AudioTools.h"
+#include <mutex>
+
+namespace soundlibrary
+{
+// Background workers share only completed analyses. A changed file always misses.
+class Cache
+{
+public:
+    Tags analyse (const juce::File& file, bool compute = true)
+    {
+        const auto path = file.getFullPathName();
+        const auto stamp = file.getLastModificationTime();
+        const auto size = file.getSize();
+        {
+            std::lock_guard lock (mutex);
+            if (auto it = values.find (path); it != values.end() && it->second.stamp == stamp && it->second.size == size)
+                return it->second.tags;
+        }
+        if (! compute)
+            return {};
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (! reader || reader->sampleRate <= 0.0 || reader->sampleRate > 384000.0 || reader->numChannels == 0)
+            return {};
+
+        Tags tags;
+        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 30.0));
+        if (n >= (int) reader->sampleRate)
+        {
+            juce::AudioBuffer<float> buffer ((int) juce::jmin (2u, reader->numChannels), n);
+            if (! reader->read (&buffer, 0, n, 0, true, true))
+                return {};
+            if (buffer.getNumChannels() > 1)
+            {
+                buffer.addFrom (0, 0, buffer, 1, 0, n);
+                buffer.applyGain (0, 0, n, 0.5f);
+            }
+            tags.bpm = audiotools::estimateBpm (buffer.getReadPointer (0), n, reader->sampleRate);
+            tags.key = audiotools::estimateKey (buffer.getReadPointer (0), n, reader->sampleRate).toString();
+        }
+
+        if (stamp == file.getLastModificationTime() && size == file.getSize())
+        {
+            std::lock_guard lock (mutex);
+            values[path] = { stamp, size, tags };
+        }
+        return tags;
+    }
+private:
+    struct Analysis { juce::Time stamp; juce::int64 size; Tags tags; };
+    std::map<juce::String, Analysis> values;
+    std::mutex mutex;
+};
+}
+
 
 static const juce::Colour selectColour = theme::colours::accent, folderColour = theme::colours::amber,
                           audioColour = theme::colours::teal, midiColour = theme::colours::pink;
@@ -165,15 +221,18 @@ public:
         if (name.isEmpty())
             name = file.getFullPathName();   // a whole drive
 
+        if (kind == Kind::audio && owner.library.lookup (file).favourite)
+            name = juce::String::charToString (0x2605) + " " + name;
         if (showParent)
         {
             // Search results: which folder it's in, after the name.
-            const auto nameWidth = juce::jmin ((int) r.getWidth(),
+            const auto nameWidth = juce::jmin (juce::jmax (0, (int) r.getWidth() - 92),
                                                juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), name) + 8);
             g.drawText (name, r.removeFromLeft ((float) nameWidth), juce::Justification::centredLeft, true);
             g.setColour (theme::colours::muted);
             g.setFont (theme::ui (10.5f));
-            g.drawText (file.getParentDirectory().getFileName(), r, juce::Justification::centredLeft, true);
+            auto it = owner.resultLabels.find (file.getFullPathName());
+            g.drawText (it != owner.resultLabels.end() ? it->second : file.getParentDirectory().getFileName(), r, juce::Justification::centredLeft, true);
             return;
         }
 
@@ -220,7 +279,11 @@ public:
     juce::var getDragSourceDescription() override
     {
         if (kind == Kind::audio || kind == Kind::midi)
+        {
+            owner.draggedFile = file;
+            owner.draggedSpeed = owner.shownFile == file ? owner.previewSpeed : 0.0;
             return fileimport::dragDescriptionFor (file);
+        }
 
         return {};
     }
@@ -247,80 +310,206 @@ public:
 };
 
 //==============================================================================
-/** Looks for sounds by name in all your folders, on its own thread. */
-class SoundBrowser::SearchJob  : public juce::Thread
+// Named collections can contain offline files, so they are searched without walking
+// directories. The two workers (selection and search) share a timestamped cache.
+void SoundBrowser::runSearch (juce::String query)
 {
-public:
-    SearchJob (SoundBrowser& o, int searchID, juce::Array<juce::File> roots, juce::String query)
-        : juce::Thread ("Sound search"), owner (&o), id (searchID), folders (std::move (roots))
+    const int id = searchId;
+    const auto low = minBpm.getText().getDoubleValue(), high = maxBpm.getText().getDoubleValue();
+    const auto key = keyFilter.getText().trim();
+    const int group = collection.getSelectedId();
+    auto groupName = collection.getText();
+    auto token = searchCancelled = std::make_shared<std::atomic<bool>> (false);
+    searches.addJob ([safe = juce::Component::SafePointer<SoundBrowser> (this), token, id, query,
+                      roots = folders, library = library, cache = cache, low, high, key, group, groupName]
     {
+        if (*token)
+            return;
+        juce::StringArray words;
         words.addTokens (query.toLowerCase(), " ", "\"");
         words.removeEmptyStrings();
-        startThread (juce::Thread::Priority::low);
-    }
-
-    ~SearchJob() override   { stopThread (4000); }
-
-    void run() override
-    {
         juce::Array<juce::File> found;
+        std::set<juce::String> visited;
+        std::map<juce::String, juce::String> labels;
         bool truncated = false;
-        constexpr int maxResults = 500;
-
-        for (auto& root : folders)
+        int unknown = 0;
+        auto consider = [&] (const juce::File& f)
         {
-            if (! root.isDirectory())
-                continue;
-
-            for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
-            {
-                if (threadShouldExit())
+            const bool audio = f.hasFileExtension (fileimport::audioExtensions);
+            if (! audio && ! f.hasFileExtension (fileimport::midiExtensions))
+                return;
+            const auto name = f.getFileName().toLowerCase();
+            for (auto& word : words)
+                if (! name.contains (word))
                     return;
 
-                const auto f = entry.getFile();
-
-                if (! f.hasFileExtension (fileimport::audioExtensions) && ! f.hasFileExtension (fileimport::midiExtensions))
-                    continue;
-
-                const auto name = f.getFileName().toLowerCase();
-                bool all = true;
-
-                for (auto& w : words)
-                    all = all && name.contains (w);
-
-                if (all)
+            auto path = f.getFullPathName();
+            if (! visited.insert (path).second)
+                return;
+            auto entry = library.lookup (f);
+            const bool filter = low > 0.0 || high > 0.0 || key.isNotEmpty();
+            if (! audio && filter)
+                return;
+            if (audio)
+            {
+                const bool missing = ! f.existsAsFile();
+                auto tags = entry.apply (missing ? soundlibrary::Tags() : cache->analyse (f, filter));
+                if (filter && ! tags.matches (low, high, key))
                 {
-                    found.add (f);
+                    if (((low > 0.0 || high > 0.0) && tags.bpm <= 0.0) || (key.isNotEmpty() && tags.key.isEmpty()))
+                        ++unknown;
+                    return;
+                }
+                labels[path] = missing ? TRANS ("not found") : tags.label();
+            }
+            found.add (f);
+            truncated = found.size() >= 500;
+        };
 
-                    if (found.size() >= maxResults)
-                    {
-                        truncated = true;
+        if (group > 1)
+        {
+            for (auto& [path, entry] : library.entries)
+            {
+                if (*token || truncated)
+                    break;
+                if (group == 2 ? entry.favourite : entry.collections.contains (groupName))
+                    consider (juce::File (path));
+            }
+        }
+        else
+        {
+            for (auto& root : roots)
+            {
+                if (*token || truncated)
+                    break;
+                if (! root.isDirectory())
+                    continue;
+                for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
+                {
+                    if (*token || truncated)
                         break;
-                    }
+                    consider (entry.getFile());
                 }
             }
-
-            if (truncated)
-                break;
         }
-
-        juce::MessageManager::callAsync ([safe = owner, id = id, found, truncated]
+        if (*token)
+            return;
+        juce::MessageManager::callAsync ([safe, id, found, labels = std::move (labels), truncated, unknown]
         {
-            if (safe != nullptr)
+            if (safe != nullptr && id == safe->searchId)
+            {
+                safe->resultLabels = labels;
                 safe->showResults (id, found, truncated);
+                if (unknown > 0)
+                    safe->root->addSubItem (new Item (*safe, Item::Kind::note, {}, false,
+                                                      juce::String (unknown) + " " + TRANS ("without BPM or key")));
+            }
         });
-    }
+    });
+}
 
-private:
-    juce::Component::SafePointer<SoundBrowser> owner;   // made on the message thread
-    const int id;
-    juce::Array<juce::File> folders;
-    juce::StringArray words;
-};
+void SoundBrowser::restoreLibrary (const juce::String& text)
+{
+    library.load (text);
+    updateLibrary (false);
+}
 
-//==============================================================================
+void SoundBrowser::updateLibrary (bool save)
+{
+    const auto oldId = collection.getSelectedId();
+    const auto old = collection.getText();
+    collection.clear (juce::dontSendNotification);
+    collection.addItem (TRANS ("All sounds"), 1);
+    collection.addItem (TRANS ("Favourites"), 2);
+    juce::StringArray groups;
+    for (auto& [path, entry] : library.entries)
+        for (auto& group : entry.collections)
+            groups.addIfNotAlreadyThere (group);
+    groups.sort (true);
+    collection.addItemList (groups, 3);
+    collection.setSelectedId (oldId == 2 ? 2 : oldId >= 3 && groups.contains (old) ? groups.indexOf (old) + 3 : 1,
+                              juce::dontSendNotification);
+    favourite.setToggleState (library.lookup (shownFile).favourite, juce::dontSendNotification);
+    tree.repaint();
+    if (save && onLibraryChanged)
+        onLibraryChanged (library.save());
+    if (showingResults)
+        searchCountdown = 1;
+}
+
+void SoundBrowser::editSound (juce::File f)
+{
+    auto entry = library.lookup (f);
+    auto* w = new juce::AlertWindow (f.getFileName(), TRANS ("Leave BPM or key blank for automatic detection."),
+                                     juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
+    w->addTextEditor ("tempo", entry.correction.bpm > 0.0 ? juce::String (entry.correction.bpm, 2) : juce::String(), "BPM (20–400)");
+    w->getTextEditor ("tempo")->setInputRestrictions (6, "0123456789.,");
+    w->addTextEditor ("key", entry.correction.key, TRANS ("Key (C, F# min, A maj)"));
+    w->addTextEditor ("groups", entry.collections.joinIntoString (", "), TRANS ("Collections (comma separated)"));
+    w->addButton (TRANS ("Save"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, f, safe = juce::Component::SafePointer<SoundBrowser> (this)] (int result)
+    {
+        if (! safe || result != 1)
+            return;
+        auto text = w->getTextEditorContents ("tempo").trim().replaceCharacter (',', '.');
+        const auto bpm = text.getDoubleValue();
+        if (text.isNotEmpty() && (bpm < 20.0 || bpm > 400.0 || text.retainCharacters (".").length() > 1))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "BPM", TRANS ("Enter a tempo from 20 to 400 BPM."));
+            return;
+        }
+        auto& e = safe->library.entries[f.getFullPathName()];
+        e.correction = { bpm, w->getTextEditorContents ("key").trim() };
+        e.collections = juce::StringArray::fromTokens (w->getTextEditorContents ("groups"), ",", "");
+        e.collections.trim();
+        e.collections.removeEmptyStrings();
+        e.collections.removeDuplicates (true);
+        safe->updateLibrary (true);
+        if (safe->shownFile == f && fileimport::isAudioFile (f))
+        {
+            if (safe->syncMode.getSelectedId() > 1)
+                safe->preview (f);
+            else
+                safe->showFile (f);
+        }
+    }), true);
+}
+
+void SoundBrowser::relocate (juce::File from, bool folder)
+{
+    chooser = filedialogs::makeChooser (TRANS ("Locate sound or folder"), from.getParentDirectory(), {}, this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | (folder ? juce::FileBrowserComponent::canSelectDirectories
+                                                                        : juce::FileBrowserComponent::canSelectFiles),
+                          [safe = juce::Component::SafePointer<SoundBrowser> (this), from, folder] (const juce::FileChooser& fc)
+    {
+        auto to = fc.getResult();
+        if (! safe || to == from || (folder ? ! to.isDirectory() : ! fileimport::isAudioFile (to)))
+            return;
+        if (! safe->library.relocate (from, to, folder))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Sounds"),
+                                                     TRANS ("Destination already has saved sound settings."));
+            return;
+        }
+        if (folder)
+        {
+            safe->folders.removeAllInstancesOf (from);
+            safe->folders.addIfNotAlreadyThere (to);
+            safe->foldersChanged();
+        }
+        if (folder ? safe->shownFile.isAChildOf (from) : safe->shownFile == from)
+        {
+            auto f = folder ? to.getChildFile (safe->shownFile.getRelativePathFrom (from)) : to;
+            safe->showFile (f);
+        }
+        safe->updateLibrary (true);
+        safe->startSearch();
+    });
+}
+
 SoundBrowser::SoundBrowser (SamplePreviewer& p)
-    : previewer (p), thumbnail (256, p.getFormats(), thumbCache)
+    : cache (std::make_shared<soundlibrary::Cache>()), previewer (p), thumbnail (256, p.getFormats(), thumbCache)
 {
     root = std::make_unique<Item> (*this, Item::Kind::root, juce::File());
     tree.setRootItem (root.get());
@@ -339,6 +528,41 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
     searchBox.onTextChange = [this] { searchCountdown = 6; };   // wait until you stop typing (~0.2 s)
     searchBox.onEscapeKey = [this] { searchBox.clear(); searchCountdown = 1; };
     addAndMakeVisible (searchBox);
+    for (auto* editor : { &minBpm, &maxBpm, &keyFilter })
+    {
+        addAndMakeVisible (editor);
+        editor->setFont (theme::ui (11.0f));
+        editor->onTextChange = searchBox.onTextChange;
+        if (editor != &keyFilter)
+            editor->setInputRestrictions (3, "0123456789");
+    }
+    minBpm.setTextToShowWhenEmpty (TRANS ("Min BPM"), theme::colours::dim);
+    maxBpm.setTextToShowWhenEmpty (TRANS ("Max BPM"), theme::colours::dim);
+    keyFilter.setTextToShowWhenEmpty (TRANS ("Key"), theme::colours::dim);
+    keyFilter.setTooltip (TRANS ("Key (C, F# min, A maj)"));
+    addAndMakeVisible (collection);
+    addAndMakeVisible (favourite);
+    addAndMakeVisible (editButton);
+    addAndMakeVisible (syncMode);
+    updateLibrary (false);
+    collection.onChange = [this] { searchCountdown = 1; };
+    favourite.setTooltip (TRANS ("Toggle favourite"));
+    favourite.onClick = [this]
+    {
+        auto& e = library.entries[shownFile.getFullPathName()];
+        e.favourite = ! e.favourite;
+        updateLibrary (true);
+    };
+    editButton.setTooltip (TRANS ("Edit BPM, key and collections"));
+    editButton.onClick = [this] { editSound (shownFile); };
+    favourite.setEnabled (false);
+    editButton.setEnabled (false);
+    syncMode.addItem (TRANS ("Original tempo"), 1);
+    syncMode.addItem (TRANS ("Sync to song"), 2);
+    syncMode.addItem (TRANS ("Sync · half BPM"), 3);
+    syncMode.addItem (TRANS ("Sync · double BPM"), 4);
+    syncMode.setSelectedId (1, juce::dontSendNotification);
+    syncMode.onChange = [this] { if (fileimport::isAudioFile (shownFile)) preview (shownFile); };
 
     addButton.setTooltip (TRANS ("Add a folder of yours (your Beats folder, a sample pack...). Only on this PC"));
     addButton.setButtonText (TRANS ("Folder"));
@@ -365,8 +589,11 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
     playButton.setTooltip (TRANS ("Play / stop this sound (only you hear it)"));
     playButton.onClick = [this]
     {
-        if (previewer.isPlaying())
+        if (previewer.isPlaying() || awaitingSync)
+        {
+            awaitingSync = false;
             previewer.stop();
+        }
         else if (fileimport::isAudioFile (shownFile))
             preview (shownFile);
     };
@@ -390,7 +617,8 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
 SoundBrowser::~SoundBrowser()
 {
     stopTimer();
-    search.reset();
+    if (searchCancelled) *searchCancelled = true;
+    if (analysisCancelled) *analysisCancelled = true;
     previewer.removeChangeListener (this);
     thumbnail.removeChangeListener (this);
     tree.setRootItem (nullptr);
@@ -453,8 +681,7 @@ void SoundBrowser::foldersChanged()
     if (onFoldersChanged)
         onFoldersChanged (getFolders());
 
-    if (searchBox.getText().isNotEmpty())
-        startSearch();
+    startSearch();
 }
 
 void SoundBrowser::chooseFolder()
@@ -487,11 +714,11 @@ void SoundBrowser::rebuildTree()
 //==============================================================================
 void SoundBrowser::startSearch()
 {
-    search.reset();   // stops the one still running
+    if (searchCancelled) *searchCancelled = true;   // stops the one still running
     const auto query = searchBox.getText().trim();
     ++searchId;
 
-    if (query.isEmpty())
+    if (query.isEmpty() && collection.getSelectedId() == 1 && minBpm.isEmpty() && maxBpm.isEmpty() && keyFilter.isEmpty())
     {
         if (showingResults)
         {
@@ -512,7 +739,10 @@ void SoundBrowser::startSearch()
     showingResults = true;
     root->clearSubItems();
     root->addSubItem (new Item (*this, Item::Kind::note, {}, false, "Searching..."));
-    search = std::make_unique<SearchJob> (*this, searchId, folders, query);
+    tree.setVisible (true);
+    bigAddButton.setVisible (false);
+    searchBox.setEnabled (true);
+    runSearch (query);
 }
 
 void SoundBrowser::showResults (int id, const juce::Array<juce::File>& found, bool truncated)
@@ -529,6 +759,7 @@ void SoundBrowser::showResults (int id, const juce::Array<juce::File>& found, bo
         root->addSubItem (item);
     }
 
+    repaint();
     if (found.isEmpty())
         root->addSubItem (new Item (*this, Item::Kind::note, {}, false, "No sounds match"));
     else if (truncated)
@@ -600,7 +831,8 @@ void SoundBrowser::preview (const juce::File& file)
     lastPreviewStart = juce::Time::getMillisecondCounter();
     showFile (file);
 
-    if (! previewer.play (file))
+    awaitingSync = syncMode.getSelectedId() > 1 && fileimport::isAudioFile (file) && durationSeconds > 0.0;
+    if (! awaitingSync && file.existsAsFile() && ! previewer.play (file))
         shownInfo = "Can't play this file";
 
     tree.repaint();
@@ -608,7 +840,16 @@ void SoundBrowser::preview (const juce::File& file)
 
 void SoundBrowser::showFile (const juce::File& file)
 {
+    if (analysisCancelled) *analysisCancelled = true;
+    if (shownFile != juce::File())
+        previewer.stop();
+    awaitingSync = false;
+    durationSeconds = previewSpeed = 0.0;
     shownFile = file;
+    const bool audio = file.hasFileExtension (fileimport::audioExtensions);
+    favourite.setEnabled (audio);
+    editButton.setEnabled (audio);
+    favourite.setToggleState (library.lookup (file).favourite, juce::dontSendNotification);
     shownInfo = {};
     shownAnalysis = {};
 
@@ -623,12 +864,17 @@ void SoundBrowser::showFile (const juce::File& file)
     else if (std::unique_ptr<juce::AudioFormatReader> r { previewer.getFormats().createReaderFor (file) })
     {
         const double seconds = r->sampleRate > 0.0 ? (double) r->lengthInSamples / r->sampleRate : 0.0;
+        durationSeconds = seconds;
         shownInfo = (seconds < 10.0 ? juce::String (seconds, 2) : juce::String (seconds, 1)) + " s  -  "
                     + juce::String (r->sampleRate / 1000.0, 1) + " kHz  -  " + (r->numChannels > 1 ? "stereo" : "mono");
         thumbnail.setSource (new juce::FileInputSource (file));
 
-        if (seconds >= 1.0)
-            analyse (file);
+        analyse (file);
+    }
+    else
+    {
+        shownInfo = TRANS ("not found");
+        thumbnail.clear();
     }
 
     playButton.setVisible (fileimport::isAudioFile (file));
@@ -639,48 +885,39 @@ void SoundBrowser::showFile (const juce::File& file)
     shown under its waveform when ready (if you are still on that sound). */
 void SoundBrowser::analyse (const juce::File& file)
 {
-    juce::Thread::launch ([safe = juce::Component::SafePointer<SoundBrowser> (this), file]
+    auto token = analysisCancelled = std::make_shared<std::atomic<bool>> (false);
+    analyses.addJob ([safe = juce::Component::SafePointer<SoundBrowser> (this), token, file, cache = cache]
     {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-
-        if (reader == nullptr || reader->sampleRate <= 0.0)
+        if (*token)
             return;
-
-        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 30.0));
-
-        if (n < (int) reader->sampleRate)
-            return;
-
-        juce::AudioBuffer<float> buffer ((int) juce::jmin ((unsigned int) 2, reader->numChannels), n);
-        reader->read (&buffer, 0, n, 0, true, true);
-
-        if (buffer.getNumChannels() > 1)
+        auto analysis = cache->analyse (file);
+        juce::MessageManager::callAsync ([safe, file, token, analysis]
         {
-            buffer.addFrom (0, 0, buffer, 1, 0, n);
-            buffer.applyGain (0, 0, n, 0.5f);
-        }
-
-        const double bpm = audiotools::estimateBpm (buffer.getReadPointer (0), n, reader->sampleRate);
-        const auto key = audiotools::estimateKey (buffer.getReadPointer (0), n, reader->sampleRate);
-        juce::StringArray parts;
-
-        if (bpm > 0.0)
-            parts.add (juce::String (juce::roundToInt (bpm)) + " BPM");
-
-        if (key.found())
-            parts.add (key.toString());
-
-        const auto text = parts.joinIntoString ("  -  ");
-
-        juce::MessageManager::callAsync ([safe, file, text]
-        {
-            if (safe != nullptr && safe->shownFile == file)
+            if (*token || ! safe || safe->shownFile != file)
+                return;
+            auto tags = safe->library.lookup (file).apply (analysis);
+            safe->shownAnalysis = tags.label();
+            safe->resultLabels[file.getFullPathName()] = tags.label();
+            safe->tree.repaint();
+            const auto mode = safe->syncMode.getSelectedId();
+            const double bpm = tags.interpretedBpm (mode);
+            const double target = safe->songTempo ? safe->songTempo() : 0.0;
+            const double speed = bpm > 0.0 ? target / bpm : 0.0;
+            if (mode > 1 && speed >= song::minClipSpeed && speed <= song::maxClipSpeed)
             {
-                safe->shownAnalysis = text;
-                safe->repaint (safe->previewArea);
+                const double bars = safe->durationSeconds * bpm / 60.0 / (safe->beatsPerBar ? safe->beatsPerBar() : 4.0);
+                safe->shownInfo = juce::String (bpm, 1) + " → " + juce::String (target, 1) + " BPM · "
+                                  + juce::String (bars, 2) + " " + TRANS ("bars");
+                if (safe->awaitingSync && safe->previewer.play (file, speed))
+                    safe->previewSpeed = speed;
             }
+            else if (safe->awaitingSync)
+            {
+                safe->shownInfo = TRANS ("Original tempo · edit BPM to sync");
+                safe->previewer.play (file);
+            }
+            safe->awaitingSync = false;
+            safe->repaint (safe->previewArea);
         });
     });
 }
@@ -697,7 +934,7 @@ void SoundBrowser::timerCallback()
         startSearch();
 
     // The preview's playhead: repaint only while something plays (and once when it stops).
-    const bool playing = previewer.isPlaying();
+    const bool playing = awaitingSync || previewer.isPlaying();
 
     if (playing || wasPlaying)
     {
@@ -722,9 +959,14 @@ void SoundBrowser::showItemMenu (Item& item)
 
     if (item.kind == Item::Kind::audio)
     {
-        m.addItem (1, TRANS ("Listen"));
-        m.addItem (2, TRANS ("New channel in the rack with it"));
-        m.addItem (3, TRANS ("Add to the playlist (at the start marker)"));
+        m.addItem (9, TRANS ("Toggle favourite"), true, library.lookup (file).favourite);
+        m.addItem (10, TRANS ("Edit BPM, key and collections"));
+        if (! file.existsAsFile())
+            m.addItem (11, TRANS ("Locate sound or folder"));
+        m.addSeparator();
+        m.addItem (1, TRANS ("Listen"), file.existsAsFile());
+        m.addItem (2, TRANS ("New channel in the rack with it"), file.existsAsFile());
+        m.addItem (3, TRANS ("Add to the playlist (at the start marker)"), file.existsAsFile());
     }
     else if (item.kind == Item::Kind::midi)
     {
@@ -745,6 +987,7 @@ void SoundBrowser::showItemMenu (Item& item)
     if (top)
     {
         m.addSeparator();
+        m.addItem (12, TRANS ("Locate sound or folder"));
         m.addItem (8, TRANS ("Remove from this list (the folder stays on your PC)"));
     }
 
@@ -766,6 +1009,16 @@ void SoundBrowser::showItemMenu (Item& item)
                 break;
             case 7: file.revealToUser(); break;
             case 8: removeFolder (file); break;
+            case 9:
+            {
+                auto& e = library.entries[file.getFullPathName()];
+                e.favourite = ! e.favourite;
+                updateLibrary (true);
+                break;
+            }
+            case 10: editSound (file); break;
+            case 11: relocate (file, false); break;
+            case 12: relocate (file, true); break;
             default: break;
         }
     });
@@ -814,7 +1067,7 @@ void SoundBrowser::paint (juce::Graphics& g)
     g.setColour (line);
     g.fillRect (sb.getX(), sb.getBottom() + 7, sb.getWidth(), 1);
 
-    if (folders.isEmpty())
+    if (folders.isEmpty() && ! showingResults)
     {
         auto r = tree.getBounds().withTrimmedTop (52).reduced (12, 0);
         g.setColour (muted);
@@ -889,7 +1142,7 @@ void SoundBrowser::paint (juce::Graphics& g)
     {
         g.setColour (lcdText);
         g.setFont (theme::mono (10.0f));
-        g.drawText ("~ " + shownAnalysis, infoRow.withTrimmedLeft (6), juce::Justification::centredLeft, true);
+        g.drawText (shownAnalysis, infoRow.withTrimmedLeft (6), juce::Justification::centredLeft, true);
     }
 
     // Waveform
@@ -938,7 +1191,24 @@ void SoundBrowser::resized()
     searchBox.setBounds (r.removeFromTop (30));
     r.removeFromTop (14);
 
+    collection.setBounds (r.removeFromTop (26));
+    r.removeFromTop (4);
+    auto filters = r.removeFromTop (25);
+    minBpm.setBounds (filters.removeFromLeft (78));
+    filters.removeFromLeft (4);
+    maxBpm.setBounds (filters.removeFromLeft (78));
+    filters.removeFromLeft (4);
+    keyFilter.setBounds (filters);
+    r.removeFromTop (6);
+
     previewArea = r.removeFromBottom (112);
+    r.removeFromBottom (4);
+    auto buttons = r.removeFromBottom (27);
+    favourite.setBounds (buttons.removeFromLeft (30));
+    buttons.removeFromLeft (4);
+    editButton.setBounds (buttons.removeFromLeft (58));
+    buttons.removeFromLeft (4);
+    syncMode.setBounds (buttons);
     r.removeFromBottom (8);
     noteArea = folders.isEmpty() || r.getHeight() < 260 ? juce::Rectangle<int>() : r.removeFromBottom (48);
 

@@ -1,4 +1,5 @@
 #include "Bouncer.h"
+#include "Freeze.h"
 #include "PatternCompiler.h"
 #include "MixerRouter.h"
 
@@ -6,6 +7,7 @@ Bouncer::Bouncer (te::Engine& e, AssetStore& a) : engine (e), assets (a) {}
 
 Bouncer::~Bouncer()
 {
+    cancelled = true;
     if (queue != nullptr)
         queue->cancelAll();
 
@@ -159,6 +161,116 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
     }
 
     queue->onFinished = [this] { rendersFinished(); };
+    running = true;
+    queue->start();
+    return {};
+}
+
+void Bouncer::cancel()
+{
+    cancelled = true;
+    if (queue != nullptr)
+        queue->cancelAll();
+}
+
+juce::String Bouncer::freeze (const juce::ValueTree& snapshot, const juce::String& id,
+                              std::function<void (const Result&)> done)
+{
+    if (running || queue != nullptr)
+        return TRANS ("A render is already running");
+
+    auto state = snapshot.createCopy();
+    state.setProperty (te::IDs::projectID, te::ProjectItemID::createNewID (te::ProjectID {}).toString(), nullptr);
+    copy = te::loadEditFromState (engine, state, te::Edit::forRendering);
+    auto* channel = copy ? song::findChannel (*copy, id) : nullptr;
+    auto fail = [this] (juce::String error) { cleanUp(); return error; };
+    if (channel == nullptr)
+        return fail (TRANS ("Cannot open the instrument in the render copy"));
+    if (auto reason = ::freeze::blocked (*copy, *channel, true); reason.isNotEmpty())
+        return fail (reason);
+
+    auto* insert = song::resolveRoute (*copy, *channel);
+    // Remove only the copy's insert fader, including its automation. The live
+    // fader and master continue to act on the resulting file exactly once.
+    if (auto* fader = song::getVolumePlugin (*insert))
+        fader->deleteFromParent();
+    channel->setMute (false);
+    insert->setMute (false);
+    compiler = std::make_unique<PatternCompiler> (*copy, assets);
+    compiler->setSongMode (true);
+    compiler->compileNow();
+    router = std::make_unique<MixerRouter> (*copy);
+    router->applyNow();
+
+    te::RenderSpecification spec;
+    spec.tracks = { insert->itemID };
+    spec.includeSourceTracks = true;
+    spec.useMasterPlugins = false;
+    spec.includeTails = false;
+    spec.channelLayout = "stereo";
+    spec.sampleRate = 48000;
+    spec.format = te::RenderFormat::wav;
+    spec.bitDepth = 24;
+    clipSeconds = song::beatsToSeconds (*copy, song::getSongLengthBeats (*copy)) + 8.0;
+    spec.time = te::TimeRange (te::TimePosition(), te::TimePosition::fromSeconds (clipSeconds));
+    spec.destination = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("coto-freeze-" + juce::Uuid().toString() + ".wav");
+    if (auto checked = te::validateRenderSpecification (*copy, spec); checked.failed())
+        return fail (checked.getErrorMessage());
+    auto job = te::createRenderJob (*copy, spec);
+    if (! job)
+        return fail (TRANS ("Cannot prepare the render"));
+    cancelled = false;
+    result = {};
+    planned = { { id, channel->getName(), spec.destination } };
+    onDone = std::move (done);
+    queue = std::make_unique<te::RenderQueue>();
+    queue->addJob (std::move (*job));
+    queue->onFinished = [this]
+    {
+        auto jobs = queue->getJobs();
+        if (cancelled || jobs.empty() || jobs.front()->getState() != te::RenderQueue::Job::State::completed)
+        {
+            result.error = cancelled ? TRANS ("Render cancelled") : TRANS ("Render failed");
+            finish();
+            return;
+        }
+        // Stream the full song in blocks. Do not allocate a song-sized AudioBuffer.
+        const auto part = planned.front();
+        pool.addJob ([this, part, weak = juce::WeakReference<Bouncer> (this)]
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (part.file));
+            bool sound = false;
+            if (reader && reader->lengthInSamples >= (juce::int64) (clipSeconds * reader->sampleRate) - 1)
+            {
+                juce::AudioBuffer<float> block (2, 8192);
+                for (juce::int64 pos = 0; pos < reader->lengthInSamples && ! cancelled && ! sound; pos += 8192)
+                {
+                    const int n = (int) std::min<juce::int64> (8192, reader->lengthInSamples - pos);
+                    if (! reader->read (&block, 0, n, pos, true, true))
+                        break;
+                    sound = block.getMagnitude (0, n) > 0.0001f;
+                }
+            }
+            reader.reset();
+            const auto imported = sound && ! cancelled ? assets.importRecording (part.file, [this] { return cancelled.load(); })
+                                                      : AssetStore::ImportResult {};
+            juce::MessageManager::callAsync ([weak, part, imported]
+            {
+                if (weak == nullptr)
+                    return;
+                if (weak->cancelled)
+                    weak->result.error = TRANS ("Render cancelled");
+                else if (! imported.ok())
+                    weak->result.error = imported.error.isNotEmpty() ? imported.error : TRANS ("Silent or incomplete render");
+                else
+                    weak->result.parts.push_back ({ part.channelID, part.channelName, imported, imported.lengthSeconds });
+                weak->finish();
+            });
+        });
+    };
     running = true;
     queue->start();
     return {};

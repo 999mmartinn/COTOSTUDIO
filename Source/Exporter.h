@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SongModel.h"
+#include "Freeze.h"
 
 class PatternCompiler;
 class MixerRouter;
@@ -30,6 +31,7 @@ public:
         Format format = Format::wav24;
         bool stems = false;               // also one file per mixer insert
         juce::File destination;           // the mix; stems go in "<name> - stems" next to it
+        std::map<juce::String, freeze::Render> localRenders;
     };
 
     struct Result

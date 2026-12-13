@@ -320,7 +320,7 @@ SessionPanel::SessionPanel (collab::Session& s, juce::PropertiesFile& p, Callbac
         auto port = settings.getValue (key + "Port");
         if (address.isEmpty() || ! collab::Invitation::validPort (port))
             continue;
-        endpoints.add (address + "	" + port);
+        endpoints.add (address + "\t" + port);
         recent.addItem (settings.getValue (key + "Name") + "  " + address + ":" + port, endpoints.size());
     }
     recent.onChange = [this]

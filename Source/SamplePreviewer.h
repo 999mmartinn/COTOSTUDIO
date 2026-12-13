@@ -25,7 +25,9 @@ public:
 
     /** Starts playing this file from the beginning (stops what was playing).
         False if it isn't an audio file this app can read. */
-    bool play (const juce::File&);
+    bool play (const juce::File&, double speed = 1.0);
+    /** Local audition of a recorded pass, without the browser's five-second limit. */
+    bool playRange (const juce::File&, double startSeconds, double lengthSeconds);
     void stop();
 
     bool isPlaying() const;
@@ -43,7 +45,11 @@ private:
     juce::AudioFormatManager formats;
     juce::TimeSliceThread readAhead { "Preview read-ahead" };
     juce::AudioTransportSource transport;
-    std::unique_ptr<juce::AudioFormatReaderSource> reader;
+    std::unique_ptr<juce::PositionableAudioSource> reader;
+    juce::ThreadPool stretchPool { 1 };
+    std::shared_ptr<std::atomic<bool>> cancelled;
+    double limit = maxSeconds;
+    void start (const juce::File&, std::unique_ptr<juce::PositionableAudioSource>, double rate, double seconds);
     juce::AudioSourcePlayer player;
     juce::File file;
     float gain = 0.8f;

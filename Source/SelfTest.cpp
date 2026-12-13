@@ -2,6 +2,7 @@
 // real TCP sockets on 127.0.0.1. Run with:
 //   SyncTest --selftest [--plugin=<path to a VST3 effect>] [--dump=<dir>]
 
+#include "Comp.h"
 #include "SelfTest.h"
 #include "Invitation.h"
 #include "Sections.h"
@@ -31,6 +32,7 @@
 #include "EditorState.h"
 #include "Playlist.h"
 #include "SamplePreviewer.h"
+#include "SoundLibrary.h"
 #include "FileImport.h"
 #include "AppData.h"
 #include "FlpImport.h"
@@ -1947,6 +1949,110 @@ private:
             [this] { return host.getSync()->computeContentHash() == newSongHash; },
             4000, 1500 });
 
+        struct FreezeTrial
+        {
+            std::unique_ptr<collab::Session> session;
+            std::unique_ptr<Bouncer> renderer;
+            Bouncer::Result result;
+            juce::String revision;
+            float peak = 0;
+            bool finished = false, pass = false;
+        };
+        auto trial = std::make_shared<FreezeTrial>();
+        steps.push_back ({ "2.7 freeze: exclusive insert, offline render, local playback, stale notes, unfreeze",
+            [this, trial]
+            {
+                trial->session = std::make_unique<collab::Session> (engine);
+                auto& local = *trial->session;
+                local.createLocalEdit();
+                auto& e = *local.getEdit();
+                auto* kick = ch (e, "Kick");
+                auto* clap = ch (e, "Clap");
+                auto* bus = song::addInsert (e, "Test bus");
+                song::setRoute (e, *kick, bus->itemID.toString());
+                song::setRoute (e, *clap, bus->itemID.toString());
+                if (freeze::blocked (e, *kick, true).isEmpty())
+                    return;
+                song::setRoute (e, *clap, {});
+                local.setSongMode (true);
+                MixerRouter router (e);
+                router.applyNow();
+                trial->peak = peakIn (renderTracks (e, { "Kick", "Test bus" }, 0, 0.4), 0.0, 0.4);
+                auto snapshot = local.getSync()->createSnapshot();
+                trial->revision = freeze::revision (e, *kick);
+                trial->renderer = std::make_unique<Bouncer> (engine, local.getAssetStore());
+                auto error = trial->renderer->freeze (snapshot, song::getChannelID (*kick),
+                    [weak = std::weak_ptr<FreezeTrial> (trial)] (const Bouncer::Result& result)
+                    {
+                        if (auto t = weak.lock())
+                        {
+                            t->result = result;
+                            t->finished = true;
+                        }
+                    });
+                if (error.isNotEmpty())
+                    std::cout << "    freeze: " << error << std::endl;
+            },
+            [trial]
+            {
+                if (! trial->finished || ! trial->session)
+                    return trial->pass;
+                auto& local = *trial->session;
+                auto& e = *local.getEdit();
+                auto& store = local.getAssetStore();
+                auto* kick = ch (e, "Kick");
+                auto& compiler = *local.getCompiler();
+                if (trial->result.ok())
+                {
+                    const auto& file = trial->result.parts.front().audio;
+                    const float rendered = peakOf (store.getFile (file.hash), 0, 0.4);
+                    const auto id = song::getChannelID (*kick);
+                    freeze::Render r { file.hash, trial->revision, song::getRoute (*kick), file.lengthSeconds };
+                    auto before = local.getSync()->computeContentHash();
+                    bool selected = compiler.frozen.choose (*kick, r, store);
+                    compiler.compileNow();
+                    bool playing = compiler.frozen.audible (id) && song::getInstrument (*kick)->isFrozen();
+                    compiler.compileNow();
+                    int localCopies = 0;
+                    for (auto* clip : kick->getClips())
+                        if (clip->state.hasProperty ("freezeSource"))
+                            ++localCopies;
+                    auto saved = local.getSync()->copyPersistableState();
+                    auto text = saved.toXmlString();
+                    bool privateChoice = before == local.getSync()->computeContentHash() && localCopies == 1
+                                         && ! text.contains (" frozen=") && ! text.contains ("freezeSource");
+                    saved.setProperty (te::IDs::projectID, te::ProjectItemID::createNewID (te::ProjectID {}).toString(), nullptr);
+                    {
+                        auto reopened = te::loadEditFromState (e.engine, saved);
+                        if (reopened)
+                        {
+                            PatternCompiler restored (*reopened, store);
+                            restored.setSongMode (true);
+                            privateChoice = privateChoice && restored.frozen.audible (id);
+                        }
+                        else
+                            privateChoice = false;
+                    }
+                    r.publish (*kick, file);
+                    bool published = freeze::Render::published (*kick).hash == r.hash && song::getAssetUseCount (e, r.hash) > 0;
+                    song::setStep (e, pat (e, "Pattern 1"), *kick, 1, true);
+                    bool stale = freeze::revision (e, *kick) != r.source;
+                    compiler.frozen.release (*kick);
+                    compiler.compileNow();
+                    trial->pass = selected && playing && privateChoice && published && stale
+                                  && ! song::getInstrument (*kick)->isFrozen() && ! compiler.frozen.audible (id)
+                                  && trial->peak > 0.05f && std::abs (trial->peak - rendered) < 0.03f
+                                  && std::abs (file.lengthSeconds - song::beatsToSeconds (e, song::getSongLengthBeats (e)) - 8.0) < 0.001;
+                    std::cout << "    peak " << trial->peak << " -> " << rendered << ", seconds " << file.lengthSeconds
+                              << ", selected/playing/local/published/stale " << selected << playing << privateChoice << published << stale << std::endl;
+                }
+                else
+                    std::cout << "    freeze failed: " << trial->result.error << std::endl;
+                trial->renderer.reset();
+                trial->session.reset();
+                return trial->pass;
+            }, 20000 });
+
         steps.push_back ({ "The default beat makes sound (offline render of the drum synth)",
             {},
             [this] { auto peak = renderPeak (H()); std::cout << "    peak level " << peak << std::endl; return peak > 0.05f; },
@@ -1955,11 +2061,6 @@ private:
         steps.push_back ({ "Two peers join and receive the song",
             [this] { peer1.join ("127.0.0.1", port); peer2.join ("127.0.0.1", port); },
             [this] { return allJoined() && hashesEqual() && compiledEqualEverywhere(); } });
-
-        steps.push_back ({ "2.7 reconnect: an interrupted TCP session rejoins the same song exactly once",
-            [this] { peer1.interruptLinkForTest(); },
-            [this] { return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
-                             && peer1.getLastReplaceReason() == "reconnect"; }, 12000, 2400 });
 
         steps.push_back ({ "Session RTT: ignore stale and duplicate replies, expire samples and report both directions",
             {},
@@ -3657,6 +3758,126 @@ private:
                 return found == fedAtTake3Start;
             } });
 
+        steps.push_back ({ "2.7 loop takes: mono capture keeps three complete passes and a partial one",
+            [this]
+            {
+                Recorder::Punch p;
+                p.inBeat = 4;
+                p.outBeat = 36;
+                peer2.setCountInBars (0);
+                auto& rec = peer2.getRecorder();
+                rec.setPunch (p);
+                rec.setLoopEnabled (true);
+                recordStarted = peer2.startRecording (0.0);
+            },
+            [this] { return recordStarted && peer2.isRecording(); }, 5000 });
+
+        steps.push_back ({ "2.7 loop takes: first pass plays, all passes arrive as a single verified asset",
+            [this]
+            {
+                auto& transport = P2().getTransport();
+                const auto from = timeOfBeat (P2(), 4);
+                const auto period = timeOfBeat (P2(), 36) - from;
+                soundCard->feed (3.5 * period, 0.42f);
+                auto* ctx = transport.getCurrentPlaybackContext();
+                recordStarted = ctx != nullptr && ctx->isLooping()
+                       && std::abs (ctx->getPosition().inSeconds() - from - period * 0.5) < 0.1
+                       && std::abs (ctx->getUnloopedPosition().inSeconds() - from - period * 3.5) < 0.1;
+                peer2.setPlaying (false, from);
+                peer2.getRecorder().setPunch ({});
+            },
+            [this]
+            {
+                soundCard->feed (0.01, 0.0f);
+                for (auto clip : song::getClips (P2()))
+                {
+                    if (! clip.hasProperty ("compGroup"))
+                        continue;
+                    vocal::Group g;
+                    if (! g.load (P2(), clip["compGroup"].toString()))
+                        return false;
+                    return recordStarted && g.count() == 4 && g.length (3) < g.period && g.length (3) > g.period / 3
+                        && hasVerified (host, g.hash) && hasVerified (peer1, g.hash) && hashesEqual();
+                }
+                return false;
+            }, 60000 });
+
+        steps.push_back ({ "2.7 loop takes: reference tone stays sample-continuous across all three boundaries",
+            {},
+            [this]
+            {
+                vocal::Group g;
+                for (auto clip : song::getClips (H()))
+                    if (clip.hasProperty ("compGroup") && g.load (H(), clip["compGroup"].toString()))
+                        break;
+                if (g.count() != 4)
+                    return false;
+                juce::AudioFormatManager fm;
+                fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (host.getAssetStore().getFile (g.hash)));
+                if (reader == nullptr || reader->lengthInSamples != g.first + g.samples)
+                    return false;
+                // The input is a sine at 437.31 Hz. A repeated or dropped sample breaks
+                // its recurrence, regardless of the initial phase or the input latency.
+                const double factor = 2.0 * std::cos (juce::MathConstants<double>::twoPi * 437.31 / g.rate);
+                juce::AudioBuffer<float> block (1, 512);
+                for (int pass = 1; pass < 4; ++pass)
+                {
+                    if (! reader->read (&block, 0, 512, g.offset (pass) - 256, true, false)
+                        || block.getMagnitude (0, 0, 512) < 0.3f)
+                        return false;
+                    auto* data = block.getReadPointer (0);
+                    for (int i = 1; i < 511; ++i)
+                        if (std::abs (data[i - 1] + data[i + 1] - factor * data[i]) > 0.0002)
+                            return false;
+                }
+                return true;
+            }, 5000 });
+
+        steps.push_back ({ "2.7 loop takes: choose pass two then pass three and verify on all peers",
+            [this]
+            {
+                for (auto clip : song::getClips (P2()))
+                    if (clip.hasProperty ("compGroup"))
+                    {
+                        vocal::Group g;
+                        recordStarted = g.load (P2(), clip["compGroup"].toString())
+                                     && g.choose (P2(), 1, 0, g.period / 2, 0.005)
+                                     && g.choose (P2(), 2, g.period / 2, g.period, 0.005);
+                        break;
+                    }
+            },
+            [this]
+            {
+                return recordStarted && hashesEqual() && everywhere ([] (te::Edit& e)
+                {
+                    for (auto clip : song::getClips (e))
+                        if (clip.hasProperty ("compGroup"))
+                        {
+                            vocal::Group g;
+                            return g.load (e, clip["compGroup"].toString()) && g.clips.size() == 2
+                                && (int) g.clips[0]["compPass"] == 1 && (int) g.clips[1]["compPass"] == 2
+                                && song::getClipFadeIn (g.clips[1]) > 0;
+                        }
+                    return false;
+                });
+            }, 15000 });
+
+        steps.push_back ({ "2.7 loop takes: Undo last phrase retains first choice and source",
+            [this] { P2().undo(); },
+            [this]
+            {
+                for (auto clip : song::getClips (P2()))
+                    if (clip.hasProperty ("compGroup"))
+                    {
+                        vocal::Group g;
+                        return g.load (P2(), clip["compGroup"].toString()) && g.clips.size() == 2
+                            && (int) g.clips[0]["compPass"] == 1 && (int) g.clips[1]["compPass"] == 0
+                            && hasVerified (peer2, g.hash) && hashesEqual();
+                    }
+                return false;
+            }, 15000 });
+
         steps.push_back ({ "Recording: Disarm all disarms (the input stays), Arm all arms again; monitoring off and on; nothing shared changes",
             [this]
             {
@@ -4685,6 +4906,48 @@ private:
                 std::cout << "    speakers while previewing: peak " << playing << "; after Stop: " << stopped << std::endl;
 
                 return stopped < 0.001f && host.getSync()->computeContentHash() == contentBeforePreview
+                    && song::getAssets (H()).size() == assetsBeforePreview && hashesEqual();
+            },
+            8000 });
+
+        steps.push_back ({ "2.7 sounds: offline favourites, corrections, filters and double-tempo bars",
+            [] {},
+            [this]
+            {
+                soundlibrary::Library library, reopened;
+                auto& sound = library.entries[longFile.getFullPathName()];
+                sound.favourite = true;
+                sound.correction = { 75.0, "F# min" };
+                sound.collections.add ("Kit & Beats");
+                reopened.load (library.save());
+                const auto moved = beatsFolder.getSiblingFile ("Offline Beats");
+                if (! reopened.relocate (beatsFolder, moved, true))
+                    return false;
+                const auto entry = reopened.lookup (moved.getChildFile (longFile.getRelativePathFrom (beatsFolder)));
+                const auto tags = entry.apply ({ 140.0, "C" });
+                return entry.favourite && entry.collections == sound.collections && reopened.lookup (longFile).empty()
+                    && tags.matches (74.0, 76.0, "f#") && ! tags.matches (80.0, 90.0, "f#")
+                    && ! soundlibrary::Tags().matches (0.0, 90.0, "")
+                    && tags.interpretedBpm (3) == 37.5 && tags.interpretedBpm (4) == 150.0
+                    && std::abs (3.2 * tags.interpretedBpm (4) / 60.0 / 4.0 - 2.0) < 1.0e-6;
+            },
+            2000 });
+
+        steps.push_back ({ "2.7 sounds: latest sync preview wins, half speed doubles the duration locally",
+            [this]
+            {
+                previewer->play (boomFile, 2.0);
+                previewer->play (longFile, 0.5);
+            },
+            [this]
+            {
+                if (! previewer->isPlaying() || previewer->getFile() != longFile
+                    || std::abs (previewer->getLengthSeconds() - 3.0) > 0.05)
+                    return false;
+                if (soundCard->feedSilenceAndMeasure (0.25) < 0.001f)
+                    return false;
+                previewer->stop();
+                return host.getSync()->computeContentHash() == contentBeforePreview
                     && song::getAssets (H()).size() == assetsBeforePreview && hashesEqual();
             },
             8000 });
@@ -8788,6 +9051,74 @@ private:
                 },
                 16000, 15000 });
         }
+
+        // These interruptions deliberately create chat events. Run them after
+        // the roster and chat tests, which check the exact number of events.
+        steps.push_back ({ "2.7 reconnect: an interrupted TCP session rejoins the same song exactly once",
+            [this] { peer1.interruptLinkForTest(); },
+            [this] { return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
+                             && peer1.getLastReplaceReason() == "reconnect"; }, 12000, 2400 });
+
+        steps.push_back ({ "2.7 reconnect: edits during an outage stay local, and the draft reopens",
+            [this] { peer1.interruptLinkForTest(); },
+            [this, added = false, started = false, opened = std::make_shared<bool> (false)] () mutable
+            {
+                if (! added && peer1.isReconnecting())
+                {
+                    song::addMarker (P1(), 109.0, "offline-only", "test");
+                    added = true;
+                }
+                if (! started && added && ! peer1.isReconnecting() && peer1.lastDraft().existsAsFile())
+                {
+                    started = true;
+                    fourth.openProject (peer1.lastDraft(), [opened] (auto error) { *opened = error.isEmpty(); });
+                }
+                if (! *opened || ! fourth.getEdit()) return false;
+                auto count = [] (te::Edit& e)
+                {
+                    int n = 0;
+                    for (auto m : song::getMarkers (e))
+                        if (m[song::ids::text].toString() == "offline-only") ++n;
+                    return n;
+                };
+                return count (P1()) == 1 && count (*fourth.getEdit()) == 1 && count (H()) == 0 && count (P2()) == 0;
+            }, 20000 });
+
+        steps.push_back ({ "2.7 reconnect: explicit Join returns to shared copy with no duplicate",
+            [this] { peer1.join ("127.0.0.1", port); },
+            [this] { return allJoined() && hashesEqual() && song::getClips (P1()).size() == song::getClips (H()).size(); } });
+
+        steps.push_back ({ "2.7 reconnect: cancellation stays offline past first retry",
+            [this] { peer1.interruptLinkForTest(); },
+            [this, cancelled = false, at = juce::uint32()] () mutable
+            {
+                if (! cancelled && peer1.isReconnecting())
+                {
+                    peer1.leave();
+                    at = juce::Time::getMillisecondCounter();
+                    cancelled = true;
+                }
+                return cancelled && juce::Time::getMillisecondCounter() - at > 2400
+                    && ! peer1.isReconnecting() && peer1.getMode() == collab::Session::Mode::offline;
+            } });
+
+        steps.push_back ({ "2.7 reconnect: manual Join before song replacement",
+            [this] { peer1.join ("127.0.0.1", port); },
+            [this] { return allJoined() && hashesEqual(); } });
+
+        steps.push_back ({ "2.7 reconnect: changed host project cannot silently replace the guest's song",
+            [this] { peer1.interruptLinkForTest(); },
+            [this, changed = false, original = juce::ValueTree(), previous = juce::File()] () mutable
+            {
+                if (! changed && peer1.isReconnecting())
+                {
+                    original = P1().state;
+                    previous = peer1.lastDraft();
+                    changed = host.newProject().isEmpty();
+                }
+                return changed && ! peer1.isReconnecting() && peer1.getMode() == collab::Session::Mode::offline
+                    && previous != peer1.lastDraft() && peer1.lastDraft().existsAsFile() && P1().state == original;
+            }, 20000 });
     }
 
     void timerCallback() override

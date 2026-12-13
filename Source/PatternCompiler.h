@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SongModel.h"
+#include "Freeze.h"
 
 /**
     Turns the song model into what the engine plays, on this PC only.
@@ -26,6 +27,8 @@ public:
 
     /** Song mode plays the playlist; pattern mode loops one pattern. */
     void setSongMode (bool);
+    double sectionStart = 0.0, sectionEnd = 0.0;
+    freeze::Playback frozen;
     bool isSongMode() const noexcept                    { return songMode; }
 
     /** Brings the generated clips up to date right away. */

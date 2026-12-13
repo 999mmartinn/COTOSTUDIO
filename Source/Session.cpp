@@ -413,7 +413,7 @@ juce::String Session::getStatusText() const
 {
     if (retrying)
         return mode == Mode::connecting ? TRANS ("Synchronising...") : TRANS ("Reconnecting...") + " " + juce::String (attempts) + "/4";
-    if (draftNeeded)
+    if (draftNeeded || savingDraft)
         return TRANS ("Saving local draft...");
     switch (mode)
     {
@@ -944,7 +944,7 @@ bool Session::startHosting (int port)
 
 bool Session::join (const juce::String& hostAddress, int port)
 {
-    if (draftNeeded || isRecording() || recorder->isBusy() || isBusyWithFile())
+    if (isReconnecting() || isRecording() || recorder->isBusy() || isBusyWithManualFile())
         return false;
     if (isProjectInSafeMode())
     {
@@ -981,6 +981,7 @@ void Session::leave()
     handshakeDeadline = attempts = 0;
     deferredSnapshot = {};
     sessionID.clear();
+    previousListener.clear();
     if (server != nullptr)
         server->stop();
 
@@ -1046,6 +1047,7 @@ void Session::handleConnectionLost (PeerConnection& c)
         if (mode == Mode::joined && sessionID.isNotEmpty())
         {
             retrying = true;
+            previousListener = following ? shareOwner : juce::String();
             localChanges = localSeq != acknowledged || pendingOps.getNumChildren() != 0
                            || isRecording() || recorder->isBusy();
             attempts = 0;
@@ -1083,11 +1085,11 @@ void Session::handleConnectionLost (PeerConnection& c)
 
 void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
 {
-    if (mode != Mode::hosting && (&from != hostLink.get() || mode == Mode::offline))
+    if (from.dead || (mode != Mode::hosting && (&from != hostLink.get() || mode == Mode::offline)))
         return;
     const auto type = msg[ids::type].toString();
 
-    if (mode == Mode::connecting && type != "snapshot")
+    if (mode == Mode::connecting && (type != "snapshot" || msg[ids::reason].toString() != "join"))
         return;
 
     if (type == "assetGet" || type == "asset" || type == "assetNone")
@@ -1098,6 +1100,7 @@ void Session::handleMessage (PeerConnection& from, const juce::ValueTree& msg)
 
     if (mode == Mode::hosting)
     {
+        if (! clients.contains (&from)) return;
         if (type == "hello")
         {
             if ((int) msg[ids::protocol] != protocolVersion)
@@ -1615,6 +1618,8 @@ void Session::setPlaying (bool shouldPlay, double startSeconds)
     else
     {
         const bool wasRecording = transport.isRecording();
+        if (wasRecording)
+            recorder->finishLoop();
         transport.stop (false, false);   // a recording becomes a take (see Recorder)
         transport.setPosition (te::TimePosition::fromSeconds (startSeconds));
 
@@ -1905,6 +1910,7 @@ juce::String Session::joinShare (const juce::String& rosterID)
     if (target == myRosterID)
         return nameOf (rosterID) + " is listening along with you";
 
+    previousListener.clear();
     lastFollowed = target;
 
     if (following && shareOwner == target)
@@ -2711,6 +2717,8 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
     const auto reason = msg[ids::reason].toString();
     if (reason == "join")
     {
+        if (mode != Mode::connecting)
+            return;
         if (editSync != nullptr)
             editSync->flushNow();
         const auto incoming = msg["sessionID"].toString();
@@ -2786,6 +2794,7 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
 
     if (newEdit == nullptr)
     {
+        keepDraft();
         log ("Could not open the song sent by the host");
         return;
     }
@@ -2852,12 +2861,15 @@ void Session::retryConnection()
             return;
 
         draftNeeded = false;
+        savingDraft = true;
         const auto file = appdata::projectsFolder().getChildFile ("Drafts")
                             .getChildFile (juce::Uuid().toString()).getChildFile ("Draft.cotosong");
         saveProject (file, true, [weak = juce::WeakReference<Session> (this), file] (project::SaveResult r)
         {
             if (weak == nullptr)
                 return;
+            weak->savingDraft = false;
+            if (r.ok()) weak->recentDraft = file;
             weak->log (r.ok() ? TRANS ("Local draft saved. Use Join to return to the shared song.") + " " + file.getFullPathName()
                               : TRANS ("Draft failed. Save your copy before joining.") + " " + r.error);
             if (r.audioMissing > 0)
@@ -2896,13 +2908,22 @@ void Session::retryConnection()
     ++attempts;
     mode = Mode::connecting;
     handshakeDeadline = tick + 30;
-    hostLink = std::make_unique<PeerConnection> (*this);
-    if (! hostLink->connectToSocket (endpoint, endpointPort, 500))
+    // A disconnected laptop can take seconds to resolve. Keep Cancel and
+    // the local editor responsive. A cancelled link cannot send a hello.
+    hostLink = std::make_shared<PeerConnection> (*this);
+    fileJobs.addJob ([link = hostLink, address = endpoint, port = endpointPort, weak = juce::WeakReference<Session> (this)]
     {
-        hostLink.reset();
-        mode = Mode::offline;
-        retryAt = tick + (2 << attempts);
-    }
+        if (! link->connectToSocket (address, port, 1500))
+            juce::MessageManager::callAsync ([weak, tag = link->tag]
+            {
+                if (weak == nullptr || ! weak->retrying || ! weak->hostLink || weak->hostLink->tag != tag)
+                    return;
+                weak->hostLink.reset();
+                weak->mode = Mode::offline;
+                weak->retryAt = weak->tick + (2 << weak->attempts);
+                weak->statusChanged();
+            });
+    });
     statusChanged();
 }
 

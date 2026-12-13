@@ -76,6 +76,14 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
     if (copy == nullptr)
         return "Couldn't make a copy of the song to export";
 
+    if (opts.wholeSong)
+        for (auto& [id, render] : opts.localRenders)
+            if (! freeze::applyToExport (*copy, assets, id, render))
+            {
+                cleanUp();
+                return TRANS ("Cannot use this render");
+            }
+
     for (auto& hash : song::getAssetHashes (*copy))
         if (! assets.has (hash))
             ++result.missingAudio;

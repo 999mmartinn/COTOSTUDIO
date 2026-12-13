@@ -1,5 +1,10 @@
 #include "Recorder.h"
 #include "AppData.h"
+#if JUCE_WINDOWS
+ #include "HardLinkWin.h"
+#else
+ #include <unistd.h>
+#endif
 #include "SongModel.h"
 
 //==============================================================================
@@ -65,6 +70,7 @@ void Recorder::attachTo (te::Edit* newEdit)
     }
 
     ++editGeneration;
+    loopTakes = false;
     edit = newEdit;
     recentTakes.clear();
 
@@ -377,12 +383,40 @@ bool Recorder::start (double startSeconds)
     if (getNumArmed() == 0)
         return false;
 
+    recordingPeriod = 0;
+    continuousStop = false;
+    loopSource = emergencySource = juce::File();
+    te::TimeRange captureRange;
+    if (loopTakes)
+    {
+        bool mono = false;
+        for (auto& [insert, choice] : choices)
+            if (choice.live && choice.armed && findInstance (choice.inputID) != nullptr)
+                for (auto* device : engine.getDeviceManager().getWaveInputDevices())
+                    if (device->getDeviceID() == choice.inputID)
+                        mono = device->getChannels().getNumChannels() == 1;
+
+        if (! mono || getNumArmed() != 1 || ! punch.hasRange() || punch.inBeat < 0.0)
+        {
+            log (TRANS ("Loop recording needs a range and one armed mono input."));
+            return false;
+        }
+        captureRange = edit->tempoSequence.toTime ({ te::BeatPosition::fromBeats (punch.inBeat),
+                                                    te::BeatPosition::fromBeats (punch.outBeat) });
+        if (captureRange.getLength().inSeconds() < 2.0)
+        {
+            log (TRANS ("The loop must be at least 2 seconds long."));
+            return false;
+        }
+        startSeconds = captureRange.getStart().inSeconds();
+    }
+
     auto& transport = edit->getTransport();
 
     if (transport.isPlaying())
         transport.stop (false, false);
 
-    // No looping: the take starts right where the song start marker is and simply runs
+    // The file starts at the song marker or the fixed loop start and simply runs
     // on past the end of the song if you keep going. With a count-in, the engine starts
     // that many bars earlier with the click, and the take still starts at the marker.
     auto countIn = countInBars == 2 ? te::Edit::CountIn::twoBar
@@ -403,9 +437,27 @@ bool Recorder::start (double startSeconds)
     }
 
     edit->setCountInMode (countIn);
-    transport.looping = false;
+    if (loopTakes)
+        transport.setLoopRange (captureRange);
+    transport.looping = loopTakes;
     transport.setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, startSeconds)));
     transport.record (false, false);
+
+    if (loopTakes)
+    {
+        auto* ctx = transport.getCurrentPlaybackContext();
+        if (ctx == nullptr || ! transport.isRecording())
+        {
+            transport.stop (false, false);
+            log (TRANS ("Could not start loop recording."));
+            return false;
+        }
+        recordingPeriod = te::toSamples (captureRange, ctx->getSampleRate()).getLength();
+        for (auto* in : edit->getAllInputDevices())
+            for (auto target : in->getTargets())
+                if (in->isRecording (target))
+                    loopSource = in->getRecordingFile (target);
+    }
 
     if (takePunchOut >= 0.0)
     {
@@ -415,6 +467,47 @@ bool Recorder::start (double startSeconds)
     }
 
     return true;
+}
+
+void Recorder::finishLoop()
+{
+    if (recordingPeriod <= 0 || ! isRecording())
+        return;
+
+    // The transport loops; the microphone writes the unlooped stream. Stop
+    // this input once, bypassing the engine's destructive split into takes.
+    if (auto* ctx = edit->getTransport().getCurrentPlaybackContext())
+        for (auto* in : edit->getAllInputDevices())
+            if (in->isRecording())
+            {
+                te::InputDeviceInstance::StopRecordingParameters params;
+                params.unloopedTimeToEndRecording = ctx->getUnloopedPosition();
+                params.markedRange = edit->getTransport().getLoopRange();
+                params.isLooping = false;
+                continuousStop = true;
+                in->prepareToStopRecording ({});
+                if (auto result = in->stopRecording (params); ! result)
+                    log (result.error());
+                break;
+            }
+}
+
+void Recorder::recordingAboutToStop (te::InputDeviceInstance&, te::EditItemID)
+{
+    // An external stop (e.g. device loss) bypasses finishLoop. Preserve the
+    // continuous file before the engine renames a shorter copy over it.
+    if (recordingPeriod <= 0 || continuousStop || ! loopSource.existsAsFile())
+        return;
+    auto backup = loopSource.getSiblingFile ("loop-" + juce::Uuid().toString() + loopSource.getFileExtension());
+   #if JUCE_WINDOWS
+    const auto linked = hardlink::create (backup.getFullPathName().toWideCharPointer(), loopSource.getFullPathName().toWideCharPointer());
+   #else
+    const auto linked = ::link (loopSource.getFullPathName().toRawUTF8(), backup.getFullPathName().toRawUTF8()) == 0;
+   #endif
+    if (linked)
+        emergencySource = backup;
+    else
+        log (TRANS ("Interrupted loop. Check the original recordings folder.") + " " + loopSource.getParentDirectory().getFullPathName());
 }
 
 void Recorder::timerCallback()
@@ -460,7 +553,7 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
         if (wave == nullptr)
             continue;
 
-        const auto file = wave->getSourceFileReference().getFile();
+        const auto file = emergencySource.existsAsFile() ? emergencySource : wave->getSourceFileReference().getFile();
         const auto position = wave->getPosition();
         double start = position.getStart().inSeconds();
         double offset = position.getOffset().inSeconds();
@@ -492,20 +585,21 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
                 temporary->removeFromParent();
         });
 
-        if (length < 0.05)
+        const auto period = recordingPeriod;
+        if (length < 0.05 && period == 0)
             continue;
 
         ++pendingTakes;
         log ("Saving the take (" + juce::String (length, 1) + " s)...");
 
-        pool.addJob ([this, weak, generation, file, insertID, start, offset, length]
+        pool.addJob ([this, weak, generation, file, insertID, start, offset, length, period]
         {
             auto result = assets.importRecording (file, [this] { return stopping.load(); });
 
-            juce::MessageManager::callAsync ([weak, generation, result, file, insertID, start, offset, length]
+            juce::MessageManager::callAsync ([weak, generation, result, file, insertID, start, offset, length, period]
             {
                 if (weak != nullptr)
-                    weak->addTake (result, file, generation, insertID, start, offset, length);
+                    weak->addTake (result, file, generation, insertID, start, offset, length, period);
             });
         });
     }
@@ -513,7 +607,7 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
 
 void Recorder::addTake (const AssetStore::ImportResult& result, const juce::File& original,
                         uint64_t generation, const juce::String& insertID,
-                        double startSeconds, double offsetSeconds, double durationSeconds)
+                        double startSeconds, double offsetSeconds, double durationSeconds, juce::int64 period)
 {
     --pendingTakes;
 
@@ -531,12 +625,39 @@ void Recorder::addTake (const AssetStore::ImportResult& result, const juce::File
     }
 
     edit->getUndoManager().beginNewTransaction();
+    // One verified FLAC contains every pass. The first is audible by default.
+    const auto first = (juce::int64) std::llround (offsetSeconds * result.sampleRate);
+    const auto samples = (juce::int64) std::llround (result.lengthSeconds * result.sampleRate) - first;
+    if (period > 0 && samples <= 0)
+    {
+        log (TRANS ("Empty loop. Original recording retained.") + " " + original.getFullPathName());
+        return;
+    }
+    if (period > 0)
+    {
+        durationSeconds = (double) std::min (samples, period) / result.sampleRate;
+        offsetSeconds = (double) first / result.sampleRate;
+    }
     auto clip = song::addRecordedTake (*edit, result, insertID, startSeconds, offsetSeconds, durationSeconds);
 
     if (! clip.isValid())
     {
         log ("Could not add the take to the song. Original kept at " + original.getFullPathName());
         return;
+    }
+
+    if (period > 0)
+    {
+        auto* um = &edit->getUndoManager();
+        clip.setProperty ("compGroup", clip[song::ids::sid], um);
+        clip.setProperty ("compPeriod", period, um);
+        clip.setProperty ("compFirst", first, um);
+        clip.setProperty ("compSamples", samples, um);
+        clip.setProperty ("compRate", result.sampleRate, um);
+        clip.setProperty ("compPass", 0, um);
+        clip.setProperty ("compFrom", 0, um);
+        log (TRANS ("Loop takes") + ": " + juce::String (1 + (samples - 1) / period)
+             + (samples % period != 0 ? " " + TRANS ("(last pass partial)") : juce::String()));
     }
 
     // Retain the source even after a successful conversion. A clip in the live edit

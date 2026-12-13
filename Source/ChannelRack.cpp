@@ -1,4 +1,5 @@
 #include "ChannelRack.h"
+#include "PatternCompiler.h"
 #include "FileDialogs.h"
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
@@ -132,7 +133,15 @@ public:
         if (t == nullptr)
             return;
 
-        name.setButtonText (t->getName());
+        auto* compiler = rack.state.session.getCompiler();
+        const bool frozen = compiler && compiler->frozen.audible (channelID);
+        if (frozen && juce::Time::getMillisecondCounter() - revisionChecked > 1000)
+        {
+            revisionChecked = juce::Time::getMillisecondCounter();
+            outdated = compiler->frozen.selected (channelID).source != freeze::revision (t->edit, *t);
+        }
+        name.setButtonText ((frozen ? (outdated ? TRANS ("Outdated") : TRANS ("Render")) + " · "
+                                    : juce::String()) + t->getName());
         const bool selected = rack.state.getSelectedChannel() == t;
         name.setColour (juce::TextButton::buttonColourId,
                         selected ? EditorState::channelColour (index) : theme::colours::well);
@@ -325,7 +334,8 @@ public:
     juce::TextButton route;
     MenuButton name;
     ResetSlider volume, pan;
-    bool paintValue = true;
+    bool paintValue = true, outdated = false;
+    juce::uint32 revisionChecked = 0;
     int lastStep = -1;
 };
 
@@ -836,6 +846,71 @@ void ChannelRack::showAddChannelMenu()
     });
 }
 
+void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
+{
+    auto& session = state.session;
+    if (freezer.isRunning() || session.isRecording() || ! session.getSync())
+        return;
+    if (auto reason = freeze::blocked (track.edit, track, true); reason.isNotEmpty())
+        return session.logMessage (reason);
+    auto sample = song::getSamplerAsset (track);
+    if (sample.isNotEmpty() && ! session.getAssetStore().has (sample))
+        return session.logMessage (TRANS ("Wait for the sample to arrive"));
+
+    const auto id = song::getChannelID (track);
+    auto snapshot = session.getSync()->createSnapshot();
+    const auto source = freeze::revision (track.edit, track);
+    const auto sequence = session.getSync()->getPluginChangeSequence();
+    const auto selected = session.getCompiler()->frozen.selected (id);
+    auto& store = session.getAssetStore();
+    if (publish && selected.valid() && selected.source == source && store.has (selected.hash))
+    {
+        // Publish the exact audio in use, including non-deterministic instruments.
+        AssetStore::ImportResult file;
+        file.hash = selected.hash;
+        file.lengthSeconds = selected.seconds;
+        file.sampleRate = 48000;
+        file.numChannels = 2;
+        file.bytes = store.getFile (selected.hash).getSize();
+        selected.publish (track, file);
+        return session.logMessage (TRANS ("Render published. Each participant selects playback locally."));
+    }
+    auto error = freezer.freeze (snapshot, id,
+        [safe = juce::Component::SafePointer<ChannelRack> (this), root = track.edit.state, id, source, sequence, publish]
+        (const Bouncer::Result& result)
+    {
+        if (! safe)
+            return;
+        auto& current = safe->state.session;
+        auto* edit = current.getEdit();
+        if (! result.ok())
+            return current.logMessage (result.error);
+        auto* channel = edit && edit->state == root ? song::findChannel (*edit, id) : nullptr;
+        if (! channel || ! current.getCompiler() || current.isRecording()
+            || ! current.getSync() || current.getSync()->hasPluginChangesSince (sequence)
+            || source != freeze::revision (*edit, *channel) || freeze::blocked (*edit, *channel, false).isNotEmpty())
+            return current.logMessage (TRANS ("Source changed during rendering. Render discarded."));
+
+        const auto& file = result.parts.front().audio;
+        freeze::Render render { file.hash, source, song::getRoute (*channel), file.lengthSeconds };
+        if (publish)
+        {
+            render.publish (*channel, file);
+            current.logMessage (TRANS ("Render published. Each participant selects playback locally."));
+        }
+        else
+        {
+            auto& compiler = *current.getCompiler();
+            if (! compiler.frozen.choose (*channel, render, current.getAssetStore()))
+                return current.logMessage (TRANS ("Cannot use this render"));
+            compiler.compileNow();
+            current.logMessage (TRANS ("Local render selected for SONG playback"));
+        }
+        safe->refresh();
+    });
+    session.logMessage (error.isNotEmpty() ? error : TRANS ("Rendering the song and eight seconds of tail..."));
+}
+
 void ChannelRack::showChannelMenu (const juce::String& channelID)
 {
     auto* edit = state.getEdit();
@@ -857,6 +932,45 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
     // Like FL: jump straight to this channel's notes, with the piano roll full screen.
     m.addItem (6, TRANS ("Piano roll (full screen)"), ! song::isAudioChannel (*track));
     m.addSeparator();
+
+    if (! song::isAudioChannel (*track) && state.session.getCompiler())
+    {
+        juce::PopupMenu menu;
+        auto& playback = state.session.getCompiler()->frozen;
+        const auto local = playback.selected (channelID);
+        const auto shared = freeze::Render::published (*track);
+        const auto why = freeze::blocked (*edit, *track, true);
+        const auto current = local.valid() || shared.valid() ? freeze::revision (*edit, *track) : juce::String();
+        menu.addItem (-1, TRANS ("SONG + 8 s · After insert FX, before fader"), false);
+        if (local.valid())
+        {
+            auto label = playback.audible (channelID) ? TRANS ("Playing render") : TRANS ("Playing source");
+            label << " · " << local.hash.substring (0, 8);
+            if (local.source != current)
+                label << " · " << TRANS ("Outdated");
+            menu.addItem (-1, label, false);
+            menu.addItem (12, TRANS ("Unfreeze on this computer"));
+        }
+        if (why.isNotEmpty())
+            menu.addItem (-1, why, false);
+        const bool ready = why.isEmpty() && ! freezer.isRunning() && ! state.session.isRecording();
+        menu.addItem (10, TRANS ("Freeze on this computer"), ready);
+        menu.addItem (11, TRANS ("Publish render for session"), ready);
+        if (freezer.isRunning())
+            menu.addItem (14, TRANS ("Cancel render"));
+        if (shared.valid())
+        {
+            const bool here = state.session.getAssetStore().has (shared.hash);
+            auto text = TRANS ("Use published render") + " · " + shared.hash.substring (0, 8);
+            if (! here)
+                text << " · " << TRANS ("still arriving...");
+            if (shared.source != current)
+                text << " · " << TRANS ("Outdated");
+            menu.addItem (13, text, here && freeze::blocked (*edit, *track, false).isEmpty()
+                                         && shared.insert == song::getRoute (*track));
+        }
+        m.addSubMenu (TRANS ("Freeze instrument"), menu);
+    }
 
     // Our own instruments: "Edit sound..." (FL's channel settings). Plugins: their own window.
     const bool ours = dynamic_cast<SamplerPlugin*> (instrument) != nullptr || dynamic_cast<DrumSynthPlugin*> (instrument) != nullptr;
@@ -905,7 +1019,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
     m.addItem (2, TRANS ("Rename..."));
     m.addItem (3, TRANS ("Delete channel"), song::getChannels (*edit).size() > 1);
 
-    m.showMenuAsync ({}, [this, channelID, effectTypes] (int result)
+    m.showMenuAsync ({}, [this, channelID, effectTypes, root = edit->state, shown = freeze::Render::published (*track)] (int result)
     {
         auto* e = state.getEdit();
         auto* t = e != nullptr ? song::findChannel (*e, channelID) : nullptr;
@@ -913,6 +1027,26 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         if (t == nullptr || result == 0)
             return;
 
+        if (result >= 10 && result <= 14)
+        {
+            auto* compiler = state.session.getCompiler();
+            if (! compiler || root != e->state)
+                return;
+            if (result == 14)
+                return freezer.cancel();
+            if (state.session.isRecording())
+                return;
+            if (result == 10 || result == 11)
+                return freezeChannel (*t, result == 11);
+            if (result == 12)
+                compiler->frozen.release (*t);
+            else if (shown.hash != freeze::Render::published (*t).hash
+                     || ! compiler->frozen.choose (*t, shown, state.session.getAssetStore()))
+                return state.session.logMessage (TRANS ("Cannot use this render"));
+            compiler->compileNow();
+            refresh();
+            return;
+        }
         if (result == 6)
         {
             if (onOpenPianoRoll)

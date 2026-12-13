@@ -1,3 +1,4 @@
+#include "CompPanel.h"
 #include "Playlist.h"
 #include "Sections.h"
 #include "FileDialogs.h"
@@ -451,7 +452,23 @@ public:
         if (what.kind == "file")
         {
             // A sound from your folders: it joins the song (and is sent to the others) now.
-            owner.importFiles ({ juce::File (what.id) }, lane, beat);
+            const juce::File file (what.id);
+            const auto speed = owner.browserDragSpeed ? owner.browserDragSpeed (file) : 0.0;
+            if (speed > 0.0 && std::abs (speed - 1.0) > 1.0e-6)
+            {
+                auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel (juce::MessageBoxIconType::QuestionIcon,
+                    file.getFileName(), TRANS ("Apply the preview tempo and preserve pitch?") + " (" + juce::String (speed * 100.0, 1) + "%)",
+                    TRANS ("Use preview"), TRANS ("Original tempo"), TRANS ("Cancel"), filedialogs::owner (&owner));
+                juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer<Playlist> (&owner),
+                                                        model = edit->state, file, lane, beat, speed] (int choice)
+                {
+                    if (safe != nullptr && safe->state.getEdit() != nullptr && safe->state.getEdit()->state == model
+                        && (choice == 1 || choice == 2))
+                        safe->importFiles ({ file }, lane, beat, choice == 1 ? speed : 1.0);
+                });
+            }
+            else
+                owner.importFiles ({ file }, lane, beat);
             repaint();
             return;
         }
@@ -1186,15 +1203,17 @@ public:
         g.setColour (theme::colours::muted.withAlpha (0.5f));
         g.drawVerticalLine ((int) xForBeat (songEnd), 0.0f, (float) getHeight());
 
-        // Punch in / out range (recording keeps only this part)
+        // Fixed range for punch or loop recording.
         const auto& punch = state.session.getRecorder().getPunch();
 
-        if (punch.isActive())
+        const bool loopRecording = state.session.getRecorder().isLoopEnabled();
+        if (punch.isActive() || loopRecording)
         {
+            const auto ink = loopRecording ? theme::colours::mint : theme::colours::red;
             const float x1 = xForBeat (punch.inBeat), x2 = xForBeat (punch.outBeat);
-            g.setColour (theme::colours::red.withAlpha (0.07f));
+            g.setColour (ink.withAlpha (0.07f));
             g.fillRect (x1, 0.0f, x2 - x1, (float) getHeight());
-            g.setColour (theme::colours::red.withAlpha (0.45f));
+            g.setColour (ink.withAlpha (0.45f));
             g.drawVerticalLine ((int) x1, 0.0f, (float) getHeight());
             g.drawVerticalLine ((int) x2, 0.0f, (float) getHeight());
         }
@@ -1723,6 +1742,8 @@ public:
         if (roomForText)
         {
             name = assetName (hash);
+            if (clip.hasProperty ("compGroup"))
+                name = TRANS ("Take") + " " + juce::String (1 + (int) clip["compPass"]) + "  ·  " + name;
             const auto gain = getClipGainDb (clip);
             const auto pitch = getClipPitch (clip);
             const auto speed = getClipSpeed (clip);
@@ -2326,6 +2347,8 @@ public:
         {
             auto* channel = findChannel (*edit, clip[ids::ch].toString());
             const auto hash = clip[ids::asset].toString();
+            if (clip.hasProperty ("compGroup"))
+                m.addItem (11, TRANS ("Loop takes: listen and comp..."));
             m.addSectionHeader (getAssetName (*edit, hash));
 
             if (channel != nullptr)
@@ -2433,6 +2456,13 @@ public:
             {
                 safe->owner.bounceClip (clipSid);
                 return;
+            }
+            else if (r == 11 && isAudioClip (target) && target.hasProperty ("compGroup"))
+            {
+                auto panel = std::make_unique<vocal::CompPanel> (st.session, target["compGroup"].toString(), safe->owner.previewTake);
+                auto* top = safe->getTopLevelComponent();
+                auto area = safe->localAreaToGlobal (safe->clipBounds (target).toNearestInt());
+                juce::CallOutBox::launchAsynchronously (std::move (panel), top != nullptr ? top->getLocalArea (nullptr, area) : area, top);
             }
             else if (r == 9 && isAudioClip (target))
             {
@@ -2821,13 +2851,14 @@ public:
         g.setColour (theme::colours::green);
         g.fillPath (tri);
 
-        // Punch in / out range: red while on, grey while off.
+        // Red for punch, mint for loop recording, grey when inactive.
         const auto& punch = state.session.getRecorder().getPunch();
 
         if (punch.hasRange())
         {
             const float x1 = (float) (punch.inBeat * ppb) - (float) scrollX, x2 = (float) (punch.outBeat * ppb) - (float) scrollX;
-            const auto colour = punch.on ? theme::colours::red : theme::colours::dim;
+            const bool loopRecording = state.session.getRecorder().isLoopEnabled();
+            const auto colour = loopRecording ? theme::colours::mint : punch.on ? theme::colours::red : theme::colours::dim;
             const auto band = juce::Rectangle<float> (x1, 1.0f, x2 - x1, 7.0f);
             g.setColour (colour);
             g.fillRoundedRectangle (band, 2.5f);
@@ -2836,7 +2867,7 @@ public:
             {
                 g.setColour (theme::colours::accentText);
                 g.setFont (theme::ui (8.5f, theme::Weight::bold));
-                g.drawText ("PUNCH", band.toNearestInt(), juce::Justification::centred, false);
+                g.drawText (loopRecording ? "LOOP" : "PUNCH", band.toNearestInt(), juce::Justification::centred, false);
             }
         }
 
@@ -4893,8 +4924,11 @@ juce::AudioThumbnail& Playlist::getThumbnail (const juce::String& hash, const ju
     return *thumbnails.emplace (hash, std::move (thumb)).first->second;
 }
 
-void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, double startBeat)
+void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, double startBeat, double speed)
 {
+    if (state.getEdit() == nullptr)
+        return;
+    const auto model = state.getEdit()->state;
     for (int i = 0; i < files.size(); ++i)
     {
         const auto file = files[i];
@@ -4904,18 +4938,20 @@ void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, doub
 
         juce::Component::SafePointer<Playlist> safePlaylist (this);   // made here, on the message thread
 
-        importPool.addJob ([safePlaylist, file, targetLane, startBeat, store]
+        importPool.addJob ([safePlaylist, file, targetLane, startBeat, store, speed, model]
         {
             auto result = store->importAudioFile (file);   // converts to FLAC (background thread)
 
-            juce::MessageManager::callAsync ([safe = safePlaylist, result, file, targetLane, startBeat]
+            juce::MessageManager::callAsync ([safe = safePlaylist, result, file, targetLane, startBeat, speed, model]
             {
                 if (safe == nullptr)
                     return;
 
                 auto* edit = safe->state.getEdit();
 
-                if (! result.ok() || edit == nullptr)
+                if (edit == nullptr || edit->state != model)
+                    return;
+                if (! result.ok())
                 {
                     safe->state.session.logMessage (result.error.isNotEmpty() ? result.error : "Import failed");
                     return;
@@ -4926,6 +4962,8 @@ void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, doub
 
                 if (clip.isValid())
                 {
+                    if (std::abs (speed - 1.0) > 1.0e-6)
+                        setClipSpeed (*edit, clip, speed);
                     routeTakeAndTell (safe->state, clip);
                     safe->state.selectedChannel = clip[ids::ch].toString();
                     safe->state.placeAudioChannel = safe->state.selectedChannel;
