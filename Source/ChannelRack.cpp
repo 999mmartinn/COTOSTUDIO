@@ -29,7 +29,7 @@ public:
         volume.setTooltip (TRANS ("Volume (right-click: reset to 0 dB, or automate it)"));
         pan.setTooltip (TRANS ("Pan (right-click: reset to centre, or automate it)"));
         pan.getProperties().set ("bipolar", true);
-        pan.setColour (juce::Slider::rotarySliderFillColourId, theme::colours::muted);
+        pan.setColour (juce::Slider::rotarySliderFillColourId, theme::colours::accent);
         for (auto* k : { &volume, &pan })
             k->setColour (juce::Slider::rotarySliderOutlineColourId, theme::colours::stepOffAlt);
         rack.state.enableAutomation (volume, [this] { return (te::Plugin*) getVolume(); }, "volume");
@@ -213,7 +213,7 @@ public:
             // Audio channels play their clips from the playlist, not from patterns.
             auto r = getLocalBounds().withTrimmedLeft (stepsX).reduced (2, 3).toFloat();
             g.setColour (EditorState::channelColour (index).withAlpha (0.14f));
-            g.fillRoundedRectangle (r, 5.0f);
+            g.fillRoundedRectangle (r, theme::studio::medium);
             g.setColour (theme::colours::muted);
             g.setFont (theme::ui (11.5f));
             g.drawText (TRANS ("Audio channel - its clips are in the playlist (SONG mode)"), r.reduced (10.0f, 0.0f).toNearestInt(),
@@ -232,13 +232,25 @@ public:
         {
             auto r = stepBounds (s, numSteps).reduced (1.5f, 0.0f);
             const bool on = song::hasStep (pattern, channelID, s);
-            g.setColour (on ? colour : ((s / 4) % 2 == 0 ? stepOff : stepOffAlt));
-            g.fillRoundedRectangle (r, 4.0f);
+            const auto base = on ? colour : (s / 4) % 2 == 0 ? stepOff : stepOffAlt;
+            g.setColour (theme::colours::lcd);
+            g.fillRoundedRectangle (r, theme::studio::medium);
+            auto face = r.withTrimmedBottom (on ? 1.0f : 3.0f);
+            g.setColour (base);
+            g.fillRoundedRectangle (face, theme::studio::medium);
+            theme::topLight (g, face, theme::studio::medium, theme::Elevation::raised);
+            if (on)
+            {
+                g.setColour (colour.withAlpha (0.28f));
+                g.drawRoundedRectangle (face, theme::studio::medium, theme::studio::small);
+                g.setColour (theme::colours::text.withAlpha (0.65f));
+                g.fillRoundedRectangle (face.withSizeKeepingCentre (face.getWidth() * 0.36f, 2).translated (0, -face.getHeight() * 0.25f), 1);
+            }
 
             if (s == playhead)
             {
                 g.setColour (theme::colours::text.withAlpha (on ? 0.85f : 0.35f));
-                g.drawRoundedRectangle (r.reduced (0.75f), 4.0f, 1.5f);
+                g.drawRoundedRectangle (r.reduced (0.75f), theme::studio::medium, 1.5f);
             }
         }
     }
@@ -532,10 +544,10 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
 
     const auto colour = theme::colours::accent;
     g.setColour (theme::colours::accentSoft.withAlpha (target != nullptr ? 0.85f : 0.5f));
-    g.fillRoundedRectangle (area.toFloat(), 7.0f);
+    g.fillRoundedRectangle (area.toFloat(), theme::studio::large);
     g.setColour (colour);
     juce::Path outline;
-    outline.addRoundedRectangle (area.toFloat().reduced (1.0f), 7.0f);
+    outline.addRoundedRectangle (area.toFloat().reduced (1.0f), theme::studio::large);
     juce::Path dashed;
     const float dashes[] = { 6.0f, 4.0f };
     juce::PathStrokeType (2.0f).createDashedStroke (dashed, outline, dashes, 2);
@@ -550,7 +562,7 @@ void ChannelRack::paintOverChildren (juce::Graphics& g)
     const auto font = theme::ui (12.5f, theme::Weight::bold);
     const auto textWidth = juce::jmin (label.getWidth(), juce::GlyphArrangement::getStringWidthInt (font, text) + 18);
     g.setColour (theme::colours::accent);
-    g.fillRoundedRectangle (label.withWidth (textWidth).withSizeKeepingCentre (textWidth, 22).toFloat(), 6.0f);
+    g.fillRoundedRectangle (label.withWidth (textWidth).withSizeKeepingCentre (textWidth, 22).toFloat(), theme::studio::large);
     g.setColour (theme::colours::accentText);
     g.setFont (font);
     g.drawText (text, label.withWidth (textWidth), juce::Justification::centred, true);
