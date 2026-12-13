@@ -9064,12 +9064,35 @@ private:
         // These interruptions deliberately create chat events. Run them after
         // the roster and chat tests, which check the exact number of events.
         steps.push_back ({ "2.7 reconnect: an interrupted TCP session rejoins the same song exactly once",
-            [this] { peer1.interruptLinkForTest(); },
+            [this] { host.interruptPeerForTest (peer1); },
             [this] { return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
                              && peer1.getLastReplaceReason() == "reconnect"; }, 12000, 2400 });
 
+        steps.push_back ({ "2.7 reconnect: interrupted FLAC restarts and verifies, Listen remains optional",
+            [this]
+            {
+                peer1.joinShare ("0");
+                host.setUploadLimit (512 * 1024);
+                auto audio = host.getAssetStore().importAudioFile (writeTestWav (testRoot.getChildFile ("retry.wav"), 17.0, 0, true));
+                bigHash = audio.hash;
+                if (audio.ok()) song::addImportedAudio (H(), audio, "retry.wav", 9, 0);
+            },
+            [this, interrupted = false] () mutable
+            {
+                auto& store = peer1.getAssetStore();
+                if (! interrupted && store.isDownloading (bigHash) && store.getProgress (bigHash) > 0.02
+                    && store.getProgress (bigHash) < 0.95 && peer1.isFollowingShare())
+                {
+                    interrupted = true;
+                    host.interruptPeerForTest (peer1);
+                    host.setUploadLimit (0);
+                }
+                return interrupted && allJoined() && ! peer1.isFollowingShare() && peer1.canResumeListen ("0")
+                    && hasVerified (peer1, bigHash) && hasVerified (peer2, bigHash) && hashesEqual();
+            }, 20000 });
+
         steps.push_back ({ "2.7 reconnect: edits during an outage stay local, and the draft reopens",
-            [this] { peer1.interruptLinkForTest(); },
+            [this] { host.interruptPeerForTest (peer1); },
             [this, added = false, started = false, opened = std::make_shared<bool> (false)] () mutable
             {
                 if (! added && peer1.isReconnecting())
@@ -9080,6 +9103,7 @@ private:
                 if (! started && added && ! peer1.isReconnecting() && peer1.lastDraft().existsAsFile())
                 {
                     started = true;
+                    fourth.setAssetFolder (testRoot.getChildFile ("draft-check-assets"));
                     fourth.openProject (peer1.lastDraft(), [opened] (auto error) { *opened = error.isEmpty(); });
                 }
                 if (! *opened || ! fourth.getEdit()) return false;
@@ -9098,7 +9122,7 @@ private:
             [this] { return allJoined() && hashesEqual() && song::getClips (P1()).size() == song::getClips (H()).size(); } });
 
         steps.push_back ({ "2.7 reconnect: a preset-only edit cannot be lost to a matching network hash",
-            [this] { peer1.interruptLinkForTest(); },
+            [this] { host.interruptPeerForTest (peer1); },
             [this, changed = false, previous = juce::File()] () mutable
             {
                 if (! changed && peer1.isReconnecting())
@@ -9118,7 +9142,7 @@ private:
             [this] { return allJoined() && hashesEqual(); } });
 
         steps.push_back ({ "2.7 reconnect: cancellation stays offline past first retry",
-            [this] { peer1.interruptLinkForTest(); },
+            [this] { host.interruptPeerForTest (peer1); },
             [this, cancelled = false, at = juce::uint32()] () mutable
             {
                 if (! cancelled && peer1.isReconnecting())
@@ -9136,7 +9160,7 @@ private:
             [this] { return allJoined() && hashesEqual(); } });
 
         steps.push_back ({ "2.7 reconnect: changed host project cannot silently replace the guest's song",
-            [this] { peer1.interruptLinkForTest(); },
+            [this] { host.interruptPeerForTest (peer1); },
             [this, changed = false, original = juce::ValueTree(), previous = juce::File()] () mutable
             {
                 if (! changed && peer1.isReconnecting())
@@ -9148,6 +9172,80 @@ private:
                 return changed && ! peer1.isReconnecting() && peer1.getMode() == collab::Session::Mode::offline
                     && previous != peer1.lastDraft() && peer1.lastDraft().existsAsFile() && P1().state == original;
             }, 20000 });
+
+        steps.push_back ({ "2.7 reconnect: recording survives loss, draft includes the finished local take",
+            [this]
+            {
+                if (! soundCard) soundCard = std::make_unique<SimulatedSoundCard> (engine);
+                auto& rec = peer2.getRecorder();
+                rec.setLoopEnabled (false);
+                rec.setPunch ({});
+                auto* vocals = song::addInsert (P2(), "Offline voice");
+                auto inputs = rec.getInputs();
+                peer2.setCountInBars (0);
+                if (! inputs.isEmpty()) rec.setInputFor (vocals->itemID.toString(), inputs[0].id);
+                recordStarted = peer2.startRecording (0.0);
+            },
+            [this, stage = 0, opened = std::make_shared<bool> (false)] () mutable
+            {
+                if (stage == 0 && recordStarted && peer2.isRecording())
+                {
+                    soundCard->feed (0.5, 0.25f);
+                    host.interruptPeerForTest (peer2);
+                    ++stage;
+                }
+                if (stage == 1 && peer2.isReconnecting() && peer2.isRecording())
+                {
+                    soundCard->feed (1.0, 0.25f);
+                    peer2.setPlaying (false);
+                    ++stage;
+                }
+                if (stage == 2 && ! peer2.isReconnecting() && peer2.lastDraft().existsAsFile())
+                {
+                    fourth.openProject (peer2.lastDraft(), [opened] (auto err) { *opened = err.isEmpty(); });
+                    ++stage;
+                }
+                if (! *opened || ! fourth.getEdit()) return false;
+                for (auto c : song::getClips (*fourth.getEdit()))
+                {
+                    auto hash = c[song::ids::asset].toString();
+                    if (song::isAudioClip (c) && song::isTakeAsset (*fourth.getEdit(), hash)
+                        && hasVerified (fourth, hash) && ! audioClipOf (H(), hash).isValid())
+                        return true;
+                }
+                return false;
+            }, 24000, 300 });
+
+        steps.push_back ({ "2.7 reconnect: manual Join before simulated disk failure",
+            [this] { peer1.join ("127.0.0.1", port); },
+            [this] { return peer1.getMode() == collab::Session::Mode::joined; } });
+
+        steps.push_back ({ "2.7 reconnect: a failed draft blocks replacement until saved",
+            [this]
+            {
+                auto blockedRoot = testRoot.getChildFile ("unwritable-root");
+                blockedRoot.replaceWithText ("a file, not a directory");
+                appdata::setRootForThisRun (blockedRoot);
+                host.interruptPeerForTest (peer1);
+            },
+            [this, changed = false] () mutable
+            {
+                if (! changed && peer1.isReconnecting())
+                {
+                    song::addMarker (P1(), 113, "not saved", "test");
+                    changed = true;
+                }
+                return changed && peer1.needsDraftSave() && ! peer1.join ("127.0.0.1", port)
+                    && peer1.getMode() == collab::Session::Mode::offline;
+            }, 12000 });
+        steps.push_back ({ "2.7 reconnect: saving a copy unlocks manual recovery",
+            [this, root = appdata::getRoot()]
+            {
+                appdata::setRootForThisRun (root);
+                peer1.saveProject (testRoot.getChildFile ("recovered/recovered.cotosong"), true, [] (auto) {});
+            },
+            [this] { return ! peer1.isBusyWithFile() && ! peer1.needsDraftSave()
+                         && testRoot.getChildFile ("recovered/recovered.cotosong").existsAsFile(); } });
     }
 
     void timerCallback() override

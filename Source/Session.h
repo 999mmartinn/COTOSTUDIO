@@ -389,8 +389,22 @@ public:
                                                 // 13 (2.4): the Track delay effect and the Sampler's glide
                                                 // 14 (2.7): session identity, comps and shared renders
     int hostPort() const noexcept { return endpointPort; }
-    void interruptLinkForTest() { if (hostLink) hostLink->disconnect(); }
+    // Close the other end. A local disconnect suppresses JUCE's queued
+    // connectionLost callback and does not simulate a network failure.
+    void interruptPeerForTest (const Session& guest)
+    {
+        const juce::ScopedLock lock (clients.getLock());
+        for (auto* c : clients)
+            if (! c->dead && c->peerIndex == guest.getPeerIndex())
+            {
+                c->dead = true;
+                c->disconnect();
+                handleConnectionLost (*c);
+                return;
+            }
+    }
     bool isReconnecting() const noexcept { return retrying || draftNeeded || savingDraft; }
+    bool needsDraftSave() const { return draftFailed; }
     juce::File lastDraft() const { return recentDraft; }
     bool canResumeListen (const juce::String& id) const { return previousListener.isNotEmpty() && previousListener == id; }
 
@@ -449,7 +463,7 @@ private:
     uint64_t disconnectedSequence = 0;
     std::map<juce::String, juce::String> disconnectedPresets;
     juce::String previousListener;
-    bool savingDraft = false;
+    bool savingDraft = false, draftFailed = false;
     juce::File recentDraft;
     void retryConnection();
     void keepDraft();

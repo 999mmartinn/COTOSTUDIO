@@ -3741,7 +3741,9 @@ void MainComponent::showSessionPanel()
                 safe->refresh();
             }
         };
-        if (dirty) askToSaveChanges (join);
+        if (session.needsDraftSave())
+            saveSong (true, [join] (bool saved) { if (saved) join(); });
+        else if (dirty) askToSaveChanges (join);
         else join();
     };
     callbacks.leave = [this] { session.leave(); refresh(); };

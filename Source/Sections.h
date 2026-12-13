@@ -64,7 +64,7 @@ inline bool duplicate (te::Edit& edit, Range range, double destination)
     edit.getUndoManager().beginNewTransaction();
     for (auto clip : p.clips)
         song::copyClip (edit, clip, (int) clip[song::ids::lane], destination + ((double) clip[song::ids::start] - range.start));
-    edit.getUndoManager().beginNewTransaction();
+    // Leave derived Tracktion clip updates in this action until the next user gesture.
     return true;
 }
 }

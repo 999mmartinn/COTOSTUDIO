@@ -125,7 +125,7 @@ struct Group
             song::setClipFades (edit, prev, song::getClipFadeIn (prev), fade);
             song::setClipFades (edit, next, fade, song::getClipFadeOut (next));
         }
-        undo.beginNewTransaction();
+        // Leave derived Tracktion clip updates in this action until the next user gesture.
         return true;
     }
 };

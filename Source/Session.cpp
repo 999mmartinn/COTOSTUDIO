@@ -944,7 +944,7 @@ bool Session::startHosting (int port)
 
 bool Session::join (const juce::String& hostAddress, int port)
 {
-    if (isReconnecting() || isRecording() || recorder->isBusy() || isBusyWithManualFile())
+    if (draftFailed || isReconnecting() || isRecording() || recorder->isBusy() || isBusyWithManualFile())
         return false;
     if (isProjectInSafeMode())
     {
@@ -2709,11 +2709,14 @@ void Session::saveProject (const juce::File& file, bool includeAudio, std::funct
         if (asBackup && ! preserveBackups && result.ok())
             backups::prune (folder, checkpoint ? 4 : backups::keepPerSong);
 
-        juce::MessageManager::callAsync ([weak, result, onDone, asBackup]
+        juce::MessageManager::callAsync ([weak, result, onDone, asBackup, includeAudio]
         {
             if (weak != nullptr)
             {
                 --weak->fileJobsRunning;
+                if (! asBackup && includeAudio && result.ok() && weak->draftFailed
+                    && weak->editSync && weak->editSync->computeContentHash() == result.songHash)
+                    weak->draftFailed = false;
                 if (asBackup)
                     --weak->backupJobsRunning;
             }
@@ -2899,6 +2902,7 @@ void Session::retryConnection()
             if (weak == nullptr)
                 return;
             weak->savingDraft = false;
+            weak->draftFailed = ! r.ok();
             if (r.ok()) weak->recentDraft = file;
             weak->log (r.ok() ? TRANS ("Local draft saved. Use Join to return to the shared song.") + " " + file.getFullPathName()
                               : TRANS ("Draft failed. Save your copy before joining.") + " " + r.error);
