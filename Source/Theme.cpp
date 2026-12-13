@@ -572,8 +572,8 @@ void applySkin (const juce::String& id)
         next.panel       = juce::Colour (0xff193337);
         next.well        = juce::Colour (0xff0c2022);
         next.wellAlt     = juce::Colour (0xff11292c);
-        next.button      = juce::Colour (0xff305055);
-        next.buttonHover = juce::Colour (0xff41666a);
+        next.button      = juce::Colour (0xff254348);
+        next.buttonHover = juce::Colour (0xff315256);
         next.raised      = juce::Colour (0xff36575a);
         next.line        = juce::Colour (0xff365358);
         next.menu        = juce::Colour (0xff183034);
