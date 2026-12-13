@@ -307,7 +307,7 @@ private:
             row->value.setText (dbText (getSendLevel (s)), juce::dontSendNotification);
             row->value.setJustificationType (juce::Justification::centredRight);
             row->remove.setTooltip (TRANS ("Remove this send"));
-            row->remove.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff5a3030));
+            row->remove.setColour (juce::TextButton::buttonColourId, theme::colours::redSoft);
             row->remove.onClick = [this, sid = row->sid]
             {
                 auto send = findSend (sid);
@@ -849,13 +849,14 @@ public:
         const bool selected = mixer.state.selectedInsert == insertID;
         auto box = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (selected ? col::panel : col::well);
-        g.fillRoundedRectangle (box, 8.0f);
+        g.fillRoundedRectangle (box, theme::studio::large);
         g.setColour (selected ? col::accent : col::line);
-        g.drawRoundedRectangle (box, 8.0f, 1.0f);
+        g.drawRoundedRectangle (box, theme::studio::large, 1.0f);
 
         // Name plate in the strip's colour.
         g.setColour (getColour());
-        g.fillRoundedRectangle (plateArea.toFloat(), 5.0f);
+        g.fillRoundedRectangle (plateArea.toFloat(), theme::studio::medium);
+        theme::topLight (g, plateArea.toFloat(), theme::studio::medium, theme::Elevation::floating);
         g.setColour (col::accentText);
         g.setFont (theme::ui (11.0f, theme::Weight::bold));
         g.drawFittedText (plateText, plateArea.reduced (4, 0), juce::Justification::centred, 1, 0.8f);
@@ -871,10 +872,12 @@ public:
             if (i < effectNames.size())
             {
                 const int st = effectStates[i];
-                g.setColour (col::wellAlt);
-                g.fillRoundedRectangle (row, 3.0f);
+                g.setColour (col::lcd);
+                g.fillRoundedRectangle (row, theme::studio::small);
+                g.setColour (st == 0 ? getColour() : col::dim);
+                g.fillRect (row.reduced (2, 3).withWidth (2));
                 g.setColour (st == 2 ? col::red : col::line);
-                g.drawRoundedRectangle (row.reduced (0.5f), 3.0f, 1.0f);
+                g.drawRoundedRectangle (row.reduced (0.5f), theme::studio::small, 1.0f);
                 auto textArea = row.reduced (5.0f, 0.0f);
 
                 // More effects than rows: the last row says how many aren't shown ("+2").
@@ -893,7 +896,7 @@ public:
             else
             {
                 juce::Path outline, dashed;
-                outline.addRoundedRectangle (row.reduced (0.5f), 3.0f);
+                outline.addRoundedRectangle (row.reduced (0.5f), theme::studio::small);
                 const float dashes[] = { 3.0f, 2.5f };
                 juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
                 g.setColour (col::line);
@@ -910,7 +913,7 @@ public:
 
         if (f.getHeight() > 50)
         {
-            g.setFont (theme::mono (8.5f));
+            g.setFont (theme::mono (10.0f));
             g.setColour (col::muted);
             const float thumb = 14.0f;
             const float top = (float) f.getY() + thumb, bottom = (float) f.getBottom() - thumb;
@@ -1301,14 +1304,14 @@ public:
     {
         auto box = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (col::panel);
-        g.fillRoundedRectangle (box, 8.0f);
+        g.fillRoundedRectangle (box, theme::studio::large);
         g.setColour (col::line);
-        g.drawRoundedRectangle (box, 8.0f, 1.0f);
+        g.drawRoundedRectangle (box, theme::studio::large, 1.0f);
 
         theme::drawHeading (g, getLocalBounds().reduced (10, 0).removeFromTop (20).withTrimmedTop (4), TRANS ("Effects"));
         const auto t = title.getBounds();
         g.setColour (titleColour);
-        g.fillRoundedRectangle (juce::Rectangle<float> ((float) t.getX() - 14.0f, (float) t.getCentreY() - 4.0f, 8.0f, 8.0f), 2.0f);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) t.getX() - 14.0f, (float) t.getCentreY() - 4.0f, 8.0f, 8.0f), theme::studio::small);
     }
 
     void resized() override
