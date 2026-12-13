@@ -846,7 +846,7 @@ void Look::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& are
     if (isHighlighted && isActive)
     {
         g.setColour (accentSoft);
-        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.fillRoundedRectangle (r.toFloat(), theme::studio::large);
         g.setColour (accent);
         g.fillRoundedRectangle (r.toFloat().withWidth (3.0f).reduced (0.0f, 6.0f), 1.5f);   // a mark at its left
     }
@@ -931,8 +931,8 @@ void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Re
     auto r = w.getLocalBounds().toFloat();
     surface (g, r, panel, studio::large, Elevation::floating);
     const auto strip = r.removeFromTop (3.0f).reduced (14.0f, 0.0f);
-    g.setGradientFill (juce::ColourGradient (accent, strip.getX(), 0.0f, teal, strip.getRight(), 0.0f, false));
-    g.fillRoundedRectangle (strip, 1.5f);
+    g.setColour (accent);
+    g.fillRoundedRectangle (strip, studio::small);
     layout.draw (g, textArea.toFloat().withTrimmedTop (4.0f));
 }
 
@@ -1030,10 +1030,10 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
         g.setColour (studio::strong);
         g.fillRoundedRectangle (cx - 3, (float) y, 6, (float) h, studio::small);
         g.setColour (lcd);
-        g.fillRoundedRectangle (cx - 2.0f, (float) y, 4.0f, (float) h, 2.0f);
+        g.fillRoundedRectangle (cx - 2.0f, (float) y, 4.0f, (float) h, theme::studio::small);
 
         g.setColour (s.findColour (juce::Slider::trackColourId).withMultipliedAlpha (0.55f));
-        g.fillRoundedRectangle (cx - 2.0f, pos, 4.0f, juce::jmax (0.0f, (float) (y + h) - pos), 2.0f);
+        g.fillRoundedRectangle (cx - 2.0f, pos, 4.0f, juce::jmax (0.0f, (float) (y + h) - pos), theme::studio::small);
 
         const auto cap = juce::Rectangle<float> (juce::jmin (26.0f, (float) w - 2.0f), 28.0f).withCentre ({ cx, pos });
         surface (g, cap, s.isMouseOverOrDragging() ? text : muted.interpolatedWith (text, 0.52f),
@@ -1055,10 +1055,10 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     {
         const float cy = (float) y + (float) h * 0.5f;
         g.setColour (stepOffAlt);
-        g.fillRoundedRectangle ((float) x, cy - 2.0f, (float) w, 4.0f, 2.0f);
+        g.fillRoundedRectangle ((float) x, cy - 2.0f, (float) w, 4.0f, theme::studio::small);
         g.setColour (s.findColour (juce::Slider::trackColourId));
-        g.fillRoundedRectangle ((float) x, cy - 2.0f, juce::jmax (0.0f, pos - (float) x), 4.0f, 2.0f);
-        g.setColour (s.findColour (juce::Slider::trackColourId));
+        g.fillRoundedRectangle ((float) x, cy - 2.0f, juce::jmax (0.0f, pos - (float) x), 4.0f, theme::studio::small);
+        g.setColour (s.hasKeyboardFocus (true) ? lilac : s.findColour (juce::Slider::trackColourId));
         g.fillEllipse (juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ pos, cy }));
         g.setColour (text);
         g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ pos, cy }));
@@ -1123,12 +1123,18 @@ void Look::drawTabButton (juce::TabBarButton& b, juce::Graphics& g, bool over, b
     if (front)
     {
         g.setColour (accentSoft);
-        g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), 6.0f);
+        g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), theme::studio::large);
     }
-    else if (glow > 0.0f || b.hasKeyboardFocus (true))
+    else if (glow > 0.0f)
     {
         g.setColour (raised.withMultipliedAlpha (0.8f * glow));
-        g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), 6.0f);
+        g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), theme::studio::large);
+    }
+
+    if (b.hasKeyboardFocus (true))
+    {
+        g.setColour (accent);
+        g.drawRoundedRectangle (r.reduced (1.0f, 4.0f), studio::large, pixel (g));
     }
 
     g.setColour (front ? text : muted.interpolatedWith (text, glow));
@@ -1160,15 +1166,11 @@ void Look::drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<fl
 
 void Look::drawStretchableLayoutResizerBar (juce::Graphics& g, int w, int h, bool vertical, bool over, bool dragging)
 {
-    if (! (over || dragging))
-        return;
-
-    g.setColour (accent.withAlpha (dragging ? 0.8f : 0.4f));
-
-    if (vertical)
-        g.fillRoundedRectangle ((float) w * 0.5f - 1.0f, (float) h * 0.25f, 2.0f, (float) h * 0.5f, 1.0f);
-    else
-        g.fillRoundedRectangle ((float) w * 0.25f, (float) h * 0.5f - 1.0f, (float) w * 0.5f, 2.0f, 1.0f);
+    const float weight = dragging || over ? 3.0f : pixel (g);
+    const auto area = juce::Rectangle<float> ((float) w, (float) h);
+    g.setColour (dragging ? accent : over ? lilac : studio::strong);
+    g.fillRoundedRectangle (area.withSizeKeepingCentre (vertical ? weight : w * 0.5f,
+                                                       vertical ? h * 0.5f : weight), weight * 0.5f);
 }
 
 void Look::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, int w, int h, double progress, const juce::String& t)
@@ -1193,8 +1195,11 @@ void Look::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, int w, int h,
 
 void Look::drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&)
 {
-    g.setColour (panel);
-    g.fillPath (path);
+    {
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (path);
+        surface (g, path.getBounds(), panel, studio::large, Elevation::floating);
+    }
     g.setColour (studio::strong);
     g.strokePath (path, juce::PathStrokeType (pixel (g)));
 }
