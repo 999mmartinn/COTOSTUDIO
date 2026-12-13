@@ -99,6 +99,7 @@ private:
     class Logo;
     std::unique_ptr<Logo> logo;
     SessionPill sessionPill { session };
+    std::unique_ptr<juce::FocusChangeListener> focusTracker { theme::watchFocus (*this) };
     void showSessionPanel();
     LcdDisplay lcd { state };
     juce::TextButton settingsButton;

@@ -17,6 +17,8 @@ public:
     {
         for (auto* s : { &volume, &pan })
         {
+            s->setWantsKeyboardFocus (true);
+            s->setMouseClickGrabsKeyboardFocus (false);
             s->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
             s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             s->setRange (0.0, 1.0);

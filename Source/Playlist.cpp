@@ -1300,7 +1300,7 @@ public:
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
                              clipLength (*edit, cache, clip), colour.interpolatedWith (theme::colours::text, 0.48f));
 
-            drawLabel (g, pattern[ids::name].toString(), patternFont, theme::colours::lcd,
+            drawLabel (g, pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
         }
 
@@ -2828,7 +2828,7 @@ public:
             const float x1 = (float) (punch.inBeat * ppb) - (float) scrollX, x2 = (float) (punch.outBeat * ppb) - (float) scrollX;
             const auto colour = punch.on ? theme::colours::red : theme::colours::dim;
             const auto band = juce::Rectangle<float> (x1, 1.0f, x2 - x1, 7.0f);
-            g.setColour (colour.withAlpha (punch.on ? 0.85f : 0.6f));
+            g.setColour (colour);
             g.fillRoundedRectangle (band, 2.5f);
 
             if (band.getWidth() > 34.0f)
@@ -4331,7 +4331,7 @@ Playlist::Playlist (EditorState& s) : state (s)
         b->getProperties().set ("iconOnly", true);
         theme::setStyle (*b, "toggle");
         b->setClickingTogglesState (false);
-        b->setWantsKeyboardFocus (false);
+        b->setWantsKeyboardFocus (true);
         b->setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (b);
     }

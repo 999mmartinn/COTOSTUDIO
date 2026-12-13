@@ -372,6 +372,8 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
     };
     addChildComponent (playButton);
 
+    volume.setWantsKeyboardFocus (true);
+    volume.setMouseClickGrabsKeyboardFocus (false);
     volume.setRange (0.0, 1.0);
     volume.setValue (previewer.getGain(), juce::dontSendNotification);
     volume.setTooltip (TRANS ("How loud sounds play while you browse (only you)"));

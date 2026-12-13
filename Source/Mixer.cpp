@@ -286,6 +286,8 @@ private:
                                                    : juce::String ("-> (gone)"), juce::dontSendNotification);
 
             auto& k = row->knob;
+            k.setWantsKeyboardFocus (true);
+            k.setMouseClickGrabsKeyboardFocus (false);
             k.setRange (0.0, 1.0);
             k.setLookAndFeel (&knobLook());
             k.setColour (juce::Slider::rotarySliderFillColourId, col::accent);
@@ -447,6 +449,8 @@ public:
     {
         fader.setSliderStyle (juce::Slider::LinearVertical);
         fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        fader.setWantsKeyboardFocus (true);
+        fader.setMouseClickGrabsKeyboardFocus (false);
         fader.setRange (0.0, 1.0);
         fader.setColour (juce::Slider::trackColourId, col::accent);
         fader.onDragStart = [this] { mixer.state.beginAction(); };
@@ -458,6 +462,8 @@ public:
 
         pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        pan.setWantsKeyboardFocus (true);
+        pan.setMouseClickGrabsKeyboardFocus (false);
         pan.setRange (0.0, 1.0);
         pan.setDoubleClickReturnValue (true, 0.5);
         pan.setColour (juce::Slider::rotarySliderFillColourId, col::lilac);
@@ -857,7 +863,7 @@ public:
         g.setColour (getColour());
         g.fillRoundedRectangle (plateArea.toFloat(), theme::studio::medium);
         theme::topLight (g, plateArea.toFloat(), theme::studio::medium, theme::Elevation::floating);
-        g.setColour (col::accentText);
+        g.setColour (theme::inkOn (getColour()));
         g.setFont (theme::ui (11.0f, theme::Weight::bold));
         g.drawFittedText (plateText, plateArea.reduced (4, 0), juce::Justification::centred, 1, 0.8f);
 

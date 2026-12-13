@@ -66,6 +66,9 @@ namespace theme
     }
 
     enum class Elevation { flat, raised, floating };
+    /** Pick readable ink for opaque user colours using WCAG relative luminance. */
+    juce::Colour inkOn (juce::Colour background);
+    std::unique_ptr<juce::FocusChangeListener> watchFocus (juce::Component&);
     float pixel (juce::Graphics&);
     void topLight (juce::Graphics&, juce::Rectangle<float>, float radius, Elevation);
     void surface (juce::Graphics&, juce::Rectangle<float>, juce::Colour, float radius, Elevation);

@@ -43,6 +43,81 @@ static juce::Image loadImage (const char* originalName)
 }
 
 //==============================================================================
+juce::Colour inkOn (juce::Colour background)
+{
+    // One conversion per sRGB code, not three powers for every visible clip.
+    static const auto linear = []
+    {
+        std::array<double, 256> table {};
+        for (size_t i = 0; i < table.size(); ++i)
+        {
+            const double c = (double) i / 255.0;
+            table[i] = c <= 0.04045 ? c / 12.92 : std::pow ((c + 0.055) / 1.055, 2.4);
+        }
+        return table;
+    }();
+    const double y = 0.2126 * linear[background.getRed()] + 0.7152 * linear[background.getGreen()]
+                   + 0.0722 * linear[background.getBlue()];
+    return (y + 0.05) * (y + 0.05) >= 0.0525 ? juce::Colours::black : juce::Colours::white;
+}
+
+namespace
+{
+    struct FocusRing final : juce::FocusOutline::OutlineWindowProperties
+    {
+        juce::Rectangle<int> getOutlineBounds (juce::Component& target) override
+        {
+            return target.getScreenBounds();
+        }
+
+        void drawOutline (juce::Graphics& g, int w, int h) override
+        {
+            const auto r = juce::Rectangle<float> ((float) w, (float) h);
+            g.setColour (colours::lcd);
+            g.drawRoundedRectangle (r.reduced (1.5f), studio::medium, 3.0f);
+            g.setColour (colours::lcdText);
+            g.drawRoundedRectangle (r.reduced (1.5f), studio::medium, studio::iconStroke);
+        }
+    };
+
+    // Keep the outline inside the hierarchy, including scrolled list boxes.
+    // Never attach an outline to a desktop window or another application's editor.
+    struct FocusTracker final : juce::FocusChangeListener
+    {
+        explicit FocusTracker (juce::Component& c) : root (c)
+        {
+            juce::Desktop::getInstance().addFocusChangeListener (this);
+        }
+        ~FocusTracker() override
+        {
+            juce::Desktop::getInstance().removeFocusChangeListener (this);
+        }
+        void globalFocusChanged (juce::Component* target) override
+        {
+            ring.setOwner (nullptr);
+            if (target == nullptr || target->isOnDesktop() || ! root.isParentOf (target))
+                return;
+
+            // The grid itself is much larger than its viewport.
+            if (auto* view = dynamic_cast<juce::Viewport*> (target->getParentComponent() != nullptr
+                                                            ? target->getParentComponent()->getParentComponent() : nullptr))
+                if (view->getViewedComponent() == target)
+                    target = view;
+
+            if (! target->isOnDesktop() && target->getParentComponent() != nullptr)
+                ring.setOwner (target);
+        }
+
+        juce::Component& root;
+        juce::FocusOutline ring { std::make_unique<FocusRing>() };
+    };
+}
+
+std::unique_ptr<juce::FocusChangeListener> watchFocus (juce::Component& root)
+{
+    return std::make_unique<FocusTracker> (root);
+}
+
 float pixel (juce::Graphics& g)
 {
     return 1.0f / g.getInternalContext().getPhysicalPixelScaleFactor();
@@ -618,7 +693,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     fill = fill.interpolatedWith (hot, glow);
 
     if (! b.isEnabled())
-        fill = studio::disabled (fill);
+        fill = studio::disabled (button);
     else if (down)
         fill = studio::pressed (fill);
 
@@ -685,7 +760,7 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
         textColour = accentText;
 
     if (! b.isEnabled())
-        textColour = textColour.withMultipliedAlpha (0.45f);
+        textColour = muted;
 
     auto r = b.getLocalBounds().toFloat().reduced ((bool) b.getProperties()["small"] ? 3.0f : 6.0f, 2.0f);
     const auto text = (bool) b.getProperties()["iconOnly"] ? juce::String() : b.getButtonText();
@@ -696,7 +771,7 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     {
         auto iconColour = textColour;
 
-        if (style == "record" && ! on)
+        if (style == "record" && ! on && b.isEnabled())
             iconColour = red;
 
         if (text.isEmpty())
@@ -738,7 +813,7 @@ void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over
     auto r = b.getLocalBounds().toFloat();
     auto box = r.removeFromLeft (r.getHeight()).reduced (4.0f);
     auto tint = b.getToggleState() ? accent : over ? raised : well;
-    surface (g, box, ! b.isEnabled() ? studio::disabled (tint) : down ? studio::pressed (tint) : tint,
+    surface (g, box, ! b.isEnabled() ? studio::disabled (button) : down ? studio::pressed (tint) : tint,
              studio::medium, Elevation::raised);
     if (b.hasKeyboardFocus (true))
     {
@@ -747,9 +822,9 @@ void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over
     }
 
     if (b.getToggleState())
-        drawIcon (g, Icon::check, box.reduced (2.0f), accentText, 2.0f);
+        drawIcon (g, Icon::check, box.reduced (2.0f), b.isEnabled() ? accentText : muted, 2.0f);
 
-    g.setColour (b.findColour (juce::ToggleButton::textColourId).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+    g.setColour (b.isEnabled() ? b.findColour (juce::ToggleButton::textColourId) : muted);
     g.setFont (ui (13.0f));
     g.drawFittedText (b.getButtonText(), r.withTrimmedLeft (4.0f).toNearestInt(), juce::Justification::centredLeft, 2);
 }

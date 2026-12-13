@@ -648,7 +648,7 @@ MainComponent::MainComponent (te::Engine& e)
         theme::setStyle (*b, "flat");
         b->setColour (juce::TextButton::textColourOffId, theme::colours::lcdText);
         b->setColour (juce::TextButton::textColourOnId, theme::colours::lcdText);
-        b->setWantsKeyboardFocus (false);
+        b->setWantsKeyboardFocus (true);
         b->setMouseClickGrabsKeyboardFocus (false);
     }
 

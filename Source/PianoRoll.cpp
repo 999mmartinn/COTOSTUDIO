@@ -448,7 +448,7 @@ public:
             if (body.getWidth() >= 26.0f)
             {
                 const int p = n[ids::p];
-                g.setColour (theme::colours::lcd);
+                g.setColour (theme::inkOn (colour));
                 g.setFont (font);
                 g.drawText (juce::String (noteNames[p % 12]) + juce::String (p / 12), body.reduced (4.0f, 0.0f),
                             juce::Justification::centredLeft, false);
@@ -1920,7 +1920,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
                                    "(double-click one to edit that instrument)"));
     theme::setStyle (ghostButton, "toggle");
     ghostButton.setClickingTogglesState (false);
-    ghostButton.setWantsKeyboardFocus (false);
+    ghostButton.setWantsKeyboardFocus (true);
     ghostButton.setMouseClickGrabsKeyboardFocus (false);
     ghostButton.onClick = [this]
     {
@@ -1938,7 +1938,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
                                    "chop into a roll, strum, humanize, flip, reverse, half / double length, velocity ramps"));
     theme::setStyle (toolsButton, "toggle");
     toolsButton.setClickingTogglesState (false);
-    toolsButton.setWantsKeyboardFocus (false);
+    toolsButton.setWantsKeyboardFocus (true);
     toolsButton.setMouseClickGrabsKeyboardFocus (false);
     toolsButton.onClick = [this] { showToolsMenu(); };
     addAndMakeVisible (toolsButton);
@@ -1955,7 +1955,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
     {
         b->getProperties().set ("iconOnly", true);
         theme::setStyle (*b, "flat");
-        b->setWantsKeyboardFocus (false);
+        b->setWantsKeyboardFocus (true);
         b->setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (b);
     }
@@ -1995,7 +1995,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
         b->getProperties().set ("iconOnly", true);
         theme::setStyle (*b, "toggle");
         b->setClickingTogglesState (false);
-        b->setWantsKeyboardFocus (false);
+        b->setWantsKeyboardFocus (true);
         b->setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (b);
     }
@@ -2008,7 +2008,7 @@ PianoRoll::PianoRoll (EditorState& s) : state (s)
     theme::setIcon (snapButton, theme::Icon::magnet);
     theme::setStyle (snapButton, "toggle");
     snapButton.setClickingTogglesState (false);
-    snapButton.setWantsKeyboardFocus (false);
+    snapButton.setWantsKeyboardFocus (true);
     snapButton.setMouseClickGrabsKeyboardFocus (false);
     snapButton.onClick = [this] { showSnapMenu(); };
     addAndMakeVisible (snapButton);

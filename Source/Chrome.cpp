@@ -206,7 +206,7 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
         auto tint = people[i].colour.isTransparent() ? accent : people[i].colour;
         g.setColour (tint);
         g.fillEllipse (circle.reduced (2.0f));
-        g.setColour (tint.contrasting());
+        g.setColour (theme::inkOn (tint));
         g.setFont (theme::ui (11.0f, theme::Weight::bold));
         g.drawText (people[i].name.substring (0, 1).toUpperCase(), circle, juce::Justification::centred, false);
         x += 17.0f;
