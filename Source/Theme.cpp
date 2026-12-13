@@ -82,19 +82,25 @@ namespace
 
     // Keep the outline inside the hierarchy, including scrolled list boxes.
     // Never attach an outline to a desktop window or another application's editor.
-    struct FocusTracker final : juce::FocusChangeListener
+    struct FocusTracker final : juce::FocusChangeListener, juce::MouseListener
     {
         explicit FocusTracker (juce::Component& c) : root (c)
         {
             juce::Desktop::getInstance().addFocusChangeListener (this);
+            juce::Desktop::getInstance().addGlobalMouseListener (this);
         }
         ~FocusTracker() override
         {
+            juce::Desktop::getInstance().removeGlobalMouseListener (this);
             juce::Desktop::getInstance().removeFocusChangeListener (this);
         }
+        // The ring is a keyboard aid: any mouse press hides it.
+        void mouseDown (const juce::MouseEvent&) override { ring.setOwner (nullptr); }
         void globalFocusChanged (juce::Component* target) override
         {
             ring.setOwner (nullptr);
+            if (! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::tabKey))
+                return;
             if (target == nullptr || target->isOnDesktop() || ! root.isParentOf (target))
                 return;
 
