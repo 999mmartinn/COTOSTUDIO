@@ -2,22 +2,19 @@
 
 #include <JuceHeader.h>
 
-/**
-    COTOSTUDIO's look ("Nocturno"): near-black violet, a lilac accent and aqua read-outs.
-
-    Nocturno Studio uses matte surfaces and light from above. Keep the
-    moving parts independent of static artwork and the song model.
-*/
+/** Local, message-thread-only appearance. Channel and song colours are shared by all skins. */
 namespace theme
 {
     //==============================================================================
-    enum class Skin { nocturno, studio };
+    enum class Skin { nocturno, studio, orbita };
     struct Choice { Skin skin; const char* id; const char* name; };
     inline constexpr Choice choices[] {
         { Skin::nocturno, "nocturno", "Nocturno" },
-        { Skin::studio, "studio", "Nocturno Studio" }
+        { Skin::studio, "studio", "Nocturno Studio" },
+        { Skin::orbita, "orbita", "\xc3\x93rbita" }
     };
     Skin currentSkin();
+    inline bool isOrbita() { return currentSkin() == Skin::orbita; }
     void applySkin (const juce::String& id);
 
     struct Palette
@@ -162,7 +159,7 @@ namespace theme
     //==============================================================================
     // Panels are rounded cards (like the design): fillPanel in paint(), framePanel in
     // paintOverChildren() so the corners and border stay clean over scrolling content.
-    constexpr float panelRadius = studio::card;
+    inline float panelRadius() { return isOrbita() ? studio::medium : studio::card; }
     void fillPanel (juce::Graphics&, juce::Rectangle<int> area, juce::Colour fill = colours::panel);
     void framePanel (juce::Graphics&, juce::Rectangle<int> area);
     /** A panel's title row text: bold title, then a muted note. Returns what's left of the row. */

@@ -290,7 +290,6 @@ private:
             k.setMouseClickGrabsKeyboardFocus (false);
             k.setRange (0.0, 1.0);
             k.setLookAndFeel (&knobLook());
-            k.setColour (juce::Slider::rotarySliderFillColourId, col::accent);
             k.setDoubleClickReturnValue (true, te::decibelsToVolumeFaderPosition (0.0f));
             k.describeDefault = [] { return juce::String ("0 dB"); };
             k.setTooltip (TRANS ("Send level (right-click: reset to 0 dB). All the way down = off"));
@@ -452,7 +451,6 @@ public:
         fader.setWantsKeyboardFocus (true);
         fader.setMouseClickGrabsKeyboardFocus (false);
         fader.setRange (0.0, 1.0);
-        fader.setColour (juce::Slider::trackColourId, col::accent);
         fader.onDragStart = [this] { mixer.state.beginAction(); };
         fader.onValueChange = [this]
         {
@@ -467,7 +465,6 @@ public:
         pan.setRange (0.0, 1.0);
         pan.setDoubleClickReturnValue (true, 0.5);
         pan.setColour (juce::Slider::rotarySliderFillColourId, col::lilac);
-        pan.setColour (juce::Slider::rotarySliderOutlineColourId, col::stepOffAlt);
         pan.getProperties().set ("bipolar", true);
         pan.setLookAndFeel (&knobLook());
         pan.setTooltip (TRANS ("Pan (right-click: reset to centre)"));

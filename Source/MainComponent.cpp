@@ -356,8 +356,18 @@ public:
         g.setColour (owner.floaters[(int) panel].get() == this && isFrontmost() ? theme::colours::wellAlt.brighter (0.08f)
                                                                                   : theme::colours::wellAlt);
         g.fillRect (title);
-        g.setColour (theme::colours::muted);
-        g.setFont (theme::ui (12.0f, theme::Weight::bold));
+        if (theme::isOrbita())
+        {
+            g.setColour (theme::colours::accent);
+            g.fillRect (title.removeFromLeft (4));
+            g.setColour (theme::colours::text);
+            g.setFont (theme::mono (13, true));
+        }
+        else
+        {
+            g.setColour (theme::colours::muted);
+            g.setFont (theme::ui (12.0f, theme::Weight::bold));
+        }
         g.drawText (owner.panelName (panel), title.reduced (10, 0).withRight (maxButton.getX() - 6),
                     juce::Justification::centredLeft, true);
     }
@@ -486,7 +496,20 @@ public:
     {
         auto r = getLocalBounds().toFloat();
 
-        if (image.isValid())
+        if (theme::isOrbita())
+        {
+            const auto centre = r.removeFromLeft (26).getCentre();
+            for (int i = 0; i < 3; ++i)
+            {
+                const float diameter = 11.0f + i * 6.0f;
+                g.setColour (i == 0 ? theme::colours::text : i == 1 ? theme::colours::lcdText : theme::colours::accent);
+                g.drawEllipse (juce::Rectangle<float> (diameter, diameter).withCentre (centre), 2);
+            }
+            g.setFont (theme::ui (14, theme::Weight::bold));
+            g.setColour (theme::colours::text);
+            g.drawFittedText ("COTOSTUDIO", r.toNearestInt().withTrimmedLeft (4), juce::Justification::centredLeft, 1);
+        }
+        else if (image.isValid())
         {
             // The badge, scaled to fit, with rounded corners.
             const auto fit = juce::RectanglePlacement (juce::RectanglePlacement::centred)
@@ -3822,6 +3845,15 @@ void MainComponent::showSettingsMenu()
                 settings()->setValue ("theme", choice.id);
                 settings()->saveIfNeeded();
                 theme::applySkin (choice.id);
+                resized();
+                mixer.refresh();
+                refreshTempo();
+                tempoSlider.setColour (juce::TextButton::textColourOffId, theme::colours::lcdText);
+                for (auto* b : { &timeSigButton, &tapButton })
+                {
+                    b->setColour (juce::TextButton::textColourOffId, theme::colours::lcdText);
+                    b->setColour (juce::TextButton::textColourOnId, theme::colours::lcdText);
+                }
             }
         }
         else if (r == 1)   showAudioSettings();
@@ -3963,6 +3995,16 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (theme::studio::strong());
     g.fillRect (bar.withTrimmedTop (bar.getHeight() - theme::pixel (g)));
 
+    if (theme::isOrbita())
+    {
+        auto stripe = bar.withTop (bar.getBottom() - 3);
+        for (auto ink : { theme::colours::accent, theme::colours::lcdText, theme::colours::text })
+        {
+            g.setColour (ink);
+            g.fillRect (stripe.removeFromLeft (bar.getWidth() * (ink == theme::colours::accent ? 0.7f : 0.15f)));
+        }
+    }
+
     // Separators between groups in the top bar
     g.setColour (theme::colours::line);
 
@@ -4054,6 +4096,17 @@ void MainComponent::resized()
     soundsButton.setToggleState (soundsVisible, juce::dontSendNotification);
     separator (true);
 
+    auto placePattern = [&]
+    {
+        place (patternBox, x.pattern, 4);
+        place (newPatternButton, 30, 4);
+        place (patternMenuButton, 30, 4);
+        place (lengthBox, x.length, 8);
+    };
+
+    if (theme::isOrbita())
+        placePattern();
+
     place (patModeButton, 50, 0);
     place (songModeButton, x.song, 10);
     place (playButton, 48, 4);
@@ -4071,10 +4124,8 @@ void MainComponent::resized()
     }
     bar.removeFromLeft (10);
 
-    place (patternBox, x.pattern, 4);
-    place (newPatternButton, 30, 4);
-    place (patternMenuButton, 30, 4);
-    place (lengthBox, x.length, 8);
+    if (! theme::isOrbita())
+        placePattern();
     place (playlistWindowButton, 28, 2);
     place (rackWindowButton, 28, 2);
     place (pianoWindowButton, 28, 2);
@@ -4105,8 +4156,16 @@ void MainComponent::resized()
 
     if (soundsVisible)
     {
-        sounds.setBounds (r.removeFromLeft (SoundBrowser::defaultWidth));
-        r.removeFromLeft (8);
+        if (theme::isOrbita())
+        {
+            sounds.setBounds (r.removeFromRight (SoundBrowser::defaultWidth));
+            r.removeFromRight (8);
+        }
+        else
+        {
+            sounds.setBounds (r.removeFromLeft (SoundBrowser::defaultWidth));
+            r.removeFromLeft (8);
+        }
     }
 
     browser.setVisible (browserVisible);

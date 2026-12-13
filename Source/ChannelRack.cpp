@@ -32,9 +32,7 @@ public:
         volume.setTooltip (TRANS ("Volume (right-click: reset to 0 dB, or automate it)"));
         pan.setTooltip (TRANS ("Pan (right-click: reset to centre, or automate it)"));
         pan.getProperties().set ("bipolar", true);
-        pan.setColour (juce::Slider::rotarySliderFillColourId, theme::colours::accent);
-        for (auto* k : { &volume, &pan })
-            k->setColour (juce::Slider::rotarySliderOutlineColourId, theme::colours::stepOffAlt);
+        pan.removeColour (juce::Slider::rotarySliderFillColourId);
         rack.state.enableAutomation (volume, [this] { return (te::Plugin*) getVolume(); }, "volume");
         rack.state.enableAutomation (pan, [this] { return (te::Plugin*) getVolume(); }, "pan");
         volume.describeDefault = [] { return juce::String ("0 dB"); };
@@ -243,19 +241,55 @@ public:
         {
             auto r = stepBounds (s, numSteps).reduced (1.5f, 0.0f);
             const bool on = song::hasStep (pattern, channelID, s);
-            const auto base = on ? colour : (s / 4) % 2 == 0 ? stepOff : stepOffAlt;
-            g.setColour (theme::colours::lcd);
-            g.fillRoundedRectangle (r, theme::studio::medium);
-            auto face = r.withTrimmedBottom (on ? 1.0f : 3.0f);
-            g.setColour (base);
-            g.fillRoundedRectangle (face, theme::studio::medium);
-            theme::topLight (g, face, theme::studio::medium, theme::Elevation::raised);
-            if (on)
+            if (theme::isOrbita() && r.getWidth() > 5)
             {
-                g.setColour (colour.withAlpha (0.28f));
-                g.drawRoundedRectangle (face, theme::studio::medium, theme::studio::small);
-                g.setColour (theme::colours::text.withAlpha (0.65f));
-                g.fillRoundedRectangle (face.withSizeKeepingCentre (face.getWidth() * 0.36f, 2).translated (0, -face.getHeight() * 0.25f), 1);
+                // Dark sockets, recessed active keys and a pilot light that also works in greyscale.
+                using namespace theme::colours;
+                const auto key = r.reduced (0, 1);
+                const auto face = key.withTrimmedBottom (on ? 1.0f : 4.0f);
+                const auto plastic = (s / 4) % 2 == 0 ? text : muted;
+                g.setColour (bg);
+                g.fillRoundedRectangle (r, 3);
+                g.setColour (on ? colour : plastic.interpolatedWith (panel, 0.38f));
+                g.fillRoundedRectangle (key, 3);
+                g.setColour (on ? colour : plastic);
+                g.fillRoundedRectangle (face, 3);
+                g.setColour (on ? bg : panel.withAlpha (0.32f));
+                if (on)
+                    g.fillEllipse (face.withSizeKeepingCentre (6, 6));
+                else
+                    g.fillRect (face.withSizeKeepingCentre (juce::jmin (9.0f, r.getWidth() * 0.4f), 1.0f));
+                if (s == playhead)
+                {
+                    g.setColour (bg);
+                    g.fillRect (face.withHeight (5));
+                    g.setColour (accent);
+                    g.fillRect (face.withHeight (3));
+                }
+                continue;
+            }
+
+            const auto base = on ? colour : (s / 4) % 2 == 0 ? stepOff : stepOffAlt;
+            if (theme::currentSkin() == theme::Skin::nocturno)
+            {
+                g.setColour (base);
+                g.fillRoundedRectangle (r, theme::studio::medium);
+            }
+            else
+            {
+                g.setColour (theme::colours::lcd);
+                g.fillRoundedRectangle (r, theme::studio::medium);
+                auto face = r.withTrimmedBottom (on ? 1.0f : 3.0f);
+                g.setColour (base);
+                g.fillRoundedRectangle (face, theme::studio::medium);
+                theme::topLight (g, face, theme::studio::medium, theme::Elevation::raised);
+                if (on)
+                {
+                    g.setColour (colour.withAlpha (0.28f));
+                    g.drawRoundedRectangle (face, theme::studio::medium, theme::studio::small);
+                    g.setColour (theme::colours::text.withAlpha (0.65f));
+                    g.fillRoundedRectangle (face.withSizeKeepingCentre (face.getWidth() * 0.36f, 2).translated (0, -face.getHeight() * 0.25f), 1);
+                }
             }
 
             if (s == playhead)
@@ -469,6 +503,47 @@ void ChannelRack::paint (juce::Graphics& g)
     if (pattern.isValid())
     {
         const int bars = song::getBars (pattern);
+        if (theme::isOrbita() && ! rows.isEmpty())
+        {
+            // Fixed scale under the last row, only when there is room in the rack.
+            using namespace theme::colours;
+            const int y = viewport.getY() + content.getHeight() + 4;
+            const int steps = song::getNumSteps (pattern);
+            const int space = viewport.getBottom() - y;
+            if (space >= 22 && steps > 0)
+            {
+                const int start = viewport.getX() + stepsX;
+                const float pitch = (float) (content.getWidth() - stepsX - 4) / steps;
+                g.setFont (theme::mono (11, true));
+                for (int i = 0; i < steps && pitch >= 6; ++i)
+                {
+                    const int x = start + juce::roundToInt ((i + 0.5f) * pitch);
+                    g.setColour (i % 4 == 0 ? accent : muted);
+                    g.fillRect (x, y, 1, i % 4 == 0 ? 6 : 3);
+                    if (pitch >= 26 || i % 4 == 0)
+                        g.drawText (juce::String (i + 1).paddedLeft ('0', 2), x - 12, y + 6, 24, 14, juce::Justification::centred);
+                }
+                if (space >= 66 && getWidth() > 420)
+                {
+                    const int baseline = viewport.getBottom() - 23;
+                    g.setFont (theme::mono (15, true).withExtraKerningFactor (0.17f));
+                    g.setColour (text);
+                    g.drawText (juce::String::fromUTF8 ("\xc3\x93RBITA"), 22, baseline - 10, 104, 20, juce::Justification::centredLeft);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        g.setColour (i == 0 ? accent : i == 1 ? lcdText : text);
+                        juce::Path band;
+                        const float cy = (float) baseline + 4 * (i - 1);
+                        const float bend = (float) getWidth() - 164;
+                        band.startNewSubPath (120, cy);
+                        band.lineTo (bend, cy);
+                        band.cubicTo (bend + 20, cy, bend + 16, cy - 14, bend + 36, cy - 14);
+                        band.lineTo ((float) getWidth() - 22, cy - 14);
+                        g.strokePath (band, juce::PathStrokeType (3));
+                    }
+                }
+            }
+        }
         g.setColour (theme::colours::muted);
         g.setFont (theme::ui (11.0f));
         g.drawText (pattern[song::ids::name].toString() + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (bars) + " "

@@ -74,7 +74,17 @@ void LcdDisplay::paint (juce::Graphics& g)
     // Share the glass across counters, independent of the changing digits.
     const auto key = juce::String ("CotoLCD/") + juce::String ((int) theme::currentSkin()) + "/" + juce::String (w) + "/" + juce::String (h) + "/" + juce::String (scale, 3);
     auto glass = juce::ImageCache::getFromHashCode (key.hashCode64());
-    if (theme::currentSkin() == theme::Skin::nocturno)
+    if (theme::isOrbita())
+    {
+        g.setColour (bg);
+        g.fillRoundedRectangle (r, 3);
+        g.setColour (lcd);
+        g.fillRect (r.reduced (2));
+        g.setColour (lcdText.withAlpha (0.055f));
+        for (int y = 3; y < getHeight() - 2; y += 3)
+            g.fillRect (3, y, getWidth() - 6, 1);
+    }
+    else if (theme::currentSkin() == theme::Skin::nocturno)
     {
         g.setColour (lcd);
         g.fillRoundedRectangle (r, theme::studio::large);

@@ -219,7 +219,7 @@ void fillPanel (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour fill)
     g.setColour (colours::bg);
     g.fillRect (area);
     g.setColour (fill);
-    g.fillRoundedRectangle (area.toFloat(), panelRadius);
+    g.fillRoundedRectangle (area.toFloat(), panelRadius());
 }
 
 void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
@@ -227,20 +227,23 @@ void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
     const auto r = area.toFloat();
     juce::Path corners;
     corners.addRectangle (r);
-    corners.addRoundedRectangle (r, panelRadius);
+    corners.addRoundedRectangle (r, panelRadius());
     corners.setUsingNonZeroWinding (false);
     g.setColour (colours::bg);
     g.fillPath (corners);
 
     g.setColour (colours::line);
-    g.drawRoundedRectangle (r.reduced (0.5f), panelRadius - 0.5f, pixel (g));
-    topLight (g, r, panelRadius, Elevation::raised);
+    g.drawRoundedRectangle (r.reduced (0.5f), panelRadius() - 0.5f, pixel (g));
+    topLight (g, r, panelRadius(), Elevation::raised);
 }
 
 juce::Rectangle<int> drawPanelTitle (juce::Graphics& g, juce::Rectangle<int> row, const juce::String& title, const juce::String& note)
 {
     g.setColour (colours::accent);
-    g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, 12.0f).withCentre ({ (float) row.getX() + 1.5f, (float) row.getCentreY() }), 1.5f);
+    if (isOrbita())
+        g.fillEllipse ((float) row.getX(), (float) row.getCentreY() - 3, 6, 6);
+    else
+        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, 12.0f).withCentre ({ (float) row.getX() + 1.5f, (float) row.getCentreY() }), 1.5f);
     row.removeFromLeft (9);
 
     auto f = type::title();
@@ -561,7 +564,36 @@ void applySkin (const juce::String& id)
         if (id == choice.id)
             activeSkin = choice.skin;
 
-    livePalette() = Palette {};
+    Palette next;
+    if (isOrbita())
+    {
+        // Enamel chassis, printed ivory legends and amber vacuum display.
+        next.bg          = juce::Colour (0xff071516);
+        next.panel       = juce::Colour (0xff193337);
+        next.well        = juce::Colour (0xff0c2022);
+        next.wellAlt     = juce::Colour (0xff11292c);
+        next.button      = juce::Colour (0xff305055);
+        next.buttonHover = juce::Colour (0xff41666a);
+        next.raised      = juce::Colour (0xff36575a);
+        next.line        = juce::Colour (0xff365358);
+        next.menu        = juce::Colour (0xff183034);
+        next.text        = juce::Colour (0xffffefd6);
+        next.muted       = juce::Colour (0xffc2d4cb);
+        next.dim         = juce::Colour (0xffabc3bb);
+        next.accent      = juce::Colour (0xffff8c50);
+        next.accentSoft  = juce::Colour (0xff703921);
+        next.accentText  = next.bg;
+        next.lcd         = juce::Colour (0xff1d1610);
+        next.lcdText     = juce::Colour (0xffffbf58);
+        next.lcdMuted    = juce::Colour (0xffdabd93);
+        next.lane1       = juce::Colour (0xff152f32);
+        next.lane2       = next.wellAlt;
+        next.grid        = juce::Colour (0xff244144);
+        next.gridBar     = juce::Colour (0xff4b6967);
+        next.stepOff     = juce::Colour (0xff416264);
+        next.stepOffAlt  = juce::Colour (0xff597471);
+    }
+    livePalette() = next;
     look().refreshColours();
     auto& desktop = juce::Desktop::getInstance();
     for (int i = desktop.getNumComponents(); --i >= 0;)
@@ -661,7 +693,7 @@ static juce::String styleOf (juce::Button& b)
     return style;
 }
 
-static float cornerFor (juce::Rectangle<float> r)   { return r.getHeight() < studio::compact ? studio::medium : studio::large; }
+static float cornerFor (juce::Rectangle<float> r)   { return isOrbita() ? studio::small : r.getHeight() < studio::compact ? studio::medium : studio::large; }
 
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down)
 {
@@ -746,6 +778,19 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
 
     g.setColour (fill);
     g.fillPath (shape);
+    if (isOrbita() && style != "flat")
+    {
+        // A moulded key with a dark skirt. Pressing it hides the skirt.
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (shape);
+        g.setColour (bg.withAlpha (down ? 0.1f : 0.48f));
+        g.fillRect (r.withTop (r.getBottom() - (down ? 1.0f : 3.0f)));
+        if (on && style != "toggle")
+        {
+            g.setColour (accent);
+            g.fillRect (r.withHeight (2.0f).reduced (3.0f, 0.0f));
+        }
+    }
     if (currentSkin() == Skin::studio && style != "flat")
     {
         juce::Graphics::ScopedSaveState clip (g);
@@ -1100,6 +1145,17 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
         g.strokePath (value, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
+    if (isOrbita() && radius > 4)
+    {
+        const auto cap = radius - thickness * 0.65f;
+        g.setColour (s.isMouseOverOrDragging() ? accent : text);
+        g.fillEllipse (r.withSizeKeepingCentre (cap * 2, cap * 2));
+        g.setColour (bg);
+        g.drawLine ({ c, c.getPointOnCircumference (cap, angle) }, 2.0f);
+        if (! s.isMouseButtonDown())
+            return;
+    }
+
     // A cap in the middle (on knobs big enough for it), the pointer over it.
     const float capRadius = radius - thickness * 1.15f;
 
@@ -1153,6 +1209,18 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
         g.fillRoundedRectangle (cx - 2.0f, pos, 4.0f, juce::jmax (0.0f, (float) (y + h) - pos), theme::studio::small);
 
         const auto cap = juce::Rectangle<float> (juce::jmin (26.0f, (float) w - 2.0f), 28.0f).withCentre ({ cx, pos });
+        if (isOrbita())
+        {
+            g.setColour (bg);
+            g.fillRoundedRectangle (cap.translated (0, 2), 2);
+            g.setColour (s.isMouseOverOrDragging() ? accent : text);
+            g.fillRoundedRectangle (cap, 2);
+            g.setColour (bg);
+            g.fillRect (cap.withSizeKeepingCentre (cap.getWidth(), 3));
+            g.setColour (accent);
+            g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 4, 1));
+            return;
+        }
         surface (g, cap, s.isMouseOverOrDragging() ? text : muted.interpolatedWith (text, 0.52f),
                  studio::medium, Elevation::raised);
         g.setColour (accentSoft);
@@ -1237,7 +1305,12 @@ void Look::drawTabButton (juce::TabBarButton& b, juce::Graphics& g, bool over, b
     const auto name = b.getButtonText().trim();
     const auto font = ui (12.5f, front ? Weight::bold : Weight::semibold);
 
-    if (front)
+    if (front && isOrbita())
+    {
+        g.setColour (text);
+        g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), studio::small);
+    }
+    else if (front)
     {
         g.setColour (accentSoft);
         g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), theme::studio::large);
@@ -1254,7 +1327,7 @@ void Look::drawTabButton (juce::TabBarButton& b, juce::Graphics& g, bool over, b
         g.drawRoundedRectangle (r.reduced (1.0f, 4.0f), studio::large, pixel (g));
     }
 
-    g.setColour (front ? text : muted.interpolatedWith (text, glow));
+    g.setColour (front ? (isOrbita() ? bg : text) : muted.interpolatedWith (text, glow));
     g.setFont (font);
     g.drawText (name, b.getTextArea(), juce::Justification::centred, true);
 

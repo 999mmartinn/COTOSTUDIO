@@ -78,7 +78,6 @@ ParametricEQEditor::ParametricEQEditor (ParametricEQPlugin& p)
         label.setColour (juce::Label::textColourId, muted);
         label.setFont (theme::ui (12.0f, theme::Weight::medium));
         label.setJustificationType (juce::Justification::centredRight);
-        s.setColour (juce::Slider::trackColourId, accent);
         s.setColour (juce::Slider::textBoxTextColourId, text);
         s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 78, 22);
         s.onDragStart = [this] { beginEdit(); };

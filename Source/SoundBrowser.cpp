@@ -604,7 +604,6 @@ SoundBrowser::SoundBrowser (SamplePreviewer& p)
     volume.setRange (0.0, 1.0);
     volume.setValue (previewer.getGain(), juce::dontSendNotification);
     volume.setTooltip (TRANS ("How loud sounds play while you browse (only you)"));
-    volume.setColour (juce::Slider::trackColourId, theme::colours::accent);
     volume.onValueChange = [this] { previewer.setGain ((float) volume.getValue()); };
     addAndMakeVisible (volume);
 

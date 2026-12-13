@@ -1149,6 +1149,15 @@ public:
         const int barLineEvery = barPixels < 4.0f ? 8 : barPixels < 8.0f ? 4 : barPixels < 14.0f ? 2 : 1;
         const bool beatLines = owner.pixelsPerBeat >= 6.0f;
 
+        // Start at the group containing the dirty rectangle, even during narrow playhead repaints.
+        if (theme::isOrbita() && barPixels >= 24 && beatsPerBar > 0)
+        {
+            g.setColour (theme::colours::text.withAlpha (0.035f));
+            const int group = 8 * beatsPerBar;
+            for (int b = firstBeat - firstBeat % group; b <= lastBeat; b += group)
+                g.fillRect (xForBeat (b), 0.0f, barPixels * 4, (float) getHeight());
+        }
+
         for (int b = firstBeat; b <= lastBeat; ++b)
         {
             const bool barLine = b % beatsPerBar == 0;
