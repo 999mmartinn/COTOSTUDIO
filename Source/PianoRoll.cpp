@@ -22,7 +22,7 @@ namespace
         juce::Image image (juce::Image::ARGB, size, size, true);
         juce::Graphics g (image);
         const auto area = juce::Rectangle<float> (1.0f, 1.0f, size - 2.0f, size - 2.0f);
-        theme::drawIcon (g, icon, area, juce::Colour (0xff120f19), 3.4f);
+        theme::drawIcon (g, icon, area, theme::colours::well, 3.4f);
         theme::drawIcon (g, icon, area, juce::Colours::white, 1.6f);
         const float scale = (size - 2.0f) / 16.0f;
         return juce::MouseCursor (image, juce::roundToInt (1.0f + hotX * scale), juce::roundToInt (1.0f + hotY * scale));
@@ -351,9 +351,9 @@ public:
                     continue;
 
                 g.setColour (colour.withAlpha (0.14f));
-                g.fillRoundedRectangle (r, 3.0f);
+                g.fillRoundedRectangle (r, theme::studio::small);
                 g.setColour (colour.withAlpha (0.38f));
-                g.drawRoundedRectangle (r, 3.0f, 1.0f);
+                g.drawRoundedRectangle (r, theme::studio::small, 1.0f);
             }
         }
     }
@@ -403,11 +403,24 @@ public:
 
     juce::String justAddedSid;   // the note the pencil's last click drew (a double-click on a ghost takes it back)
 
+    juce::Image noteShade;
+
     void paintNotes (juce::Graphics& g, te::AudioTrack& channel, double length)
     {
         const auto colour = EditorState::channelColour (getChannels (channel.edit).indexOf (&channel));
         const auto clip = g.getClipBounds().toFloat();
         const auto font = theme::mono (9.0f, true);
+
+        // All notes share a row height. Stretch a single strip across each body.
+        const int pixels = juce::jmax (1, juce::roundToInt ((rowHeight - 2) / theme::pixel (g)));
+        if (noteShade.getHeight() != pixels)
+        {
+            noteShade = juce::Image (juce::Image::ARGB, 1, pixels, true);
+            juce::Graphics shade (noteShade);
+            shade.setGradientFill (juce::ColourGradient (theme::colours::text.withAlpha (0.10f), 0, 0,
+                                                         theme::colours::lcd.withAlpha (0.08f), 0, (float) pixels, false));
+            shade.fillRect (noteShade.getBounds());
+        }
 
         for (auto& n : getNotes (state.getPattern(), getChannelID (channel)))
         {
@@ -418,16 +431,24 @@ public:
 
             const bool sel = isSelected (n);
             const auto body = r.reduced (0.5f, 1.0f);
-            g.setColour (sel ? colour.brighter (0.45f) : colour);
-            g.fillRoundedRectangle (body, 3.0f);
-            g.setColour (sel ? juce::Colours::white : colour.darker (0.7f));
-            g.drawRoundedRectangle (body, 3.0f, sel ? 1.5f : 1.0f);
+            const float velocity = (float) (int) n.getProperty (ids::v, 100) / 127.0f;
+            g.setColour (sel ? colour.interpolatedWith (theme::colours::text, 0.4f) : colour);
+            g.fillRoundedRectangle (body, theme::studio::small);
+            g.drawImage (noteShade, body.reduced (1, 0), juce::RectanglePlacement::stretchToFit);
+            theme::topLight (g, body, theme::studio::small, theme::Elevation::floating);
+            g.setColour (theme::colours::lcd.withAlpha (0.42f));
+            g.fillRect (body.withTrimmedTop (body.getHeight() - 2).withWidth (body.getWidth() * velocity));
+            if (sel)
+            {
+                g.setColour (theme::colours::accent);
+                g.drawRoundedRectangle (body, theme::studio::small, theme::studio::iconStroke);
+            }
 
             // The note's name when it fits (C5 = MIDI 60, as on the keyboard).
             if (body.getWidth() >= 26.0f)
             {
                 const int p = n[ids::p];
-                g.setColour (juce::Colour (0xff120f19).withAlpha (0.75f));
+                g.setColour (theme::colours::lcd);
                 g.setFont (font);
                 g.drawText (juce::String (noteNames[p % 12]) + juce::String (p / 12), body.reduced (4.0f, 0.0f),
                             juce::Justification::centredLeft, false);
@@ -1374,14 +1395,26 @@ public:
 
             // Light lilac-white and deep purple-black; the key you are hearing in the accent.
             g.setColour (pitch == grid.previewPitch ? theme::colours::accent
-                                                    : black ? juce::Colour (0xff120f19) : juce::Colour (0xffe6e0f4));
-            g.fillRect (0.0f, y, (float) keyboardWidth - 2.0f, (float) rowHeight - 1.0f);
+                                                    : black ? theme::colours::well : theme::colours::text);
+            const auto key = juce::Rectangle<float> (0, y, (float) keyboardWidth - 2, (float) rowHeight - 1);
+            g.fillRect (key);
+            if (black)
+            {
+                g.setColour (theme::colours::buttonHover);
+                g.fillRoundedRectangle (key.reduced (2, 1).withTrimmedBottom (2), theme::studio::small);
+                theme::topLight (g, key, theme::studio::small, theme::Elevation::raised);
+            }
+            else
+            {
+                g.setColour (pitch % 12 == 0 ? theme::colours::accent : theme::colours::muted);
+                g.fillRect (key.withWidth (pitch % 12 == 0 ? 4.0f : 1.0f));
+            }
 
             if (state.scaleSnap && scales::contains (state.scaleKey, state.scaleType, pitch))
             {
                 // A dot on the keys of the scale (lilac on the key note).
                 const bool keyNote = scales::isKeyNote (state.scaleKey, pitch);
-                g.setColour (keyNote ? theme::colours::accent : (black ? juce::Colour (0xffb9b0cc) : juce::Colour (0xff6f6585)));
+                g.setColour (keyNote ? theme::colours::accent : (black ? theme::colours::muted : theme::colours::gridBar));
                 g.fillEllipse (juce::Rectangle<float> (keyNote ? 6.0f : 4.0f, keyNote ? 6.0f : 4.0f)
                                  .withCentre ({ 9.0f, y + rowHeight * 0.5f - 0.5f }));
             }
@@ -1612,7 +1645,7 @@ public:
         // The name (click to switch), on the left under the keyboard.
         auto label = getLocalBounds().removeFromLeft (keyboardWidth).reduced (4, 6);
         g.setColour (theme::colours::wellAlt);
-        g.fillRoundedRectangle (label.toFloat(), 4.0f);
+        g.fillRoundedRectangle (label.toFloat(), theme::studio::medium);
         g.setColour (theme::colours::text);
         g.setFont (theme::ui (10.0f, theme::Weight::bold));
         g.drawText (shortNameOf (state.laneProperty), label.withTrimmedBottom (label.getHeight() / 2), juce::Justification::centredBottom, false);
@@ -1673,7 +1706,7 @@ public:
             auto tag = juce::Rectangle<float> (juce::jlimit ((float) keyboardWidth, (float) getWidth() - w, shownAt.x + 10.0f),
                                                juce::jlimit (2.0f, (float) getHeight() - 18.0f, shownAt.y - 8.0f), w, 16.0f);
             g.setColour (juce::Colours::black.withAlpha (0.7f));
-            g.fillRoundedRectangle (tag, 4.0f);
+            g.fillRoundedRectangle (tag, theme::studio::medium);
             g.setColour (theme::colours::text);
             g.setFont (font);
             g.drawText (shownValue, tag, juce::Justification::centred, false);
@@ -1814,13 +1847,13 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (0.0f, 3.0f);
         g.setColour (isMouseOver() ? theme::colours::raised : theme::colours::well);
-        g.fillRoundedRectangle (r, 6.0f);
+        g.fillRoundedRectangle (r, theme::studio::large);
         g.setColour (theme::colours::line);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+        g.drawRoundedRectangle (r.reduced (0.5f), theme::studio::large, 1.0f);
 
         auto inner = r.reduced (10.0f, 0.0f);
         g.setColour (colour);
-        g.fillRoundedRectangle (inner.removeFromLeft (10.0f).withSizeKeepingCentre (10.0f, 10.0f), 3.0f);
+        g.fillRoundedRectangle (inner.removeFromLeft (10.0f).withSizeKeepingCentre (10.0f, 10.0f), theme::studio::small);
         inner.removeFromLeft (8.0f);
         theme::drawIcon (g, theme::Icon::chevronDown, inner.removeFromRight (12.0f).withSizeKeepingCentre (12.0f, 12.0f), theme::colours::muted);
         inner.removeFromRight (6.0f);
