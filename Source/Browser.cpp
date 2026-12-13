@@ -98,10 +98,15 @@ public:
         auto r = juce::Rectangle<int> (0, 0, w, h).reduced (6, 2);
 
         g.setColour (viewed ? theme::colours::accentSoft : rowColour);
-        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.fillRoundedRectangle (r.toFloat(), theme::studio::medium);
+        if (viewed)
+        {
+            g.setColour (theme::colours::accent);
+            g.drawRoundedRectangle (r.toFloat().reduced (0.75f), theme::studio::medium, theme::studio::iconStroke);
+        }
         r.removeFromLeft (8);
         g.setColour (colour);
-        g.fillRoundedRectangle (r.removeFromLeft (10).toFloat().withSizeKeepingCentre (10.0f, 10.0f), 3.0f);
+        g.fillRoundedRectangle (r.removeFromLeft (10).toFloat().withSizeKeepingCentre (10.0f, 10.0f), theme::studio::small);
         r.removeFromLeft (6);
         r.removeFromRight (6);
 
@@ -122,7 +127,7 @@ public:
             r.removeFromRight (4);
 
         g.setColour (theme::colours::muted);
-        g.setFont (theme::ui (10.5f));
+        g.setFont (theme::mono (10.5f));
         g.drawText (juce::String (getPatternChannels (*edit, p).size()) + " ch", r.removeFromRight (34),
                     juce::Justification::centredRight);
 
@@ -341,7 +346,7 @@ public:
         auto r = juce::Rectangle<int> (0, 0, w, h).reduced (6, 2);
 
         g.setColour (selected ? theme::colours::accentSoft : rowColour);
-        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.fillRoundedRectangle (r.toFloat(), theme::studio::large);
         r.removeFromLeft (8);
         theme::drawIcon (g, theme::Icon::wave, r.removeFromLeft (14).toFloat().withSizeKeepingCentre (14.0f, 14.0f), colour);
         r.removeFromLeft (6);
@@ -378,7 +383,7 @@ public:
         }
 
         g.setColour (theme::colours::muted);
-        g.setFont (theme::ui (10.5f));
+        g.setFont (theme::mono (10.5f));
         g.drawText (info, r.reduced (2, 0), juce::Justification::topLeft, true);
     }
 
@@ -593,7 +598,7 @@ private:
             {
                 auto row = r.removeFromTop (rowHeight).reduced (0, 2);
                 g.setColour (rowColour);
-                g.fillRoundedRectangle (row.toFloat(), 6.0f);
+                g.fillRoundedRectangle (row.toFloat(), theme::studio::large);
                 row.reduce (6, 0);
 
                 // A coloured initial, like the session badge.
@@ -645,7 +650,7 @@ private:
                 if (! tags.isEmpty())
                     what += (what.isEmpty() ? juce::String() : juce::String::fromUTF8 (" \xc2\xb7 ")) + tags.joinIntoString (", ");
 
-                g.setFont (theme::ui (10.5f));
+                g.setFont (theme::mono (10.5f));
                 g.drawText (what, row, juce::Justification::topLeft, true);
             }
         }
