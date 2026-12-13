@@ -3,7 +3,7 @@
 
 using namespace song;
 
-static const juce::Colour rowColour = theme::colours::well;
+static const juce::Colour& rowColour = theme::colours::well;
 
 static juce::Colour patternColourOf (const juce::ValueTree& pattern)
 {

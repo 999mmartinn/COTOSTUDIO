@@ -72,14 +72,19 @@ void LcdDisplay::paint (juce::Graphics& g)
         return;
 
     // Share the glass across counters, independent of the changing digits.
-    const auto key = juce::String ("NocturnoLCD/") + juce::String (w) + "/" + juce::String (h) + "/" + juce::String (scale, 3);
+    const auto key = juce::String ("CotoLCD/") + juce::String ((int) theme::currentSkin()) + "/" + juce::String (w) + "/" + juce::String (h) + "/" + juce::String (scale, 3);
     auto glass = juce::ImageCache::getFromHashCode (key.hashCode64());
-    if (! glass.isValid())
+    if (theme::currentSkin() == theme::Skin::nocturno)
+    {
+        g.setColour (lcd);
+        g.fillRoundedRectangle (r, theme::studio::large);
+    }
+    else if (! glass.isValid())
     {
         glass = juce::Image (juce::Image::ARGB, w, h, true);
         juce::Graphics face (glass);
         face.addTransform (juce::AffineTransform::scale (scale));
-        face.setGradientFill (juce::ColourGradient (lcd, 0, 0, lcd.overlaidWith (theme::studio::glowAqua), 0, r.getBottom() * 1.7f, false));
+        face.setGradientFill (juce::ColourGradient (lcd, 0, 0, lcd.overlaidWith (theme::studio::glowAqua()), 0, r.getBottom() * 1.7f, false));
         face.fillRoundedRectangle (r, theme::studio::large);
         juce::ColourGradient reflection (lcdText.withAlpha (0.0f), 0, 0, lcdText.withAlpha (0.0f),
                                          r.getWidth() * 0.7f, r.getHeight(), false);
@@ -87,11 +92,12 @@ void LcdDisplay::paint (juce::Graphics& g)
         reflection.addColour (0.31, lcdText.withAlpha (0.008f));
         face.setGradientFill (reflection);
         face.fillRoundedRectangle (r, theme::studio::large);
-        face.setColour (theme::studio::strong);
+        face.setColour (theme::studio::strong());
         face.drawRoundedRectangle (r, theme::studio::large, 1.0f / scale);
         juce::ImageCache::addImageToCache (glass, key.hashCode64());
     }
-    g.drawImage (glass, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+    if (glass.isValid())
+        g.drawImage (glass, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 
     juce::String time;
     const auto pos = positionText (time);
@@ -222,7 +228,7 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
     if (dot == green)
     {
         const float pulse = theme::animationsOn() ? (float) std::sin (juce::Time::getMillisecondCounterHiRes() * 0.004) : 0;
-        g.setColour (theme::studio::glowGreen.withMultipliedAlpha (1.0f + 0.5f * pulse));
+        g.setColour (theme::studio::glowGreen().withMultipliedAlpha (1.0f + 0.5f * pulse));
         g.fillEllipse (led.expanded (2.0f + pulse));
     }
     g.setColour (dot);

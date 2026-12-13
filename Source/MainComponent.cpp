@@ -14,7 +14,7 @@
 #include "FlpImportDialog.h"
 #include "PluginWindow.h"
 
-static const juce::Colour background = theme::colours::bg, accent = theme::colours::accent;
+static const juce::Colour& background = theme::colours::bg, &accent = theme::colours::accent;
 
 //==============================================================================
 //==============================================================================
@@ -3771,6 +3771,18 @@ void MainComponent::showSettingsMenu()
     language.addItem (11, juce::String::fromUTF8 ("Espa\xc3\xb1ol"), true, current == "es");
     m.addSubMenu (TRANS ("Language"), language);
 
+    juce::PopupMenu themes;
+    juce::String activeName;
+    int themeId = 100;
+    for (auto choice : theme::choices)
+    {
+        const bool selected = choice.skin == theme::currentSkin();
+        if (selected)
+            activeName = juce::String::fromUTF8 (choice.name);
+        themes.addItem (themeId++, juce::String::fromUTF8 (choice.name), true, selected);
+    }
+    m.addSubMenu (TRANS ("Theme") + "  /  " + activeName, themes);
+
     juce::PopupMenu data;
     data.addItem (20, TRANS ("Open") + " " + appdata::getRoot().getFullPathName());
     if (appdata::canChooseRoot())
@@ -3802,7 +3814,17 @@ void MainComponent::showSettingsMenu()
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (settingsButton), [this, current] (int r)
     {
-        if (r == 1)        showAudioSettings();
+        if (r >= 100 && r < 100 + (int) std::size (theme::choices))
+        {
+            auto choice = theme::choices[r - 100];
+            if (choice.skin != theme::currentSkin())
+            {
+                settings()->setValue ("theme", choice.id);
+                settings()->saveIfNeeded();
+                theme::applySkin (choice.id);
+            }
+        }
+        else if (r == 1)   showAudioSettings();
         else if (r == 2)   showPluginScanner();
         else if (r == 3)   showLog();
         else if (r == 4)   showAbout();
@@ -3938,7 +3960,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (theme::studio::surface2);
     g.fillRect (bar);
     theme::topLight (g, bar, 0, theme::Elevation::raised);
-    g.setColour (theme::studio::strong);
+    g.setColour (theme::studio::strong());
     g.fillRect (bar.withTrimmedTop (bar.getHeight() - theme::pixel (g)));
 
     // Separators between groups in the top bar

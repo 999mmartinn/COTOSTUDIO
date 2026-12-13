@@ -1340,7 +1340,7 @@ public:
         // The selection stays above the muted-track tint.
         for (const auto& outline : selectionOutlines)
         {
-            g.setColour (theme::studio::glowLilac);
+            g.setColour (theme::studio::glowLilac());
             g.fillRoundedRectangle (outline, theme::studio::medium);
             g.setColour (theme::colours::accent);
             g.drawRoundedRectangle (outline, theme::studio::medium, theme::studio::iconStroke);
@@ -1395,7 +1395,7 @@ public:
             {
                 // Stay inside the existing seven-pixel damage strip.
                 const float pulse = (float) std::cos (juce::MathConstants<double>::twoPi * playBeat);
-                g.setColour (theme::studio::glowLilac.withMultipliedAlpha (0.75f + 0.25f * pulse));
+                g.setColour (theme::studio::glowLilac().withMultipliedAlpha (0.75f + 0.25f * pulse));
                 g.fillRect (x - 3.0f, 0.0f, 6.0f, (float) getHeight());
             }
             g.setColour (theme::colours::text);

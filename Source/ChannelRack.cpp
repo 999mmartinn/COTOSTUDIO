@@ -7,7 +7,7 @@
 #include "Look.h"
 #include "Mixer.h"
 
-static const juce::Colour stepOff = theme::colours::stepOff, stepOffAlt = theme::colours::stepOffAlt;
+static const juce::Colour& stepOff = theme::colours::stepOff, &stepOffAlt = theme::colours::stepOffAlt;
 
 
 //==============================================================================

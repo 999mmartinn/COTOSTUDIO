@@ -415,6 +415,7 @@ private:
         juce::PropertiesFile::Options opts;
         opts.applicationName = appdata::appName;
         juce::PropertiesFile prefs (appdata::settingsFolder().getChildFile ("COTOSTUDIO.settings"), opts);
+        theme::applySkin (prefs.getValue ("theme"));
         auto code = prefs.getValue ("language", "en");
 
         for (auto& a : args)

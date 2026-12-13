@@ -2,7 +2,7 @@
 
 using namespace song;
 
-static const juce::Colour autoColour = theme::colours::teal;
+static const juce::Colour& autoColour = theme::colours::teal;
 
 AutomationEditor::AutomationEditor (EditorState& s) : state (s)
 {

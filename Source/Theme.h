@@ -11,53 +11,104 @@
 namespace theme
 {
     //==============================================================================
+    enum class Skin { nocturno, studio };
+    struct Choice { Skin skin; const char* id; const char* name; };
+    inline constexpr Choice choices[] {
+        { Skin::nocturno, "nocturno", "Nocturno" },
+        { Skin::studio, "studio", "Nocturno Studio" }
+    };
+    Skin currentSkin();
+    void applySkin (const juce::String& id);
+
+    struct Palette
+    {
+        juce::Colour bg          { 0xff0b0a11 };   // window
+        juce::Colour panel       { 0xff1a1725 };   // panels
+        juce::Colour well        { 0xff100e17 };   // fields (sunk into the panel)
+        juce::Colour wellAlt     { 0xff14121c };   // inside panels (dock, grids)
+        juce::Colour button      { 0xff2a2539 };   // buttons: a soft fill with a thin lighter edge
+        juce::Colour buttonHover { 0xff373049 };
+        juce::Colour raised      { 0xff2b2640 };   // hover
+        juce::Colour line        { 0xff332e45 };   // borders
+        juce::Colour menu        { 0xff211d2e };   // pop-up menus, tooltips
+        juce::Colour text        { 0xfff6f3ff };
+        juce::Colour muted       { 0xffb0a8cc };
+        juce::Colour dim         { 0xffaaa1c5 };
+        juce::Colour accent      { 0xffa98bff };   // light lilac
+        juce::Colour accentSoft  { 0xff352b5c };   // selection background
+        juce::Colour accentText  { 0xff17131f };   // text on the accent
+        juce::Colour lcd         { 0xff07060b };
+        juce::Colour lcdText     { 0xff86ecd6 };
+        juce::Colour lcdMuted    { 0xff9490ae };
+        juce::Colour lane1       { 0xff1b1826 };
+        juce::Colour lane2       { 0xff14121c };
+        juce::Colour grid        { 0xff272336 };
+        juce::Colour gridBar     { 0xff4a4268 };
+        juce::Colour stepOff     { 0xff2a2639 };
+        juce::Colour stepOffAlt  { 0xff3d3556 };
+        juce::Colour red         { 0xffff5c7a };
+        juce::Colour redSoft     { 0xff3d2232 };
+        juce::Colour green       { 0xff34c987 };
+        juce::Colour teal        { 0xff38c9b6 };
+        juce::Colour amber       { 0xffe8b530 };
+        juce::Colour sky         { 0xff3fa2db };
+        juce::Colour pink        { 0xffe0559a };
+        juce::Colour orange      { 0xfff08a3c };
+        juce::Colour mint        { 0xff38b37c };
+        juce::Colour violet      { 0xff9b7bf0 };
+        juce::Colour lilac       { 0xffc9b6ff };
+    };
+
+    const Palette& palette();
     namespace colours
     {
-        inline const juce::Colour bg          { 0xff0b0a11 };   // window
-        inline const juce::Colour panel       { 0xff1a1725 };   // panels
-        inline const juce::Colour well        { 0xff100e17 };   // fields (sunk into the panel)
-        inline const juce::Colour wellAlt     { 0xff14121c };   // inside panels (dock, grids)
-        inline const juce::Colour button      { 0xff2a2539 };   // buttons: a soft fill with a thin lighter edge
-        inline const juce::Colour buttonHover { 0xff373049 };
-        inline const juce::Colour raised      { 0xff2b2640 };   // hover
-        inline const juce::Colour line        { 0xff332e45 };   // borders
-        inline const juce::Colour menu        { 0xff211d2e };   // pop-up menus, tooltips
-        inline const juce::Colour text        { 0xfff6f3ff };
-        inline const juce::Colour muted       { 0xffb0a8cc };
-        inline const juce::Colour dim         { 0xffaaa1c5 };
-        inline const juce::Colour accent      { 0xffa98bff };   // light lilac
-        inline const juce::Colour accentSoft  { 0xff352b5c };   // selection background
-        inline const juce::Colour accentText  { 0xff17131f };   // text on the accent
-        inline const juce::Colour lcd         { 0xff07060b };
-        inline const juce::Colour lcdText     { 0xff86ecd6 };
-        inline const juce::Colour lcdMuted    { 0xff9490ae };
-        inline const juce::Colour lane1       { 0xff1b1826 };
-        inline const juce::Colour lane2       { 0xff14121c };
-        inline const juce::Colour grid        { 0xff272336 };
-        inline const juce::Colour gridBar     { 0xff4a4268 };
-        inline const juce::Colour stepOff     { 0xff2a2639 };
-        inline const juce::Colour stepOffAlt  { 0xff3d3556 };
-        inline const juce::Colour red         { 0xffff5c7a };
-        inline const juce::Colour redSoft     { 0xff3d2232 };
-        inline const juce::Colour green       { 0xff34c987 };
-        inline const juce::Colour teal        { 0xff38c9b6 };
-        inline const juce::Colour amber       { 0xffe8b530 };
-        inline const juce::Colour sky         { 0xff3fa2db };
-        inline const juce::Colour pink        { 0xffe0559a };
-        inline const juce::Colour orange      { 0xfff08a3c };
-        inline const juce::Colour mint        { 0xff38b37c };
-        inline const juce::Colour violet      { 0xff9b7bf0 };
-        inline const juce::Colour lilac       { 0xffc9b6ff };
+        inline const auto& bg = palette().bg;
+        inline const auto& panel = palette().panel;
+        inline const auto& well = palette().well;
+        inline const auto& wellAlt = palette().wellAlt;
+        inline const auto& button = palette().button;
+        inline const auto& buttonHover = palette().buttonHover;
+        inline const auto& raised = palette().raised;
+        inline const auto& line = palette().line;
+        inline const auto& menu = palette().menu;
+        inline const auto& text = palette().text;
+        inline const auto& muted = palette().muted;
+        inline const auto& dim = palette().dim;
+        inline const auto& accent = palette().accent;
+        inline const auto& accentSoft = palette().accentSoft;
+        inline const auto& accentText = palette().accentText;
+        inline const auto& lcd = palette().lcd;
+        inline const auto& lcdText = palette().lcdText;
+        inline const auto& lcdMuted = palette().lcdMuted;
+        inline const auto& lane1 = palette().lane1;
+        inline const auto& lane2 = palette().lane2;
+        inline const auto& grid = palette().grid;
+        inline const auto& gridBar = palette().gridBar;
+        inline const auto& stepOff = palette().stepOff;
+        inline const auto& stepOffAlt = palette().stepOffAlt;
+        inline const auto& red = palette().red;
+        inline const auto& redSoft = palette().redSoft;
+        inline const auto& green = palette().green;
+        inline const auto& teal = palette().teal;
+        inline const auto& amber = palette().amber;
+        inline const auto& sky = palette().sky;
+        inline const auto& pink = palette().pink;
+        inline const auto& orange = palette().orange;
+        inline const auto& mint = palette().mint;
+        inline const auto& violet = palette().violet;
+        inline const auto& lilac = palette().lilac;
     }
 
     namespace studio
     {
         using namespace colours;
-        inline const auto surface0 = bg, surface1 = wellAlt, surface2 = panel, surface3 = button;
-        inline const auto subtle = line.interpolatedWith (panel, 0.45f), stroke = line,
-                          strong = line.interpolatedWith (muted, 0.32f);
-        inline const auto glowLilac = accent.withAlpha (0.22f), glowAqua = lcdText.withAlpha (0.14f),
-                          glowRed = red.withAlpha (0.24f), glowGreen = green.withAlpha (0.20f);
+        inline const auto& surface2 = panel;
+        inline const auto& stroke = line;
+        inline auto strong()    { return line.interpolatedWith (muted, 0.32f); }
+        inline auto glowLilac() { return accent.withAlpha (0.22f); }
+        inline auto glowAqua()  { return lcdText.withAlpha (0.14f); }
+        inline auto glowRed()   { return red.withAlpha (0.24f); }
+        inline auto glowGreen() { return green.withAlpha (0.20f); }
         inline juce::Colour hover (juce::Colour c)    { return c.interpolatedWith (text, 0.09f); }
         inline juce::Colour pressed (juce::Colour c)  { return c.interpolatedWith (bg, 0.19f); }
         inline juce::Colour disabled (juce::Colour c) { return c.interpolatedWith (panel, 0.55f); }
@@ -132,6 +183,7 @@ namespace theme
     {
     public:
         Look();
+        void refreshColours();
 
         juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
 

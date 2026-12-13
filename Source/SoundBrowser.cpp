@@ -58,8 +58,8 @@ private:
 }
 
 
-static const juce::Colour selectColour = theme::colours::accent, folderColour = theme::colours::amber,
-                          audioColour = theme::colours::teal, midiColour = theme::colours::pink;
+static const juce::Colour& selectColour = theme::colours::accent, &folderColour = theme::colours::amber,
+                          &audioColour = theme::colours::teal, &midiColour = theme::colours::pink;
 
 //==============================================================================
 // Little drawn icons (no image files needed).

@@ -304,6 +304,7 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Settings" = "Ajustes"
 "Find my plugins (VST3, VST2)..." = "Buscar mis plugins (VST3, VST2)..."
 "Language" = "Idioma"
+"Theme" = "Tema"
 "Show every message" = "Ver todos los mensajes"
 "Animations (short fades in menus and buttons)" = "Animaciones (fundidos cortos en menús y botones)"
 "Playlist follows the playhead" = "La playlist sigue al cabezal"

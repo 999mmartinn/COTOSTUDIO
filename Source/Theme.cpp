@@ -7,6 +7,17 @@ namespace theme
 
 using namespace colours;
 
+static Skin activeSkin = Skin::studio;
+Skin currentSkin() { return activeSkin; }
+
+static Palette& livePalette()
+{
+    static Palette coloursInUse;
+    return coloursInUse;
+}
+
+const Palette& palette() { return livePalette(); }
+
 juce::Colour channelColour (int index)
 {
     static const juce::Colour list[] = { orange, sky, amber, pink, mint, violet, teal, lilac };
@@ -131,7 +142,7 @@ float pixel (juce::Graphics& g)
 
 void topLight (juce::Graphics& g, juce::Rectangle<float> r, float radius, Elevation level)
 {
-    if (level == Elevation::flat || r.getWidth() <= 2 * radius)
+    if (currentSkin() != Skin::studio || level == Elevation::flat || r.getWidth() <= 2 * radius)
         return;
 
     const float px = pixel (g);
@@ -183,7 +194,7 @@ static void material (juce::Graphics& g, juce::Rectangle<float> r, int kind, flo
 void surface (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float radius, Elevation level)
 {
     const bool floating = level == Elevation::floating;
-    if (level != Elevation::flat)
+    if (currentSkin() == Skin::studio && level != Elevation::flat)
     {
         const int blur = floating ? 6 : 2;
         material (g, r.expanded (2.0f * blur), floating ? 2 : 1, radius,
@@ -198,7 +209,7 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, fl
     g.setColour (fill);
     g.fillRoundedRectangle (r, radius);
     const float px = pixel (g);
-    g.setColour (floating ? studio::strong : studio::stroke);
+    g.setColour (floating ? studio::strong() : studio::stroke);
     g.drawRoundedRectangle (r.reduced (px * 0.5f), radius, px);
     topLight (g, r, radius, level);
 }
@@ -540,6 +551,26 @@ Look::Look()
     monoRegular = f.monoRegular;
     monoBold = f.monoBold;
 
+    refreshColours();
+}
+
+void applySkin (const juce::String& id)
+{
+    activeSkin = Skin::studio;
+    for (auto choice : choices)
+        if (id == choice.id)
+            activeSkin = choice.skin;
+
+    livePalette() = Palette {};
+    look().refreshColours();
+    auto& desktop = juce::Desktop::getInstance();
+    for (int i = desktop.getNumComponents(); --i >= 0;)
+        if (auto* window = desktop.getComponent (i))
+            window->sendLookAndFeelChange();
+}
+
+void Look::refreshColours()
+{
     setColourScheme ({ bg, panel, well, line, text, accent, accentText, panel, text });
 
     setColour (juce::ResizableWindow::backgroundColourId, bg);
@@ -715,7 +746,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
 
     g.setColour (fill);
     g.fillPath (shape);
-    if (style != "flat")
+    if (currentSkin() == Skin::studio && style != "flat")
     {
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (shape);
@@ -729,7 +760,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
         });
         if (on)
         {
-            g.setColour (style == "record" ? studio::glowRed : studio::glowLilac);
+            g.setColour (style == "record" ? studio::glowRed() : studio::glowLilac());
             g.strokePath (shape, juce::PathStrokeType (5.0f));
         }
         if (! down)
@@ -1075,9 +1106,14 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     if (capRadius >= 5.0f)
     {
         const auto cap = juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (c);
-        material (g, cap, 5, 0, [] (juce::Graphics& layer, juce::Rectangle<float> bounds)
+        if (currentSkin() != Skin::studio)
         {
-            layer.setGradientFill (juce::ColourGradient (studio::strong, bounds.getWidth() * 0.42f, bounds.getHeight() * 0.22f,
+            g.setColour (button);
+            g.fillEllipse (cap);
+        }
+        else material (g, cap, 5, 0, [] (juce::Graphics& layer, juce::Rectangle<float> bounds)
+        {
+            layer.setGradientFill (juce::ColourGradient (studio::strong(), bounds.getWidth() * 0.42f, bounds.getHeight() * 0.22f,
                                                          well, bounds.getCentreX(), bounds.getBottom(), true));
             layer.fillEllipse (bounds);
         });
@@ -1108,7 +1144,7 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     {
         // A mixer fader: a thin groove and a wide cap.
         const float cx = (float) x + (float) w * 0.5f;
-        g.setColour (studio::strong);
+        g.setColour (studio::strong());
         g.fillRoundedRectangle (cx - 3, (float) y, 6, (float) h, studio::small);
         g.setColour (lcd);
         g.fillRoundedRectangle (cx - 2.0f, (float) y, 4.0f, (float) h, theme::studio::small);
@@ -1249,7 +1285,7 @@ void Look::drawStretchableLayoutResizerBar (juce::Graphics& g, int w, int h, boo
 {
     const float weight = dragging || over ? 3.0f : pixel (g);
     const auto area = juce::Rectangle<float> ((float) w, (float) h);
-    g.setColour (dragging ? accent : over ? lilac : studio::strong);
+    g.setColour (dragging ? accent : over ? lilac : studio::strong());
     g.fillRoundedRectangle (area.withSizeKeepingCentre (vertical ? weight : w * 0.5f,
                                                        vertical ? h * 0.5f : weight), weight * 0.5f);
 }
@@ -1281,7 +1317,7 @@ void Look::drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const
         g.reduceClipRegion (path);
         surface (g, path.getBounds(), panel, studio::large, Elevation::floating);
     }
-    g.setColour (studio::strong);
+    g.setColour (studio::strong());
     g.strokePath (path, juce::PathStrokeType (pixel (g)));
 }
 
