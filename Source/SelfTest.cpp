@@ -9097,6 +9097,26 @@ private:
             [this] { peer1.join ("127.0.0.1", port); },
             [this] { return allJoined() && hashesEqual() && song::getClips (P1()).size() == song::getClips (H()).size(); } });
 
+        steps.push_back ({ "2.7 reconnect: a preset-only edit cannot be lost to a matching network hash",
+            [this] { peer1.interruptLinkForTest(); },
+            [this, changed = false, previous = juce::File()] () mutable
+            {
+                if (! changed && peer1.isReconnecting())
+                {
+                    previous = peer1.lastDraft();
+                    auto plugins = te::getAllPlugins (P1(), true);
+                    if (plugins.isEmpty()) return false;
+                    plugins.getFirst()->state.setProperty ("state", "test-change-while-offline", nullptr);
+                    changed = true;
+                }
+                return changed && ! peer1.isReconnecting() && peer1.getMode() == collab::Session::Mode::offline
+                    && previous != peer1.lastDraft() && peer1.lastDraft().existsAsFile();
+            }, 20000 });
+
+        steps.push_back ({ "2.7 reconnect: explicit return after preserving preset",
+            [this] { peer1.join ("127.0.0.1", port); },
+            [this] { return allJoined() && hashesEqual(); } });
+
         steps.push_back ({ "2.7 reconnect: cancellation stays offline past first retry",
             [this] { peer1.interruptLinkForTest(); },
             [this, cancelled = false, at = juce::uint32()] () mutable

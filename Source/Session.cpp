@@ -981,6 +981,7 @@ void Session::leave()
     handshakeDeadline = attempts = 0;
     deferredSnapshot = {};
     sessionID.clear();
+    disconnectedPresets.clear();
     previousListener.clear();
     if (server != nullptr)
         server->stop();
@@ -1037,6 +1038,17 @@ void Session::handleConnectionMade (PeerConnection& c)
     }
 }
 
+// This comparison is strictly local. The wire hash deliberately ignores VST
+// chunks, which can differ between hosts even for the same instrument.
+static std::map<juce::String, juce::String> presetsIn (te::Edit& edit)
+{
+    std::map<juce::String, juce::String> chunks;
+    for (auto* p : te::getAllPlugins (edit, true))
+        if (p->state.hasProperty ("state"))
+            chunks[p->itemID.toString()] = p->state["state"].toString();
+    return chunks;
+}
+
 void Session::handleConnectionLost (PeerConnection& c)
 {
     assets.cancelDownloadsFrom (c.tag);
@@ -1048,12 +1060,14 @@ void Session::handleConnectionLost (PeerConnection& c)
         {
             retrying = true;
             previousListener = following ? shareOwner : juce::String();
+            disconnectedSequence = editSync->getPluginChangeSequence();
+            disconnectedPresets = presetsIn (*edit);
             localChanges = localSeq != acknowledged || pendingOps.getNumChildren() != 0
                            || isRecording() || recorder->isBusy();
             attempts = 0;
         }
-        else if (! retrying)
-            log (TRANS ("Handshake failed. Both participants need COTOSTUDIO 2.7."));
+        else if (! retrying && mode == Mode::connecting)
+            log (TRANS ("Handshake failed. Check the connection and that both participants use COTOSTUDIO 2.7."));
         retryAt = tick + 4;
         pendingOps.removeAllChildren (nullptr);
         deferredSnapshot = {};
@@ -2721,6 +2735,21 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
             return;
         if (editSync != nullptr)
             editSync->flushNow();
+        if (retrying && edit && editSync && ! isRecording() && ! recorder->isBusy())
+        {
+            // Capture before the destructive step, even if the VST never
+            // reported a parameter movement. SaveProject captures again if needed.
+            if (disconnectedPresets != presetsIn (*edit)) localChanges = true;
+            for (auto* p : te::getAllPlugins (*edit, true))
+                if (dynamic_cast<te::ExternalPlugin*> (p) != nullptr)
+                {
+                    editSync->createSnapshot();
+                    break;
+                }
+            if (editSync->hasPluginChangesSince (disconnectedSequence)
+                || disconnectedPresets != presetsIn (*edit))
+                localChanges = true;
+        }
         const auto incoming = msg["sessionID"].toString();
         if ((int) msg[ids::protocol] != protocolVersion || incoming.isEmpty()
             || isRecording() || recorder->isBusy() || localChanges
@@ -2729,6 +2758,7 @@ void Session::loadSnapshot (const juce::ValueTree& msg)
             keepDraft();
             return;
         }
+        disconnectedPresets.clear();
         sessionID = incoming;
         localSeq = acknowledged = 0;
         resumePlayback = retrying;

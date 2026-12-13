@@ -446,6 +446,8 @@ private:
     int endpointPort = 0, retryAt = 0, attempts = 0, handshakeDeadline = 0;
     bool retrying = false, draftNeeded = false, localChanges = false, resumePlayback = false;
     int acknowledged = 0;
+    uint64_t disconnectedSequence = 0;
+    std::map<juce::String, juce::String> disconnectedPresets;
     juce::String previousListener;
     bool savingDraft = false;
     juce::File recentDraft;
