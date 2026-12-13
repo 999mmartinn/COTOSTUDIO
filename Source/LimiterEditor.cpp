@@ -135,7 +135,7 @@ void LimiterEditor::paint (juce::Graphics& g)
     // --- Display ---
     auto d = display.toFloat();
     g.setColour (lcd);
-    g.fillRoundedRectangle (d, 6.0f);
+    g.fillRoundedRectangle (d, theme::studio::large);
 
     g.setFont (theme::mono (9.5f));
 
@@ -216,8 +216,8 @@ void LimiterEditor::paint (juce::Graphics& g)
 
     // Read-out (on a dark backing so the levels never hide it)
     g.setColour (lcd.withAlpha (0.85f));
-    g.fillRoundedRectangle (display.reduced (6).removeFromTop (20).removeFromLeft (230).toFloat(), 4.0f);
-    g.fillRoundedRectangle (display.reduced (6).removeFromBottom (18).removeFromLeft (200).toFloat(), 4.0f);
+    g.fillRoundedRectangle (display.reduced (6).removeFromTop (20).removeFromLeft (230).toFloat(), theme::studio::medium);
+    g.fillRoundedRectangle (display.reduced (6).removeFromBottom (18).removeFromLeft (200).toFloat(), theme::studio::medium);
     g.setFont (theme::mono (11.5f, true));
     g.setColour (text);
     const auto readout = "GR " + juce::String (shownGr, 1) + " dB    OUT "
