@@ -569,9 +569,9 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
         g.setColour (colour);
         g.fillEllipse (dot);
 
-        if (glow > 0.0f)
+        if (glow > 0.0f || b.hasKeyboardFocus (true))
         {
-            g.setColour (text.withAlpha (0.55f * glow));
+            g.setColour (text.withAlpha (b.hasKeyboardFocus (true) ? 1.0f : 0.55f * glow));
             g.drawEllipse (dot.expanded (2.0f), 1.0f);
         }
 
@@ -583,7 +583,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
 
     if (style == "flat")
     {
-        if (! on && glow <= 0.0f)
+        if (! on && glow <= 0.0f && ! b.hasKeyboardFocus (true))
             return;
 
         fill = on ? accentSoft : raised.withAlpha (0.0f);
@@ -618,9 +618,9 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     fill = fill.interpolatedWith (hot, glow);
 
     if (! b.isEnabled())
-        fill = fill.withMultipliedAlpha (0.5f);
+        fill = studio::disabled (fill);
     else if (down)
-        fill = fill.darker (0.12f);
+        fill = studio::pressed (fill);
 
     if (border.isTransparent() && style != "flat")
         border = fill.brighter (0.25f).withMultipliedAlpha (0.75f);
@@ -632,13 +632,30 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     shape.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), corner, corner,
                                ! (left || top), ! (right || top), ! (left || bottom), ! (right || bottom));
 
-    // The bigger buttons get a slight top-to-bottom shade (the small ones, many in the mixer, stay plain).
-    if (style != "flat" && r.getHeight() >= 24.0f)
-        g.setGradientFill (juce::ColourGradient (fill.brighter (0.1f), 0.0f, r.getY(), fill.darker (0.12f), 0.0f, r.getBottom(), false));
-    else
-        g.setColour (fill);
-
+    g.setColour (fill);
     g.fillPath (shape);
+    if (style != "flat")
+    {
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (shape);
+        material (g, r, down ? 4 : 3, 0, [down] (juce::Graphics& layer, juce::Rectangle<float> bounds)
+        {
+            auto light = colours::text.withAlpha (0.075f);
+            auto shade = colours::bg.withAlpha (0.14f);
+            layer.setGradientFill (juce::ColourGradient (down ? shade : light, 0, 0,
+                                                         down ? light : shade, 0, bounds.getHeight(), false));
+            layer.fillRect (bounds);
+        });
+        if (on)
+        {
+            g.setColour (style == "record" ? studio::glowRed : studio::glowLilac);
+            g.strokePath (shape, juce::PathStrokeType (5.0f));
+        }
+        if (! down)
+            topLight (g, r, corner, Elevation::floating);
+    }
+    if (b.hasKeyboardFocus (true))
+        border = colours::text;
 
     if (! border.isTransparent())
     {
@@ -664,8 +681,8 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
 
     if (style == "accent" || (style == "toggle" && on))
         textColour = accentText;
-    else if (style == "play")
-        textColour = juce::Colours::white;
+    else if (style == "play" || (style == "record" && on))
+        textColour = accentText;
 
     if (! b.isEnabled())
         textColour = textColour.withMultipliedAlpha (0.45f);
@@ -673,7 +690,7 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     auto r = b.getLocalBounds().toFloat().reduced ((bool) b.getProperties()["small"] ? 3.0f : 6.0f, 2.0f);
     const auto text = (bool) b.getProperties()["iconOnly"] ? juce::String() : b.getButtonText();
     const auto font = getTextButtonFont (b, b.getHeight());
-    const float iconSize = juce::jmin (15.0f, r.getHeight() - 2.0f);
+    const float iconSize = juce::jmin (text.isEmpty() && r.getWidth() >= 20 ? 20.0f : 16.0f, r.getHeight() - 2.0f);
 
     if (icon != Icon::none)
     {
@@ -716,14 +733,18 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     g.drawFittedText (text, r.toNearestInt(), juce::Justification::centred, 2, 0.8f);
 }
 
-void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
+void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool down)
 {
     auto r = b.getLocalBounds().toFloat();
     auto box = r.removeFromLeft (r.getHeight()).reduced (4.0f);
-    g.setColour (b.getToggleState() ? accent : (over ? raised : well));
-    g.fillRoundedRectangle (box, 4.0f);
-    g.setColour (b.getToggleState() ? accent : line);
-    g.drawRoundedRectangle (box, 4.0f, 1.0f);
+    auto tint = b.getToggleState() ? accent : over ? raised : well;
+    surface (g, box, ! b.isEnabled() ? studio::disabled (tint) : down ? studio::pressed (tint) : tint,
+             studio::medium, Elevation::raised);
+    if (b.hasKeyboardFocus (true))
+    {
+        g.setColour (text);
+        g.drawRoundedRectangle (box.expanded (1), studio::medium, pixel (g));
+    }
 
     if (b.getToggleState())
         drawIcon (g, Icon::check, box.reduced (2.0f), accentText, 2.0f);
@@ -1087,7 +1108,7 @@ void Look::drawTabButton (juce::TabBarButton& b, juce::Graphics& g, bool over, b
         g.setColour (accentSoft);
         g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), 6.0f);
     }
-    else if (glow > 0.0f)
+    else if (glow > 0.0f || b.hasKeyboardFocus (true))
     {
         g.setColour (raised.withMultipliedAlpha (0.8f * glow));
         g.fillRoundedRectangle (r.reduced (1.0f, 4.0f), 6.0f);
