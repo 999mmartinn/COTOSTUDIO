@@ -3784,7 +3784,6 @@ void MainComponent::showAbout()
     {
         About()
         {
-            image = theme::logoFull();
             setSize (420, 350);
         }
 
@@ -3794,15 +3793,27 @@ void MainComponent::showAbout()
             g.fillAll (panel);
             auto r = getLocalBounds().reduced (20);
 
-            if (image.isValid())
-                g.drawImage (image, r.removeFromTop (150).toFloat(), juce::RectanglePlacement::centred);
-
-            r.removeFromTop (12);
+            const auto centre = r.removeFromTop (132).getCentre().toFloat();
+            // The open ring and waveform form a C around a stereo pulse.
+            juce::Path ring;
+            ring.addCentredArc (centre.x, centre.y, 43, 43, 0, 2.15f, 7.28f, true);
+            g.setColour (theme::colours::accent);
+            g.strokePath (ring, juce::PathStrokeType (7, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (lcdText);
+            float x = centre.x - 19;
+            for (float height : { 10.f, 24.f, 44.f, 18.f, 30.f, 14.f, 6.f })
+            {
+                g.fillRoundedRectangle (x, centre.y - height / 2, 4, height, theme::studio::small);
+                x += 8;
+            }
             g.setColour (text);
-            g.setFont (theme::ui (18.0f, theme::Weight::bold));
-            g.drawText ("COTOSTUDIO " + juce::JUCEApplication::getInstance()->getApplicationVersion(),
-                        r.removeFromTop (26), juce::Justification::centred, false);
-
+            g.setFont (theme::ui (24, theme::Weight::bold).withExtraKerningFactor (0.10f));
+            g.drawText ("COTOSTUDIO", r.removeFromTop (30), juce::Justification::centred);
+            g.setColour (theme::colours::accent);
+            g.setFont (theme::mono (13));
+            g.drawText (juce::JUCEApplication::getInstance()->getApplicationVersion(),
+                        r.removeFromTop (24), juce::Justification::centred);
+            r.removeFromTop (12);
             g.setColour (muted);
             g.setFont (theme::ui (12.5f));
             g.drawFittedText (TRANS ("Make music together, in sync, over Tailscale.") + "\n"
@@ -3813,7 +3824,6 @@ void MainComponent::showAbout()
                               r, juce::Justification::centredTop, 8);
         }
 
-        juce::Image image;
     };
 
     juce::DialogWindow::LaunchOptions o;
