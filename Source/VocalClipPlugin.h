@@ -61,6 +61,23 @@ struct Processor
         for (int base = 0; base < numSamples; base += block)
         {
             const int count = std::min (block, numSamples - base);
+
+            // For dense edits only, reject words outside this block once.
+            // Use the exact source-time arithmetic below at both endpoints.
+            Edits::Word active[Edits::maxWords];
+            auto* words = edits.words.data();
+            size_t numWords = edits.words.size();
+            if (numWords > 8 && numWords <= Edits::maxWords && count > 1)
+            {
+                const double first = offset + ((at - start) + base / rate) * speed;
+                const double last = offset + ((at - start) + (base + count - 1) / rate) * speed;
+                numWords = 0;
+                for (const auto& w : edits.words)
+                    if (w.to > first && w.from <= last)
+                        active[numWords++] = w;
+                words = active;
+            }
+
             for (int i = 0; i < count; ++i)
             {
                 const double t = (at - start) + (base + i) / rate;
@@ -76,12 +93,15 @@ struct Processor
                 }
 
                 float level[5] {};
-                for (auto w : edits.words)
+                for (size_t j = 0; j < numWords; ++j)
+                {
+                    const auto& w = words[j];
                     if (source >= w.from && source < w.to)
                     {
                         const double edge = std::min (source - w.from, w.to - source) / speed;
                         level[w.fx] = std::max (level[w.fx], (float) std::min (1.0, edge / 0.004));
                     }
+                }
                 for (int ch = 0; ch < channels; ++ch)
                 {
                     auto& sample = buffer.getWritePointer (ch, startSample + base)[i];
