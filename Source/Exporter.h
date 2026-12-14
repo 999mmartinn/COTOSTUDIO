@@ -68,7 +68,7 @@ private:
     std::unique_ptr<te::RenderQueue> queue;
     juce::ThreadPool encoderPool { 1 };
 
-    struct Planned { juce::File renderFile, finalFile; };
+    struct Planned { juce::File renderFile, finalFile, staged; };
     std::vector<Planned> planned;
     Options options;
     Result result;
@@ -80,7 +80,7 @@ private:
     juce::String status;
 
     void rendersFinished();
-    void encodeMp3s();
+    void prepareAndPublish (bool mp3);
     void finish();
     void cleanUp();
     void timerCallback() override;

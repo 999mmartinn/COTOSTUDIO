@@ -51,7 +51,12 @@ juce::String encodeWavFile (const juce::File& wav, const juce::File& mp3File, in
         }
 
         const int n = (int) juce::jmin ((juce::int64) block, reader->lengthInSamples - pos);
-        reader->read (&buffer, 0, n, pos, true, channels > 1);
+        if (! reader->read (&buffer, 0, n, pos, true, channels > 1))
+        {
+            ok = false;
+            error = "Cannot read rendered samples";
+            break;
+        }
 
         for (int i = 0; i < n; ++i)
             for (int c = 0; c < channels; ++c)

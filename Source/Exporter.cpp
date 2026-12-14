@@ -1,4 +1,5 @@
 #include "Exporter.h"
+#include "AppData.h"
 #include "PatternCompiler.h"
 #include "MixerRouter.h"
 #include "Mp3Encoder.h"
@@ -51,7 +52,7 @@ static juce::String safeFileName (const juce::String& s)
 //==============================================================================
 juce::String Exporter::start (const juce::ValueTree& songState, const Options& opts, std::function<void (const Result&)> done)
 {
-    if (running)
+    if (running || queue)
         return "An export is already running";
 
     const bool mp3 = opts.format == Format::mp3_320 || opts.format == Format::mp3_192;
@@ -143,9 +144,16 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
 
     auto addJob = [this, mp3] (te::RenderSpecification spec, const juce::File& finalFile, bool isStem) -> bool
     {
-        auto renderFile = mp3 ? finalFile.getSiblingFile (finalFile.getFileNameWithoutExtension() + ".rendering.wav")
-                              : finalFile.getSiblingFile (finalFile.getFileNameWithoutExtension() + ".rendering"
-                                                          + finalFile.getFileExtension());
+        if (finalFile.isDirectory() || finalFile.getParentDirectory().createDirectory().failed())
+            return false;
+
+        // Private siblings keep publication on the same filesystem.
+        const auto token = ".coto-" + juce::Uuid().toString();
+        const auto renderFile = finalFile.getSiblingFile (token + (mp3 ? juce::String (".wav") : finalFile.getFileExtension()));
+        const auto staged = mp3 ? finalFile.getSiblingFile (token + ".mp3") : renderFile;
+        if (renderFile.exists() || staged.exists())
+            return false;
+
         spec.destination = renderFile;
 
         if (te::validateRenderSpecification (*copy, spec).failed())
@@ -161,16 +169,16 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
 
         job->name = finalFile.getFileName();
         queue->addJob (std::move (*job));
-        planned.push_back ({ renderFile, finalFile });
+        planned.push_back ({ renderFile, finalFile, staged });
         return true;
     };
 
     queue = std::make_unique<te::RenderQueue>();
     auto destination = opts.destination.withFileExtension (extensionFor (opts.format));
-    destination.getParentDirectory().createDirectory();
 
     if (! addJob (base, destination, false))
     {
+        queue.reset();
         cleanUp();
         return "Couldn't set up the export (is the song silent?)";
     }
@@ -178,7 +186,12 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
     if (opts.stems)
     {
         auto folder = destination.getSiblingFile (destination.getFileNameWithoutExtension() + " - stems");
-        folder.createDirectory();
+        auto failStem = [this]() -> juce::String
+        {
+            queue.reset();
+            cleanUp();
+            return "Couldn't set up all the stems";
+        };
 
         auto stem = base;
         stem.useMasterPlugins = false;     // each insert as it sounds before the master
@@ -194,18 +207,18 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
         if (! direct.isEmpty())
         {
             stem.tracks = direct;
-            addJob (stem, folder.getChildFile ("00 Direct to master" + extensionFor (opts.format)), true);
+            if (! addJob (stem, folder.getChildFile ("00 Direct to master" + extensionFor (opts.format)), true))
+                return failStem();
         }
 
         for (auto* insert : song::getInserts (*copy))
         {
             stem.tracks = { insert->itemID };
             const auto name = juce::String (song::getInsertNumber (*copy, *insert)).paddedLeft ('0', 2) + " " + insert->getName();
-            addJob (stem, folder.getChildFile (safeFileName (name) + extensionFor (opts.format)), true);
+            if (! addJob (stem, folder.getChildFile (safeFileName (name) + extensionFor (opts.format)), true))
+                return failStem();
         }
     }
-
-    const int numJobs = (int) planned.size();
 
     queue->onJobStarted = [this] (te::RenderQueue::Job& job)
     {
@@ -218,7 +231,6 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
     status = "Rendering...";
     queue->start();
     startTimerHz (10);
-    juce::ignoreUnused (numJobs);
     return {};
 }
 
@@ -265,8 +277,8 @@ void Exporter::rendersFinished()
 
         if (job->getState() == te::RenderQueue::Job::State::cancelled)
             result.cancelled = true;
-        else if (job->getState() == te::RenderQueue::Job::State::failed && result.error.isEmpty() && i == 0)
-            result.error = "The export failed: " + job->getError();
+        else if (job->getState() != te::RenderQueue::Job::State::completed && result.error.isEmpty())
+            result.error = "The export failed: " + job->getName() + " " + job->getError();
     }
 
     if (result.cancelled || result.error.isNotEmpty())
@@ -277,77 +289,97 @@ void Exporter::rendersFinished()
 
     const bool mp3 = options.format == Format::mp3_320 || options.format == Format::mp3_192;
 
-    if (mp3)
-    {
-        encodeMp3s();
-        return;
-    }
-
-    for (auto& p : planned)
-    {
-        if (! p.renderFile.existsAsFile())
-            continue;
-
-        p.finalFile.deleteFile();
-
-        if (p.renderFile.moveFileTo (p.finalFile))
-            result.files.add (p.finalFile);
-    }
-
-    finish();
+    prepareAndPublish (mp3);
 }
 
-void Exporter::encodeMp3s()
+void Exporter::prepareAndPublish (bool mp3)
 {
-    status = "Encoding MP3...";
+    status = mp3 ? "Encoding MP3..." : "Saving...";
     const int kbps = options.format == Format::mp3_320 ? 320 : 192;
-    auto jobs = planned;
-
-    encoderPool.addJob ([this, weak = juce::WeakReference<Exporter> (this), jobs, kbps]
+    encoderPool.addJob ([this, weak = juce::WeakReference<Exporter> (this), jobs = planned, mp3, kbps]
     {
         juce::String error;
         juce::Array<juce::File> done;
+        std::vector<juce::File> backups (jobs.size());
 
-        for (auto& p : jobs)
+        // Finish the entire batch before touching any existing export.
+        for (size_t i = 0; i < jobs.size() && ! cancelEncoding; ++i)
         {
-            if (cancelEncoding)
-                break;
-
-            if (! p.renderFile.existsAsFile())
-                continue;
-
-            auto e = mp3::encodeWavFile (p.renderFile, p.finalFile, kbps, cancelEncoding);
-            p.renderFile.deleteFile();
-
-            if (e.isNotEmpty())
+            const auto& p = jobs[i];
+            if (mp3 && p.renderFile.getSize() > 0)
             {
-                if (error.isEmpty())
-                    error = e;
-
-                p.finalFile.deleteFile();
+                error = mp3::encodeWavFile (p.renderFile, p.staged, kbps, cancelEncoding);
+                if (error.isNotEmpty())
+                    break;
+                ++encodedSoFar;
             }
-            else
+
+            if (p.staged.getSize() <= 0 || p.finalFile.isDirectory())
             {
+                error = "Cannot export " + p.finalFile.getFileName();
+                break;
+            }
+
+            if (jobs.size() > 1 && p.finalFile.existsAsFile())
+            {
+                backups[i] = p.finalFile.getSiblingFile (".coto-" + juce::Uuid().toString() + ".bak");
+                if (! appdata::linkOrCopy (p.finalFile, backups[i]))
+                {
+                    error = "Cannot back up " + p.finalFile.getFileName();
+                    break;
+                }
+            }
+        }
+
+        if (error.isEmpty())
+            for (const auto& p : jobs)
+            {
+                if (cancelEncoding)
+                    break;
+                if (! appdata::publishFile (p.staged, p.finalFile))
+                {
+                    error = "Cannot publish " + p.finalFile.getFileName();
+                    break;
+                }
                 done.add (p.finalFile);
             }
 
-            ++encodedSoFar;
+        // A completed batch wins over a cancellation arriving after the last rename.
+        bool cancelled = cancelEncoding && done.size() != (int) jobs.size();
+        if (cancelled || error.isNotEmpty())
+        {
+            for (int i = done.size(); --i >= 0;)
+            {
+                auto& backup = backups[(size_t) i];
+                if (backup == juce::File())
+                {
+                    if (! done[i].deleteFile())
+                    {
+                        cancelled = false; // surface recovery errors even on cancellation
+                        error << " Cannot remove " << done[i].getFullPathName();
+                    }
+                }
+                else if (! appdata::publishFile (backup, done[i]))
+                {
+                    cancelled = false;
+                    error << " Recover the original from " << backup.getFullPathName();
+                    backup = juce::File(); // leave the recovery copy on disk
+                }
+            }
+            done.clear();
         }
+        for (const auto& backup : backups)
+            if (backup != juce::File())
+                backup.deleteFile();
 
-        juce::MessageManager::callAsync ([weak, error, done]
+        juce::MessageManager::callAsync ([weak, error, cancelled, done]
         {
             if (weak == nullptr)
                 return;
-
-            auto& self = *weak;
-
-            if (self.cancelEncoding)
-                self.result.cancelled = true;
-            else if (error.isNotEmpty())
-                self.result.error = error;
-
-            self.result.files = done;
-            self.finish();
+            weak->result.cancelled = cancelled;
+            weak->result.error = error;
+            weak->result.files = done;
+            weak->finish();
         });
     });
 }
@@ -357,13 +389,6 @@ void Exporter::finish()
     stopTimer();
     running = false;
     progress = 1.0;
-
-    if (! result.ok())
-        for (auto& f : result.files)
-            f.deleteFile();   // a cancelled or failed export leaves nothing half-done behind
-
-    if (! result.ok())
-        result.files.clear();
 
     // The render queue and the copy go once we're out of its callback.
     juce::MessageManager::callAsync ([weak = juce::WeakReference<Exporter> (this), r = result, cb = onFinished]
@@ -382,7 +407,12 @@ void Exporter::finish()
 void Exporter::cleanUp()
 {
     for (auto& p : planned)
+    {
         p.renderFile.deleteFile();
+        if (p.staged != p.renderFile)
+            p.staged.deleteFile();
+    }
+    planned.clear();
 
     router.reset();
     compiler.reset();

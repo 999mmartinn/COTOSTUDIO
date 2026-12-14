@@ -609,7 +609,14 @@ private:
         o.format = format;
         o.stems = stems;
         o.destination = dest;
-        dest.getParentDirectory().deleteRecursively();
+        auto folder = dest.getParentDirectory();
+        folder.deleteRecursively();
+        if (stems)
+        {
+            folder.createDirectory();
+            folder.getChildFile ("mix.rendering.wav").replaceWithText ("unrelated");
+            dest.replaceWithText ("previous");
+        }
 
         auto error = exporter->start (host.getSync()->createSnapshot(), o, [this] (const Exporter::Result& r)
         {
@@ -4851,6 +4858,7 @@ private:
                 return length >= songSeconds - 0.01 && length < songSeconds + 10.5 && peak > 0.05f
                     && numStems == 1 + song::getInserts (H()).size() && drumsPeak > 0.01f
                     && exportResult.files.size() == numStems + 1
+                    && mix.getSiblingFile ("mix.rendering.wav").loadFileAsString() == "unrelated"
                     && hashesEqual() && peer1.getResyncCount() + peer2.getResyncCount() == resyncsBefore;
             },
             60000 });
