@@ -1450,4 +1450,4 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "With effects (Wet)" = "Con efectos (Wet)"
 "With effects and sends (Wet)" = "Con efectos y envíos (Wet)"
 "Without effects (Dry)" = "Sin efectos (Dry)"
-"[Verse]\nWrite here…" = "[Verso]\nEscribe aquí…"
+"Write here…" = "Escribe aquí…"
