@@ -23,6 +23,7 @@ bool MainComponent::captureThemes (const juce::File& folder)
     clip.setProperty ("wordFx", "0,0.42,1;0.5,0.97,2;1,1.48,3;1.55,1.98,4", nullptr);
     auto note = PrivateLyrics::location (edit, {});
     if (! PrivateLyrics::saveCopy (note, "[Verso]\nPrueba de voz\n\n[Estribillo]\nLa segunda toma")) return false;
+    refresh (true);
     toggleLyrics();
     if (! lyrics || ! lyrics->isVisible()) return false;
     auto save = [&] (const juce::String& name, const juce::Image& img)

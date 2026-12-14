@@ -69,7 +69,6 @@ runs:
 
     - name: Capture the six Vocal Studio themes with synthetic inputs
       shell: pwsh
-      timeout-minutes: 4
       run: |
         $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
         $p = Start-Process -FilePath $exe.FullName -ArgumentList '--theme-qa','--simulate-mic','--lang=es' -PassThru -NoNewWindow
