@@ -747,16 +747,17 @@ public:
         m.addSubMenu (TRANS ("Create track from preset"), tracks, available && ! full.isEmpty());
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (name),
-                         [self = juce::Component::SafePointer<Strip> (this)] (int r)
+                         [self = juce::Component::SafePointer<Strip> (this), presetFiles, full] (int r)
         {
             if (self == nullptr)
                 return;     // the strip was rebuilt while the menu was open
 
-            self->menuChosen (r);
+            self->menuChosen (r, presetFiles, full);
         });
     }
 
-    void menuChosen (int r)
+    // Indices refer to the files shown when this asynchronous menu opened.
+    void menuChosen (int r, const juce::Array<juce::File>& presetFiles, const juce::Array<juce::File>& tracks)
     {
         {
             auto* edit = mixer.state.getEdit();
@@ -791,12 +792,11 @@ public:
             }
             else if (r >= 50000 && ! mixer.state.session.isRecording() && ! mixer.state.session.isProjectInSafeMode())
             {
-                auto files = chains::files (true);
-                if (juce::isPositiveAndBelow (r - 50000, files.size()))
+                if (juce::isPositiveAndBelow (r - 50000, tracks.size()) && tracks[r - 50000].existsAsFile())
                 {
                     auto& st = mixer.state;
                     st.beginAction();
-                    st.session.logMessage (chains::createTrack (*edit, files[r - 50000]));
+                    st.session.logMessage (chains::createTrack (*edit, tracks[r - 50000]));
                     edit->getUndoManager().beginNewTransaction();
                 }
             }
@@ -825,9 +825,7 @@ public:
             }
             else if (r >= 1000)
             {
-                const auto presetFiles = chains::files();
-
-                if (juce::isPositiveAndBelow (r - 1000, presetFiles.size()))
+                if (r < 50000 && juce::isPositiveAndBelow (r - 1000, presetFiles.size()) && presetFiles[r - 1000].existsAsFile())
                 {
                     mixer.state.beginAction();
                     const int added = chains::load (*edit, *track, presetFiles[r - 1000]);
