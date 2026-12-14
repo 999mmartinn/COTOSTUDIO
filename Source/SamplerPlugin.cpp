@@ -1,4 +1,5 @@
 #include "SamplerPlugin.h"
+#include "SongModel.h"
 
 const char* SamplerPlugin::xmlTypeName = "cotosampler";
 const juce::Identifier SamplerPlugin::assetID ("asset"), SamplerPlugin::cutID ("cutItself"), SamplerPlugin::noteLengthID ("noteLength");
@@ -105,11 +106,24 @@ void SamplerPlugin::loadSample (const juce::String& hash, const juce::File& file
     const bool present = hash.isNotEmpty() && file.existsAsFile();
 
     if (hash == loadedHash && present == loadedFromFile)
+    {
+        if (! present)
+            failedSize = -1;
         return;
+    }
 
     std::unique_ptr<Sample> fresh;
+    const auto size = present ? file.getSize() : -1;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (present && hash == loadedHash && size == failedSize && now - failedAt < 2000
+        && file.getLastModificationTime() == failedModification)
+        return;
 
-    if (present)
+    // JUCE can decode a truncated FLAC as a good sample padded with zeros.
+    // Check the byte count recorded on import, only when loading a new sound.
+    const auto expected = present ? (juce::int64) song::getModel (edit).getChildWithName (song::ids::ASSETS)
+                                     .getChildWithProperty (song::ids::sid, hash)[song::ids::bytes] : 0;
+    if (present && (expected <= 0 || expected == size))
     {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -124,7 +138,8 @@ void SamplerPlugin::loadSample (const juce::String& hash, const juce::File& file
                 fresh = std::make_unique<Sample>();
                 fresh->rate = reader->sampleRate;
                 fresh->audio.setSize (channels, length);
-                reader->read (&fresh->audio, 0, length, 0, true, channels > 1);
+                if (! reader->read (&fresh->audio, 0, length, 0, true, channels > 1))
+                    fresh.reset();
             }
         }
     }
@@ -155,6 +170,13 @@ void SamplerPlugin::loadSample (const juce::String& hash, const juce::File& file
         }
     }
 
+    failedSize = -1;
+    if (present && ! fresh)
+    {
+        failedSize = size;
+        failedModification = file.getLastModificationTime();
+        failedAt = now;
+    }
     loadedHash = hash;
     loadedFromFile = fresh != nullptr;
     sampleSeconds = fresh != nullptr ? fresh->audio.getNumSamples() / fresh->rate : 0.0;

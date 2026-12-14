@@ -575,7 +575,7 @@ void PatternCompiler::compileSamplers()
         if (auto* sampler = dynamic_cast<SamplerPlugin*> (song::getInstrument (*track)))
         {
             const auto hash = sampler->getAsset();
-            sampler->loadSample (hash, assets.has (hash) ? assets.getFile (hash) : juce::File());
+            sampler->loadSample (hash, assets.getFile (hash));
         }
 }
 

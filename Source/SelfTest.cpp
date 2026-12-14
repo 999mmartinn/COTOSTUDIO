@@ -5211,6 +5211,26 @@ private:
                 if (s == nullptr)
                     return false;
 
+                AssetStore samples (dir.getChildFile ("samples"));
+                auto sample = samples.importAudioFile (dir.getChildFile ("ramp.wav"));
+                if (! sample.ok())
+                    return false;
+                song::addAsset (*edit, sample, "sample");
+                const auto broken = dir.getChildFile ("broken.flac");
+                if (! samples.getFile (sample.hash).copyFileTo (broken))
+                    return false;
+                {
+                    juce::FileOutputStream stream (broken);
+                    if (! stream.setPosition (broken.getSize() / 2) || stream.truncate().failed())
+                        return false;
+                }
+                s->loadSample (sample.hash, broken);
+                if (s->getLoadedHash().isNotEmpty())
+                    return false;
+                s->loadSample (sample.hash, samples.getFile (sample.hash));
+                if (s->getLoadedHash() != sample.hash)
+                    return false;
+
                 s->initialise ({ te::TimePosition(), sr, 512 });
                 s->loadSample ("ramp", dir.getChildFile ("ramp.wav"));
 

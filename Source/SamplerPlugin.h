@@ -153,6 +153,9 @@ private:
     double sampleRate = 44100.0;
     juce::String loadedHash;
     bool loadedFromFile = false;
+    juce::int64 failedSize = -1;
+    juce::Time failedModification;
+    juce::uint32 failedAt = 0;
     std::atomic<double> sampleSeconds { 0.0 };
     std::vector<float> peaks;
 
