@@ -10,6 +10,7 @@
 #include "MoreFx.h"
 #include "ExtraFx.h"
 #include "DelayPlugin.h"
+#include "VocalClipPlugin.h"
 #include "ReverbPlugin.h"
 #include "AppData.h"
 #include "Recorder.h"
@@ -464,6 +465,7 @@ private:
         engine->getPluginManager().createBuiltInType<ParametricEQPlugin>();
         engine->getPluginManager().createBuiltInType<LimiterPlugin>();
         engine->getPluginManager().createBuiltInType<DelayPlugin>();
+        engine->getPluginManager().createBuiltInType<VocalClipPlugin>();
         engine->getPluginManager().createBuiltInType<ReverbPlugin>();
         engine->getPluginManager().createBuiltInType<SidechainPlugin>();
         engine->getPluginManager().createBuiltInType<CompressorFxPlugin>();

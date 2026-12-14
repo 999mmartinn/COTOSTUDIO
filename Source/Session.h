@@ -382,7 +382,8 @@ public:
 
     juce::String peerName = juce::SystemStats::getComputerName();
 
-    static constexpr int protocolVersion = 14;  // 9 (1.2): 200 playlist tracks instead of 16
+    static constexpr int protocolVersion = 15;  // Private lyrics are never part of this protocol.
+     // 9 (1.2): 200 playlist tracks instead of 16
                                                 // 10 (1.12.2): changes carry the song's number; fresh copies merge in place
                                                 // 11 (2.0): everyone's playback is shared; listening along is each person's choice
                                                 // 12 (2.3): five new built-in effects an older version can't load

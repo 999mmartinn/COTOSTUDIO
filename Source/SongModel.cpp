@@ -1,5 +1,6 @@
 #include "Recovery.h"
 #include "SongModel.h"
+#include "VocalEdits.h"
 #include <map>
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
@@ -383,6 +384,12 @@ double getSongLengthBeats (te::Edit& edit)
         else if (const auto it = patternLengths.find (c[ids::pattern].toString()); it != patternLengths.end())
             length = juce::jmax (stepBeats / 4.0, it->second - getPatternOffset (c));
 
+        if (c.hasProperty ("wordFx") && isAudioClip (c) && ! (bool) c["bounceMuted"])
+        {
+            const double seconds = c[ids::duration];
+            const double tail = vocal::Edits (c).tail (c[ids::offset], seconds, getClipSpeed (c));
+            end = std::max (end, secondsToBeats (edit, beatsToSeconds (edit, c[ids::start]) + seconds + tail));
+        }
         end = juce::jmax (end, (double) c[ids::start] + length);
     }
 

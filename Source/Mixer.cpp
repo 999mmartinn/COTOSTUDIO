@@ -18,17 +18,44 @@ namespace chains
 {
     static juce::File folder()      { return appdata::settingsFolder().getChildFile ("Chains"); }
 
-    static juce::Array<juce::File> files()
+    static juce::Array<juce::File> files (bool full = false)
     {
-        auto found = folder().findChildFiles (juce::File::findFiles, false, "*.cotochain");
+        auto found = folder().findChildFiles (juce::File::findFiles, false, full ? "*.cototrack" : "*.cotochain");
         found.sort();
         return found;
     }
 
-    bool save (te::AudioTrack& insert, const juce::String& name)
+    bool save (te::AudioTrack& insert, const juce::String& name, bool full = false)
     {
         juce::ValueTree chain ("CHAIN");
 
+        if (full)
+        {
+            auto& e = insert.edit;
+            chain.setProperty ("trackName", insert.getName(), nullptr);
+            if (auto* volume = getVolumePlugin (insert))
+            {
+                chain.setProperty ("volume", volume->volParam->getCurrentNormalisedValue(), nullptr);
+                chain.setProperty ("pan", volume->panParam->getCurrentNormalisedValue(), nullptr);
+            }
+            if (auto* out = resolveRoute (e, insert))
+                chain.setProperty ("destination", out->getName(), nullptr);
+            for (auto s : getSendsFrom (e, insert.itemID.toString()))
+                if (auto* target = findInsert (e, s[ids::to].toString()))
+                {
+                    juce::ValueTree send ("TRACKSEND");
+                    send.setProperty ("target", target->getName(), nullptr);
+                    send.setProperty ("level", getSendLevel (s), nullptr);
+                    chain.appendChild (send, nullptr);
+                }
+            for (int i = 0; i < numLanes; ++i)
+                if (getLaneTarget (e, i).insertID == insert.itemID.toString())
+                {
+                    chain.setProperty ("laneName", getLaneName (e, i), nullptr);
+                    chain.setProperty ("laneColour", getLaneColour (e, i).toString(), nullptr);
+                    break;
+                }
+        }
         for (auto* p : getInsertEffects (insert))
         {
             auto* external = dynamic_cast<te::ExternalPlugin*> (p);
@@ -49,16 +76,17 @@ namespace chains
             }
             auto copy = p->state.createCopy();
             copy.removeProperty (te::IDs::id, nullptr);
+            copy.removeProperty (te::IDs::frozen, nullptr);
             chain.appendChild (copy, nullptr);
         }
 
         const auto legal = juce::File::createLegalFileName (name).trim();
 
-        if (legal.isEmpty() || chain.getNumChildren() == 0 || ! folder().createDirectory())
+        if (legal.isEmpty() || (! full && chain.getNumChildren() == 0) || ! folder().createDirectory())
             return false;
 
         if (auto xml = chain.createXml())
-            return xml->writeTo (folder().getChildFile (legal + ".cotochain"));
+            return xml->writeTo (folder().getChildFile (legal + (full ? ".cototrack" : ".cotochain")));
 
         return false;
     }
@@ -75,6 +103,7 @@ namespace chains
 
         for (auto child : juce::ValueTree::fromXml (*xml))
         {
+            if (child.hasType ("TRACKSEND")) continue;
             auto copy = child.createCopy();
             copy.removeProperty (te::IDs::id, nullptr);
 
@@ -86,6 +115,55 @@ namespace chains
         }
 
         return added;
+    }
+
+    // Create rather than overwrite. Refer to existing destinations by unique name,
+    // never by a project-specific engine ID. No microphone or arm settings travel.
+    static juce::String createTrack (te::Edit& e, const juce::File& file)
+    {
+        auto xml = juce::parseXML (file);
+        if (! xml || ! xml->hasTagName ("CHAIN")) return TRANS ("Invalid track preset");
+        auto data = juce::ValueTree::fromXml (*xml);
+        int lane = 0;
+        auto clips = getClips (e);
+        for (; lane < numLanes; ++lane)
+            if (getLaneName (e, lane).isEmpty() && getLaneInsertSetting (e, lane).isEmpty()
+                && getLaneColour (e, lane).isTransparent() && ! getLaneGroupOf (e, lane).isValid()
+                && ! isLaneMuted (e, lane)
+                && std::none_of (clips.begin(), clips.end(), [lane] (auto c) { return (int) c[ids::lane] == lane; }))
+                break;
+        if (lane == numLanes) return TRANS ("No empty track available");
+
+        auto targets = getInserts (e);
+        auto* track = addInsert (e, data["trackName"].toString());
+        if (! track) return TRANS ("Cannot create insert");
+        auto id = track->itemID.toString();
+        setLaneInsertSetting (e, lane, id);
+        setLaneName (e, lane, data.getProperty ("laneName", track->getName()).toString());
+        if (data.hasProperty ("laneColour"))
+            setLaneColour (e, lane, juce::Colour::fromString (data["laneColour"].toString()));
+        if (auto* v = getVolumePlugin (*track); v && data.hasProperty ("volume"))
+        {
+            v->volParam->setNormalisedParameter (juce::jlimit (0.0f, 1.0f, (float) data["volume"]), juce::sendNotification);
+            v->panParam->setNormalisedParameter (juce::jlimit (0.0f, 1.0f, (float) data["pan"]), juce::sendNotification);
+        }
+        int expected = 0;
+        juce::StringArray skipped;
+        auto connect = [&] (juce::String name, bool send, double level)
+        {
+            juce::StringArray idsFound;
+            for (auto* t : targets)
+                if (t->getName().equalsIgnoreCase (name)) idsFound.add (t->itemID.toString());
+            if (idsFound.size() != 1 || ! (send ? addSend (e, id, idsFound[0], level).isValid() : setRoute (e, *track, idsFound[0])))
+                skipped.add (name);
+        };
+        if (data.hasProperty ("destination")) connect (data["destination"].toString(), false, 0);
+        for (auto node : data)
+            if (node.hasType ("TRACKSEND")) connect (node["target"].toString(), true, node["level"]);
+            else ++expected;
+        if (load (e, *track, file) != expected) skipped.add (TRANS ("Missing effects"));
+        return TRANS ("Created track") + " " + juce::String (lane + 1)
+               + (skipped.isEmpty() ? juce::String() : " · " + TRANS ("Skipped") + " " + skipped.joinIntoString (", "));
     }
 }
 
@@ -660,6 +738,13 @@ public:
             presets.addItem (-1, TRANS ("(none yet: save an insert's effects first)"), false);
 
         m.addSubMenu (TRANS ("Add a chain preset's effects"), presets);
+        auto available = ! mixer.state.session.isRecording() && ! mixer.state.session.isProjectInSafeMode();
+        m.addItem (4, TRANS ("Save track preset..."), available);
+        juce::PopupMenu tracks;
+        auto full = chains::files (true);
+        for (int i = 0; i < full.size(); ++i)
+            tracks.addItem (50000 + i, full[i].getFileNameWithoutExtension());
+        m.addSubMenu (TRANS ("Create track from preset"), tracks, available && ! full.isEmpty());
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (name),
                          [self = juce::Component::SafePointer<Strip> (this)] (int r)
@@ -704,26 +789,38 @@ public:
                 mixer.state.selectedInsert = {};
                 removeInsert (*edit, *track);
             }
-            else if (r == 3)
+            else if (r >= 50000 && ! mixer.state.session.isRecording() && ! mixer.state.session.isProjectInSafeMode())
             {
-                auto* w = new juce::AlertWindow (TRANS ("Save chain preset"), TRANS ("A name for these effects and their settings (kept on this PC):"),
+                auto files = chains::files (true);
+                if (juce::isPositiveAndBelow (r - 50000, files.size()))
+                {
+                    auto& st = mixer.state;
+                    st.beginAction();
+                    st.session.logMessage (chains::createTrack (*edit, files[r - 50000]));
+                    edit->getUndoManager().beginNewTransaction();
+                }
+            }
+            else if (r == 3 || r == 4)
+            {
+                auto* w = new juce::AlertWindow (r == 4 ? TRANS ("Save track preset...") : TRANS ("Save chain preset"),
+                                                 r == 4 ? TRANS ("Name for this track, mix, effects and sends") : TRANS ("A name for these effects and their settings (kept on this PC):"),
                                                  juce::MessageBoxIconType::NoIcon, filedialogs::owner (this));
                 w->addTextEditor ("name", track->getName());
                 w->addButton (TRANS ("OK"), 1, juce::KeyPress (juce::KeyPress::returnKey));
                 w->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
                 const auto id = insertID;
                 auto& st = mixer.state;
-                w->enterModalState (true, juce::ModalCallbackFunction::create ([&st, id, w] (int res)
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([&st, id, w, full = r == 4, root = edit->state] (int res)
                 {
-                    if (res != 1 || st.getEdit() == nullptr)
+                    if (res != 1 || st.getEdit() == nullptr || root != st.getEdit()->state)
                         return;
 
                     const auto presetName = w->getTextEditorContents ("name").trim().substring (0, 60);
 
                     if (auto* t2 = findInsert (*st.getEdit(), id))
-                        st.session.logMessage (chains::save (*t2, presetName)
-                                                 ? TRANS ("Chain preset saved: {NAME}").replace ("{NAME}", presetName)
-                                                 : TRANS ("The chain preset could not be saved"));
+                        st.session.logMessage (chains::save (*t2, presetName, full)
+                                                 ? TRANS ("Preset saved: {NAME}").replace ("{NAME}", presetName)
+                                                 : TRANS ("The preset could not be saved"));
                 }), true);
             }
             else if (r >= 1000)

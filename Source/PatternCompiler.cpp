@@ -1,5 +1,6 @@
 #include "PatternCompiler.h"
 #include "SamplerPlugin.h"
+#include "VocalClipPlugin.h"
 
 PatternCompiler::PatternCompiler (te::Edit& e, AssetStore& a) : edit (e), assets (a)
 {
@@ -194,6 +195,8 @@ void PatternCompiler::compileNow()
 
     compileAutomation();
     compileSamplers();
+    if (! edit.getTransport().isRecording())
+        frozen.update (edit, assets, songMode);
 
     auto pattern = song::findPattern (edit, getPattern());
 
@@ -220,7 +223,7 @@ void PatternCompiler::compileNow()
 
         for (auto& c : song::getClips (edit))
         {
-            if (! audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
+            if ((bool) c["bounceMuted"] || ! audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
                 continue;
 
             const auto found = patternsBySid.find (c[song::ids::pattern].toString());
@@ -373,7 +376,6 @@ void PatternCompiler::compileNow()
     // Never restart the playback graph or replace the fixed range during a take.
     if (transport.isRecording())
         return;
-    frozen.update (edit, assets, songMode);
 
     const auto loopRange = songMode && sectionEnd > sectionStart
         ? edit.tempoSequence.toTime ({ te::BeatPosition::fromBeats (sectionStart), te::BeatPosition::fromBeats (sectionEnd) })
@@ -394,18 +396,21 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
         te::TimeDuration offset;          // in the engine's terms: file seconds / speed
         double fadeIn, fadeOut, gainDb, pitch, speed;
         bool keepPitch;
+        juce::ValueTree source;
+        juce::String recipe;
+        double bpm = 120;
     };
 
     std::vector<Wanted> wanted;
     const auto channelID = song::getChannelID (track);
 
-    if (songMode)
+    if (songMode && ! frozen.audible (channelID) && ! (bool) track.state["printForExport"])
     {
         const auto audible = song::getAudibleLanes (edit);
 
         for (auto& c : song::getClips (edit))
         {
-            if (! song::isAudioClip (c) || c[song::ids::ch].toString() != channelID
+            if ((bool) c["bounceMuted"] || ! song::isAudioClip (c) || c[song::ids::ch].toString() != channelID
                  || ! audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
                 continue;
 
@@ -421,7 +426,15 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
                                                te::TimeDuration::fromSeconds ((double) c[song::ids::duration])),
                                 te::TimeDuration::fromSeconds ((double) c[song::ids::offset] / speed),
                                 song::getClipFadeIn (c), song::getClipFadeOut (c), song::getClipGainDb (c),
-                                song::getClipPitch (c), speed, song::getClipKeepsPitch (c) });
+                                song::getClipPitch (c), speed, song::getClipKeepsPitch (c), c, {} });
+            if (c.hasProperty ("gainPoints") || c.hasProperty ("wordFx"))
+            {
+                auto& w = wanted.back();
+                w.bpm = edit.tempoSequence.getBpmAt (w.time.getStart());
+                w.recipe = c["gainPoints"].toString() + "|" + c["wordFx"].toString();
+                for (auto number : { startSeconds, (double) c[song::ids::offset], (double) c[song::ids::duration], speed, w.fadeOut, w.bpm })
+                    w.recipe << "|" << juce::String (number, 10);
+            }
         }
     }
 
@@ -430,7 +443,7 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
 
     for (auto* c : track.getClips())
         if (auto* wc = dynamic_cast<te::WaveAudioClip*> (c))
-            if ((bool) wc->state[song::ids::generated])
+            if ((bool) wc->state[song::ids::generated] && ! wc->state.hasProperty ("freezeSource"))
                 existing[wc->state["srcSid"].toString()] = wc;
 
     for (auto& w : wanted)
@@ -438,7 +451,19 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
         auto it = existing.find (w.sid);
         te::WaveAudioClip* clip = nullptr;
 
-        if (it != existing.end() && it->second->state["srcHash"].toString() == w.hash)
+        // Undo can recreate a generated clip from its tree, without our local DSP object.
+        // Never reuse an extended clip unless the processor is present and configured.
+        const auto reusable = [&]
+        {
+            if (it == existing.end() || it->second->state["srcHash"].toString() != w.hash
+                || it->second->state["vocalRecipe"].toString() != w.recipe)
+                return false;
+            if (w.recipe.isEmpty()) return true;
+            auto* list = it->second->getPluginList();
+            auto* fx = list->size() == 1 ? dynamic_cast<VocalClipPlugin*> ((*list)[0]) : nullptr;
+            return fx && fx->isEnabled() && fx->processor.duration > 0;
+        };
+        if (reusable())
         {
             clip = it->second;
             existing.erase (it);
@@ -458,6 +483,39 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
             clip->setAutoTempo (false);
             clip->setFadeInType (te::AudioFadeCurve::sCurve);
             clip->setFadeOutType (te::AudioFadeCurve::sCurve);
+        }
+
+        if (w.recipe.isNotEmpty())
+        {
+            if (! clip->state.hasProperty ("vocalRecipe"))
+            {
+                auto plugin = edit.getPluginCache().createNewPlugin (VocalClipPlugin::xmlTypeName, {});
+                if (auto* vocalFx = dynamic_cast<VocalClipPlugin*> (plugin.get()))
+                {
+                    auto& processor = vocalFx->processor;
+                    processor.edits = vocal::Edits (w.source);
+                    processor.start = w.time.getStart().inSeconds();
+                    processor.duration = w.time.getLength().inSeconds();
+                    processor.offset = w.source[song::ids::offset];
+                    processor.speed = w.speed;
+                    processor.bpm = w.bpm;
+                    const double tail = processor.edits.tail (processor.offset, processor.duration, w.speed);
+                    processor.outFade = tail > 0 ? w.fadeOut : 0;
+                    // As with the rest of this generated clip, keep this node local.
+                    clip->state.appendChild (plugin->state, nullptr);
+                    if (clip->getPluginList()->size() == 1 && (*clip->getPluginList())[0] == vocalFx)
+                    {
+                        clip->state.setProperty ("vocalRecipe", w.recipe, nullptr);
+                        clip->state.setProperty ("wordTail", tail, nullptr);
+                    }
+                }
+            }
+
+            if (double tail = clip->state["wordTail"]; tail > 0)
+            {
+                w.time = te::TimeRange (w.time.getStart(), w.time.getLength() + te::TimeDuration::fromSeconds (tail));
+                w.fadeOut = 0.02;
+            }
         }
 
         // Speed and pitch first (they change how long the file lasts on the timeline).
@@ -669,7 +727,7 @@ juce::StringArray PatternCompiler::describeCompiledAudio (te::AudioTrack& track)
 
     for (auto* c : track.getClips())
         if (auto* wc = dynamic_cast<te::WaveAudioClip*> (c))
-            if ((bool) wc->state[song::ids::generated])
+            if ((bool) wc->state[song::ids::generated] && ! wc->state.hasProperty ("freezeSource"))
             {
                 auto text = wc->state["srcHash"].toString().substring (0, 8) + "@" + juce::String (wc->getPosition().getStart().inSeconds(), 3)
                               + "+" + juce::String (wc->getPosition().getLength().inSeconds(), 3)

@@ -318,14 +318,15 @@ SaveResult save (const juce::File& target, const juce::ValueTree& song, const As
     juce::XmlElement info ("COTOSONG");
     // Keep ordinary songs readable on older clients. They cannot safely
     // edit references to alternative passes or published instrument renders.
-    const auto needs27 = [] (const auto& self, const juce::ValueTree& v) -> bool
+    const auto requiredFormat = [] (const auto& self, const juce::ValueTree& v) -> int
     {
-        if (v.hasProperty ("compGroup") || v.hasProperty ("renderHash")) return true;
+        if (v.hasProperty ("bounceMuted") || v.hasProperty ("wordFx") || v.hasProperty ("gainPoints")) return 4;
+        int version = v.hasProperty ("compGroup") || v.hasProperty ("renderHash") ? 3 : 2;
         for (auto child : v)
-            if (self (self, child)) return true;
-        return false;
+            version = std::max (version, self (self, child));
+        return version;
     };
-    info.setAttribute ("format", needs27 (needs27, song) ? formatVersion : 2);
+    info.setAttribute ("format", requiredFormat (requiredFormat, song));
     info.setAttribute ("app", juce::JUCEApplicationBase::getInstance() != nullptr
                                 ? juce::JUCEApplicationBase::getInstance()->getApplicationVersion() : juce::String());
     info.setAttribute ("savedBy", savedBy);
