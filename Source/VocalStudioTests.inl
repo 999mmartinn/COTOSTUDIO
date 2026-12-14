@@ -23,11 +23,17 @@
             auto note = PrivateLyrics::location (e, a);
             const auto draft = juce::String::fromUTF8 ("[Verso]\nSólo aquí 9876_lyric_");
             note.getParentDirectory().createDirectory();
-            bool written = note.replaceWithText (draft);
+            bool written = note.replaceWithText (draft, false, false, "\n");
             PrivateLyrics lyrics;
             bool ok = written && lyrics.open (e, a) && lyrics.open (e, other) && lyrics.open (e, a)
                       && note.loadFileAsString() == draft && note != PrivateLyrics::location (e, other)
                       && ! local.getSync()->createSnapshot().toXmlString().contains ("9876_lyric_");
+            auto saved = folder.getChildFile ("saved.coto");
+            lyrics.setVisible (false);
+            auto copy = PrivateLyrics::location (e, saved);
+            ok = ok && lyrics.open (e, saved, true) && copy.loadFileAsString() == draft
+                 && PrivateLyrics::location (e, {}, "template-1") != PrivateLyrics::location (e, {}, "template-2");
+            copy.deleteFile();
             note.deleteFile();
             checks["private-lyrics"] = ok;
         }, [this] { return checks["private-lyrics"]; } });
@@ -66,7 +72,10 @@
                 }
                 auto& local = *b->session;
                 auto& e = *local.getEdit();
-                auto source = song::getClips (e).getFirst();
+                juce::ValueTree source;
+                for (auto c : song::getClips (e))
+                    if (c[song::ids::sid].toString() == b->sid) source = c;
+                if (! source.isValid()) return false;
                 auto hash = b->result.parts.front().audio.hash;
                 auto level = peakOf (local.getAssetStore().getFile (hash), 0.0, 0.4);
                 if (mode == Bouncer::Mode::dry) b->dry = level;
@@ -77,7 +86,8 @@
                 if (clips.size() != 1) return false;
                 auto copy = clips.getFirst();
                 auto* t = song::findChannel (e, copy[song::ids::ch].toString());
-                bool ok = t && song::getRoute (*t).isEmpty() && (bool) source["bounceMuted"]
+                if (! t) return false;
+                bool ok = song::getRoute (*t).isEmpty() && (bool) source["bounceMuted"]
                           && (int) copy[song::ids::lane] > (int) source[song::ids::lane]
                           && (double) copy[song::ids::start] == (double) source[song::ids::start]
                           && level > 0 && (mode == Bouncer::Mode::dry || level < b->dry * 0.8f);
@@ -88,7 +98,10 @@
                     song::setRoute (e, *t, b->bus);
                     for (auto* channel : song::getChannels (e))
                         if (channel != t) song::setRoute (e, *channel, {});
-                    ok = ok && freeze::blocked (e, *t, true).isEmpty();
+                    if (! ok) std::cout << "    Invalid bounce placement or routing" << std::endl;
+                    auto reason = freeze::blocked (e, *t, true);
+                    if (reason.isNotEmpty()) std::cout << "    " << reason << std::endl;
+                    ok = ok && reason.isEmpty();
                 }
                 else
                 {
@@ -96,6 +109,63 @@
                     ok = undo.undo() && ! (bool) source["bounceMuted"] && ok;
                 }
                 return b->pass = ok;
+            }, 20000 });
+    }
+    for (int through : { -1, 1 })
+    {
+        steps.push_back ({ through < 0 ? "Vocal Studio: new take invalidates vocal freeze"
+                                       : "Vocal Studio: changed insert invalidates partial freeze",
+            [b, through]
+            {
+                b->finished = b->pass = false;
+                auto& local = *b->session;
+                auto& e = *local.getEdit();
+                if (through >= 0)
+                    song::putEffect (e, song::findInsert (e, b->bus),
+                                     e.getPluginCache().createNewPlugin (DelayPlugin::xmlTypeName, {}), -1);
+                auto error = b->renderer->freeze (local.getSync()->createSnapshot(), b->voice,
+                    [w = std::weak_ptr<BounceTrial> (b)] (const Bouncer::Result& r)
+                    {
+                        if (auto t = w.lock()) { t->result = r; t->finished = true; }
+                    }, through);
+                if (error.isNotEmpty()) std::cout << "    " << error << std::endl;
+            },
+            [b, through]
+            {
+                if (! b->finished) return b->pass;
+                b->finished = false;
+                if (! b->result.ok() || b->result.parts.size() != 1)
+                {
+                    std::cout << "    " << b->result.error << std::endl;
+                    return false;
+                }
+                auto& local = *b->session;
+                auto& e = *local.getEdit();
+                auto* t = song::findChannel (e, b->voice);
+                if (! t) return false;
+                auto& compiler = *local.getCompiler();
+                auto& playback = compiler.frozen;
+                auto file = b->result.parts.front().audio;
+                freeze::Render print { file.hash, freeze::revision (e, *t), b->bus, file.lengthSeconds, through };
+                if (! playback.choose (*t, print, local.getAssetStore())) return false;
+                compiler.setSongMode (true);
+                compiler.compileNow();
+                if (! playback.audible (b->voice)) return false;
+                if (through < 0)
+                {
+                    auto extra = song::addRecordedTake (e, file, b->bus, 3.0, 0.0, 0.2);
+                    compiler.compileNow();
+                    if (! extra.isValid() || playback.audible (extra[song::ids::ch].toString())) return false;
+                    song::removeClip (e, extra);
+                }
+                else
+                {
+                    auto fx = e.getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
+                    song::putEffect (e, song::findInsert (e, b->bus), fx, 0);
+                    compiler.compileNow();
+                    if (fx->isFrozen()) return false;
+                }
+                return b->pass = ! playback.audible (b->voice) && playback.forExport().empty();
             }, 20000 });
     }
 }
