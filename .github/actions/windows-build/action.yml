@@ -67,6 +67,28 @@ runs:
         cmake --build build --config Release --parallel 2 2>&1 | Tee-Object -FilePath build.log
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    - name: Capture the six Vocal Studio themes with synthetic inputs
+      shell: pwsh
+      timeout-minutes: 4
+      run: |
+        $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
+        $p = Start-Process -FilePath $exe.FullName -ArgumentList '--theme-qa','--simulate-mic','--lang=es' -PassThru -NoNewWindow
+        $null = $p.Handle
+        if (-not $p.WaitForExit(150000)) {
+          Stop-Process -InputObject $p -Force
+          throw 'Theme test exceeded 150 seconds'
+        }
+        if ($p.ExitCode -ne 0) { throw "Theme probe failed with code $($p.ExitCode)" }
+        if ((Get-ChildItem theme-captures/*.png).Count -ne 42) { throw 'Expected 42 snapshots' }
+
+    - name: Preserve synthetic visual evidence
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: vocal-themes
+        path: theme-captures/*.png
+        retention-days: 7
+
     - name: Run the Windows three-peer self-test
       shell: pwsh
       env:

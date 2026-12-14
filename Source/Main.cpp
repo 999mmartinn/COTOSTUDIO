@@ -214,6 +214,19 @@ public:
         // The look (Nocturno) for every window, and the language you chose (English unless you picked Spanish).
         juce::LookAndFeel::setDefaultLookAndFeel (&theme::look());
 
+        if (args.contains ("--theme-qa") && args.contains ("--simulate-mic"))
+        {
+            appdata::setRootForThisRun (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                         .getChildFile ("theme-test-" + juce::Uuid().toString()));
+            applyLanguage (args);
+            createEngine();
+            MainComponent content (*engine);
+            const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile ("theme-captures");
+            setApplicationReturnValue (content.captureThemes (folder) ? 0 : 1);
+            quit();
+            return;
+        }
+
         if (! args.contains ("--selftest"))
             applyLanguage (args);
 

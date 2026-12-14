@@ -35,6 +35,7 @@ public:
     /** The window's close button: asks to save changes first. */
     void requestQuit();
     void showRecovery();
+    bool captureThemes (const juce::File&);
 
     /** Your settings (in the data folder). */
     juce::PropertiesFile& getSettings()        { return *userSettings; }

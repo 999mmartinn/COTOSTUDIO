@@ -7,6 +7,7 @@
 #include "ActionSearch.h"
 #include "Sections.h"
 #include "PrivateLyrics.h"
+#include "VocalPanel.h"
 #include "PluginPerformance.h"
 #include "FileDialogs.h"
 #include "PopupMenuOptions.h"
@@ -4576,3 +4577,5 @@ void MainComponent::showActions (bool sectionsOnly)
                                : juce::Rectangle<int> (getWidth() / 2, 48, 1, 1);
     search.release()->open (*this, anchor);
 }
+
+#include "ThemeProbe.inl"

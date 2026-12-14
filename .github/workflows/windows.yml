@@ -1,121 +1,30 @@
 name: Windows build
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      experimental:
-        description: Build the isolated experimental edition and its synthetic test plugins
-        type: boolean
-        default: false
 
 permissions:
-  contents: write     # lets the workflow publish a release with the .exe
+  contents: read
 
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 120
-
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-
       - uses: ./.github/actions/windows-build
         with:
-          edition: ${{ github.event.inputs.experimental == 'true' && 'experimental' || 'stable' }}
-
-      - name: Preserve Windows failure logs
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          edition: experimental
+      - name: Preserve test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-build-logs
+          name: vocal-windows-logs
           path: |
             configure.log
             build.log
             selftest.txt
             selftest-stderr.txt
           retention-days: 7
-
-      - name: Read version
-        id: version
-        shell: pwsh
-        run: |
-          $v = (Get-Content VERSION.txt -Raw).Trim()
-          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      # dist/ holds the release files; the zip has the program with its README and
-      # every licence (AGPLv3, the fonts' OFL, Signalsmith's MIT, ASIO's GPLv3 source when used).
-      - name: Package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist, pkg, pkg/licences | Out-Null
-          $exe = Get-Item 'build/COTOSTUDIO_artefacts/Release/COTOSTUDIO.exe'
-          if ("${{ github.event.inputs.experimental }}" -eq 'true') {
-            $bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
-            $binary = [System.Text.Encoding]::ASCII.GetString($bytes)
-            if (-not $binary.Contains('COTOSTUDIO Experimental ') -or -not $binary.Contains($env:GITHUB_SHA.Substring(0, 7))) {
-              throw 'The experimental executable is missing its edition or revision marker.'
-            }
-          }
-          Copy-Item $exe.FullName dist/
-          Copy-Item README.md dist/
-          Copy-Item selftest.txt dist/ -ErrorAction SilentlyContinue
-          # The GPL source of the ASIO part travels with the program (GPLv3 / AGPLv3).
-          if ($env:ASIO_SDK) { Copy-Item asiosdk.zip dist/ASIO-SDK-source-GPLv3.zip }
-
-          Copy-Item $exe.FullName pkg/
-          Copy-Item README.md pkg/
-          Copy-Item LICENSE pkg/LICENSE.txt
-          Copy-Item Resources/Fonts/Inter-LICENSE.txt pkg/licences/Inter-OFL.txt
-          Copy-Item Resources/Fonts/JetBrainsMono-LICENSE.txt pkg/licences/JetBrainsMono-OFL.txt
-          # Time-stretching (audio clips' speed and pitch): Signalsmith Stretch, MIT licence.
-          Copy-Item external/tracktion_engine/modules/tracktion_engine/3rd_party/signalsmith-stretch/LICENSE.txt pkg/licences/Signalsmith-Stretch-MIT.txt
-          Copy-Item external/tracktion_engine/modules/tracktion_engine/3rd_party/signalsmith-stretch/signalsmith-linear/LICENSE.txt pkg/licences/Signalsmith-Linear-MIT.txt
-          # VST2 hosting: the FST headers (GPLv3 or later), with their licence and our changes.
-          Copy-Item external/fst/LICENSE pkg/licences/FST-GPLv3.txt
-          Copy-Item external/fst/README.md pkg/licences/FST-README.md
-          if ($env:ASIO_SDK) {
-            Copy-Item asiosdk.zip pkg/licences/ASIO-SDK-source-GPLv3.zip
-            "ASIO is a trademark and software of Steinberg Media Technologies GmbH." | Out-File pkg/licences/ASIO.txt -Encoding utf8
-          }
-          Compress-Archive -Path pkg/* -DestinationPath "dist/COTOSTUDIO-${{ steps.version.outputs.version }}-windows.zip" -Force
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: COTOSTUDIO-windows
-          path: dist/
-
-      - name: Save synthetic Windows plugins for the bridge test
-        if: github.event_name == 'workflow_dispatch' && inputs.experimental
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: SyncTestGain-windows-${{ github.sha }}
-          path: |
-            build/SyncTestGain_artefacts/Release/VST/SyncTestGain.dll
-            build/SyncTestGain_artefacts/Release/VST3/SyncTestGain.vst3/**
-          if-no-files-found: error
-
-      # A public download link (no GitHub login needed) for every build of main.
-      - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}-build${{ github.run_number }}
-          name: COTOSTUDIO ${{ steps.version.outputs.version }} (build ${{ github.run_number }})
-          prerelease: false
-          make_latest: true
-          body: |
-            COTOSTUDIO, the multiplayer DAW. Download **COTOSTUDIO.exe** below (or the zip, which also has the README and the licences); README.md explains what's new, where your files go and how to play with friends.
-            Self-test on Windows: passed (3 peers over TCP).
-            Free software under the GNU AGPLv3. Fonts: Inter and JetBrains Mono (SIL Open Font License). Time-stretching: Signalsmith Stretch (MIT). VST2 hosting: FST headers (GPLv3 or later, in external/fst).
-            ASIO is a trademark and software of Steinberg Media Technologies GmbH.
-            VST is a trademark of Steinberg Media Technologies GmbH.
-          files: |
-            dist/COTOSTUDIO.exe
-            dist/COTOSTUDIO-${{ steps.version.outputs.version }}-windows.zip
-            dist/README.md
-            dist/ASIO-SDK-source-GPLv3.zip
-          fail_on_unmatched_files: false
