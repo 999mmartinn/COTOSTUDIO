@@ -4887,15 +4887,30 @@ void Playlist::bounceClip (const juce::String& clipSid, Bouncer::Mode mode)
     auto* edit = state.getEdit();
     auto* sync = state.session.getSync();
 
-    if (edit == nullptr || sync == nullptr || state.session.isProjectInSafeMode())
+    if (edit == nullptr || sync == nullptr || state.session.isProjectInSafeMode() || state.session.isRecording())
         return;
 
     if (bouncer == nullptr)
         bouncer = std::make_unique<Bouncer> (edit->engine, state.session.getAssetStore());
 
     auto snapshot = sync->createSnapshot();
+    auto sourceState = [clipSid] (te::Edit& songEdit)
+    {
+        juce::ValueTree source ("SOURCE");
+        for (auto c : song::getClips (songEdit))
+            if (c[ids::sid].toString() == clipSid)
+            {
+                source.appendChild (c.createCopy(), nullptr);
+                if (auto pattern = song::findPattern (songEdit, c[ids::pattern].toString()); pattern.isValid())
+                    source.appendChild (pattern.createCopy(), nullptr);
+                break;
+            }
+        return source;
+    };
     const auto error = bouncer->start (snapshot, clipSid,
-                                       [safe = juce::Component::SafePointer<Playlist> (this), root = edit->state, hash = sync->computeContentHash()] (const Bouncer::Result& r)
+                                       [safe = juce::Component::SafePointer<Playlist> (this), root = edit->state,
+                                        sourceState, original = sourceState (*edit),
+                                        hash = sync->computeContentHash(), sequence = sync->getPluginChangeSequence()] (const Bouncer::Result& r)
     {
         auto* e = safe != nullptr ? safe->state.getEdit() : nullptr;
 
@@ -4908,7 +4923,11 @@ void Playlist::bounceClip (const juce::String& clipSid, Bouncer::Mode mode)
             return;
         }
 
-        if (root != e->state || ! safe->state.session.getSync() || hash != safe->state.session.getSync()->computeContentHash())
+        auto* current = safe->state.session.getSync();
+        if (root != e->state || ! current || safe->state.session.isRecording()
+            || (r.mode == Bouncer::Mode::replace && ! original.isEquivalentTo (sourceState (*e)))
+            || (r.mode != Bouncer::Mode::replace
+                && (hash != current->computeContentHash() || current->hasPluginChangesSince (sequence))))
         {
             safe->state.session.logMessage (TRANS ("Song changed during bounce. Please retry."));
             return;

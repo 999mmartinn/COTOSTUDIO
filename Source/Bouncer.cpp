@@ -107,8 +107,10 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
 
     // Quick renders are single stereo files, ready for a clean route on every PC.
     // Keep instrument synthesis, clip edits and automation, never the master chain.
+    juce::Array<te::EditItemID> selectedTracks;
     if (mode != Mode::replace)
     {
+        if (mode == Mode::dry) clip.removeProperty ("wordFx", nullptr);
         clip.removeProperty ("bounceMuted", nullptr);
         for (auto& src : sources)
         {
@@ -123,6 +125,34 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
         if (mode != Mode::wetWithSends)
             for (auto send : song::getSends (*copy))
                 song::removeSend (*copy, send);
+
+        // Restrict rendering to this clip's actual signal path. An unrelated
+        // analogue-modelled synth or noisy return can produce audio without notes.
+        juce::Array<te::AudioTrack*> path;
+        for (auto& src : sources) path.addIfNotAlreadyThere (src.track);
+        for (int i = 0; i < path.size(); ++i)
+        {
+            auto* t = path[i];
+            selectedTracks.add (t->itemID);
+            if (auto* destination = song::resolveRoute (*copy, *t))
+                path.addIfNotAlreadyThere (destination);
+            for (auto send : song::getSendsFrom (*copy, t->itemID.toString()))
+                if (song::getSendLevel (send) > song::minSendDb)
+                    if (auto* target = song::findInsert (*copy, send[song::ids::to].toString()))
+                        path.addIfNotAlreadyThere (target);
+            for (auto* p : t->pluginList.getPlugins())
+                if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p); ext && ext->isEnabled() && ! ext->getAudioPluginInstance())
+                {
+                    cleanUp();
+                    return TRANS ("A plugin is missing on this computer");
+                }
+            const auto sample = song::getSamplerAsset (*t);
+            if (sample.isNotEmpty() && ! assets.has (sample))
+            {
+                cleanUp();
+                return TRANS ("Wait for the sample to arrive");
+            }
+        }
     }
 
     // Each channel plays straight out in the copy: rendered on its own, a channel routed into
@@ -142,10 +172,11 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
     clipSeconds = song::beatsToSeconds (*copy, startBeat + length) - startSeconds;
     constexpr double tailSeconds = 8.0;   // room for releases and reverbs (trimmed afterwards)
 
-    // 4. One render per channel: as it sounds before the mixer (no inserts, no master).
+    // The original command keeps separate stems. Quick modes yield one file.
     te::RenderSpecification spec;
     spec.time = te::TimeRange (te::TimePosition::fromSeconds (startSeconds),
                                te::TimePosition::fromSeconds (startSeconds + clipSeconds + tailSeconds));
+    spec.tracks = selectedTracks;
     spec.sampleRate = 44100.0;
     spec.channelLayout = "stereo";
     spec.format = te::RenderFormat::wav;
@@ -323,6 +354,15 @@ void Bouncer::rendersFinished()
 {
     if (! running)
         return;
+
+    if (result.mode != Mode::replace)
+        for (auto& job : queue->getJobs())
+            if (cancelled || job->getState() != te::RenderQueue::Job::State::completed)
+            {
+                result.error = cancelled ? TRANS ("Render cancelled") : TRANS ("Render failed");
+                finish();
+                return;
+            }
 
     // Trimming and adding to the store reads and writes whole files: in the background.
     pool.addJob ([this, weak = juce::WeakReference<Bouncer> (this), jobs = planned, minSeconds = clipSeconds]

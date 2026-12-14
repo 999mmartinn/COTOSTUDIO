@@ -64,6 +64,29 @@ juce::String blocked (te::Edit& edit, te::AudioTrack& track, bool rendering)
     return {};
 }
 
+// A shared print can replace unavailable VSTs, but never a new take or
+// a different sequence of effects. Check the editable arrangement separately
+// from the opaque state of plugins which may be absent on this computer.
+static juce::String vocalLayout (te::Edit& e, te::AudioTrack& t)
+{
+    if (! song::isAudioChannel (t)) return {};
+    juce::StringArray members, parts;
+    auto audible = song::getAudibleLanes (e);
+    for (auto* other : sources (e, t)) members.add (song::getChannelID (*other));
+    members.sort (false);
+    for (auto c : song::getClips (e))
+        if (song::isAudioClip (c) && members.contains (c[song::ids::ch].toString()))
+        {
+            auto lane = juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane]);
+            parts.add (c.toXmlString() + (audible[(size_t) lane] ? "on" : "off"));
+        }
+    parts.sort (false);
+    juce::String key = members.joinIntoString ("|") + parts.joinIntoString ("|");
+    if (auto* insert = song::resolveRoute (e, t))
+        for (auto* fx : song::getInsertEffects (*insert)) key << "|" << fx->itemID.toString();
+    return juce::SHA256 (key.toRawUTF8(), key.getNumBytesAsUTF8()).toHexString() + "-";
+}
+
 // Keep the session hash independent of opaque plugin data. Only the render
 // fingerprint includes the captured sound. Other notes and the live fader are outside
 // this stem, so editing them does not invalidate it.
@@ -123,7 +146,13 @@ juce::String revision (te::Edit& e, te::AudioTrack& track)
             copy.setProperty ("audible", (bool) audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])], nullptr);
         }
     const auto xml = root.toXmlString();
-    return juce::SHA256 (xml.toRawUTF8(), xml.getNumBytesAsUTF8()).toHexString();
+    return vocalLayout (e, track) + juce::SHA256 (xml.toRawUTF8(), xml.getNumBytesAsUTF8()).toHexString();
+}
+
+static bool matches (te::Edit& e, te::AudioTrack& t, const Render& r)
+{
+    if (r.through >= 0) return revision (e, t) == r.source;
+    return ! song::isAudioChannel (t) || r.source.startsWith (vocalLayout (e, t));
 }
 
 Render Render::published (te::AudioTrack& track)
@@ -191,7 +220,7 @@ bool applyToExport (te::Edit& copy, AssetStore& store, const juce::String& id, c
 {
     auto* track = song::findChannel (copy, id);
     if (! track || copy.shouldPlay() || ! render.valid() || render.insert != song::getRoute (*track)
-        || blocked (copy, *track, false).isNotEmpty())
+        || blocked (copy, *track, false).isNotEmpty() || ! matches (copy, *track, render))
         return false;
     auto audio = store.has (render.hash) ? store.getFile (render.hash) : retained (render);
     if (! usable (audio, render))
@@ -238,7 +267,7 @@ void Playback::restore (te::Edit& edit, AssetStore& store)
         {
             Render r { xml->getStringAttribute ("hash"), xml->getStringAttribute ("revision"),
                        xml->getStringAttribute ("insert"), xml->getDoubleAttribute ("seconds"), xml->getIntAttribute ("through", -1) };
-            if (r.valid() && usable (store.has (r.hash) ? store.getFile (r.hash) : retained (r), r)
+            if (r.valid() && matches (edit, *t, r) && usable (store.has (r.hash) ? store.getFile (r.hash) : retained (r), r)
                 && (revision (edit, *t) == r.source || Render::published (*t).hash == r.hash))
                 choices[key] = r;
         }
@@ -248,7 +277,7 @@ void Playback::restore (te::Edit& edit, AssetStore& store)
 bool Playback::choose (te::AudioTrack& t, const Render& r, AssetStore& store)
 {
     if (! r.valid() || ! store.has (r.hash) || r.insert != song::getRoute (t)
-        || blocked (t.edit, t, false).isNotEmpty())
+        || blocked (t.edit, t, false).isNotEmpty() || ! matches (t.edit, t, r))
         return false;
     if (! usable (store.getFile (r.hash), r))
         return false;
@@ -289,6 +318,12 @@ void Playback::update (te::Edit& edit, AssetStore& store, bool songMode)
     {
         const auto id = song::getChannelID (*t);
         auto r = selected (id);
+        if (r.valid() && ! matches (edit, *t, r))
+        {
+            // Export and playback must fall back to the same live sources.
+            release (*t);
+            r = {};
+        }
         if (! active.contains (id) && ! r.valid())
             continue;
         auto* insert = song::resolveRoute (edit, *t);
