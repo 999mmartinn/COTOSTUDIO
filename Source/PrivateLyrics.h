@@ -45,7 +45,11 @@ public:
         text.setReturnKeyStartsNewLine (true);
         text.setIndents (10, 10);
         text.setTextToShowWhenEmpty ("[" + TRANS ("Verse") + "]\n" + TRANS (juce::String::fromUTF8 ("Write here…")), juce::Colours::grey);
-        text.onTextChange = [this] { dirty = true; status.setText (TRANS (juce::String::fromUTF8 ("Saving…")), juce::dontSendNotification); startTimer (450); };
+        text.onTextChange = [this]
+        {
+            status.setText (TRANS (juce::String::fromUTF8 ("Saving…")), juce::dontSendNotification);
+            startTimer (450);
+        };
         addAndMakeVisible (text);
         setFontSize();
         addAndMakeVisible (status);
@@ -85,6 +89,7 @@ public:
         owner = edit.state;
         file = next;
         text.setText (file.loadFileAsString(), false);
+        savedText = text.getText();
         text.setCaretPosition (0);
         index();
         status.setText (TRANS ("Local only"), juce::dontSendNotification);
@@ -93,10 +98,15 @@ public:
 
     bool flush()
     {
-        if (! dirty) return true;
-        dirty = ! write (file);
-        status.setText (dirty ? TRANS ("Cannot save lyrics. Copy your text.") : TRANS ("Saved on this computer"), juce::dontSendNotification);
-        return ! dirty;
+        // The text changes synchronously, but onTextChange may still be queued
+        // when we switch songs or quit during this message-loop turn.
+        const auto current = text.getText();
+        const bool ok = current == savedText || (file != juce::File() && file.getParentDirectory().createDirectory().wasOk()
+                                                && file.replaceWithText (current, false, false, "\n"));
+        if (ok)
+            savedText = current;
+        status.setText (ok ? TRANS ("Saved on this computer") : TRANS ("Cannot save lyrics. Copy your text."), juce::dontSendNotification);
+        return ok;
     }
 
     void resized() override
@@ -114,11 +124,6 @@ public:
     }
     std::function<void()> onClose;
 private:
-    bool write (juce::File target)
-    {
-        return target != juce::File() && target.getParentDirectory().createDirectory().wasOk()
-               && target.replaceWithText (text.getText(), false, false, "\n");
-    }
     void timerCallback() override { stopTimer(); index(); flush(); }
     void setFontSize()
     {
@@ -150,5 +155,6 @@ private:
     juce::TextEditor text;
     juce::ComboBox sections;
     juce::TextButton add, close, size;
-    bool dirty = false, large = false;
+    juce::String savedText;
+    bool large = false;
 };

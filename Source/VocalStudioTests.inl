@@ -33,6 +33,17 @@
             auto copy = PrivateLyrics::location (e, saved);
             ok = ok && lyrics.open (e, saved, true) && copy.loadFileAsString() == draft
                  && PrivateLyrics::location (e, {}, "template-1") != PrivateLyrics::location (e, {}, "template-2");
+            // Switch songs in the same event, before TextEditor posts its callback.
+            bool edited = false;
+            for (auto* child : lyrics.getChildren())
+                if (auto* editor = dynamic_cast<juce::TextEditor*> (child))
+                {
+                    editor->setCaretPosition (editor->getTotalNumChars());
+                    editor->insertTextAtCaret ("!");
+                    edited = true;
+                }
+            ok = ok && edited && lyrics.open (e, other) && copy.loadFileAsString() == draft + "!"
+                 && ! PrivateLyrics::location (e, other).exists();
             copy.deleteFile();
             note.deleteFile();
             checks["private-lyrics"] = ok;
