@@ -10,7 +10,9 @@ Free software under the **GNU AGPLv3** (see `LICENSE`), built on
 [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (GPLv3) and
 [JUCE](https://juce.com) (AGPLv3). Formerly called *SyncTest*.
 
-## Vocal Studio (local development branch)
+[Guía de usuario 2.7.0 en español](docs/cotostudio-guia-de-usuario-2-7-0.pdf) · [Atajos y gestos](docs/cotostudio-atajos-2-7-0.pdf)
+
+## Vocal Studio
 
 All participants need protocol 15. Existing songs stay in format 2 or 3 until a clip uses mute, a gain envelope or word effects (format 4). Save a separate copy before using these features with older clients.
 
@@ -25,9 +27,13 @@ All participants need protocol 15. Existing songs stay in format 2 or 3 until a 
 
 ## Download and first start
 
-1. From the newest release, download **COTOSTUDIO.exe** (or the zip with the
-   README and licences) and run it. Windows may say it doesn't know the app:
-   *More info → Run anyway*.
+1. Get the [latest release](https://github.com/999mmartinn/COTOSTUDIO/releases/latest).
+   On **Windows x64**, extract the Windows ZIP and run **COTOSTUDIO.exe**.
+   On **Linux x86_64**, extract the Linux tar.gz, open a terminal in the extracted
+   folder and run `./COTOSTUDIO`. Use X11 or XWayland and ALSA. Run `ldd ./COTOSTUDIO`
+   to check for missing libraries. Windows plugins do not load natively on Linux.
+   If you used an experimental build, locate the previous project's folder and
+   open a copy. Check your data folder in Settings before recording.
 2. If you used SyncTest before, the first start **moves its files off C:** into
    the new data folder (a window shows the progress): your songs, takes, backups,
    settings and plugin list. Nothing is lost; a file is only removed from its old
@@ -42,12 +48,16 @@ All participants need protocol 15. Existing songs stay in format 2 or 3 until a 
 4. **Settings → Sound card and MIDI...** picks your audio interface (ASIO for the
    lowest delay, e.g. *UMC ASIO Driver* on a Behringer).
 
-## 2.7.0 development build
+## What’s new in 2.7.0
 
-Use 2.7 on every computer. Protocol 14 checks the version on connection.
+Use 2.7 on every computer. Protocol 15 checks the version on connection.
 Songs containing comp groups or published renders use file format 3. Older
 clients will ask for an update. Keep a separate copy before editing.
 
+* **Settings → Theme** offers Nocturno, Nocturno Studio, Órbita, Boreal, Cabaret and Vector.
+* **Export** stages each file before replacing existing mixes and stems. Use a fresh
+  destination to keep stems from older arrangements separate. MP3 encoding is Windows-only.
+* **Sampler** marks unreadable files with **!**. Check the sample editor for details.
 * **Piano roll**. Roll the wheel over the timeline to zoom around the pointer.
   Over notes, hold Ctrl to zoom or use the wheel alone to scroll pitches.
 * **File → Search actions** (Ctrl+Shift+P). Find commands, track inserts,

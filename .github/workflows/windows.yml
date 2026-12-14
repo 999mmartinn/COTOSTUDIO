@@ -68,6 +68,9 @@ jobs:
 
           Copy-Item $exe.FullName pkg/
           Copy-Item README.md pkg/
+          New-Item -ItemType Directory -Force pkg/docs | Out-Null
+          Copy-Item docs/*.pdf pkg/docs/
+          Copy-Item docs/*.pdf dist/
           Copy-Item LICENSE pkg/LICENSE.txt
           Copy-Item Resources/Fonts/Inter-LICENSE.txt pkg/licences/Inter-OFL.txt
           Copy-Item Resources/Fonts/JetBrainsMono-LICENSE.txt pkg/licences/JetBrainsMono-OFL.txt
@@ -117,5 +120,6 @@ jobs:
             dist/COTOSTUDIO.exe
             dist/COTOSTUDIO-${{ steps.version.outputs.version }}-windows.zip
             dist/README.md
+            dist/*.pdf
             dist/ASIO-SDK-source-GPLv3.zip
           fail_on_unmatched_files: false

@@ -1,0 +1,397 @@
+#01 Primeros pasos | Antes de darle al play
+Para instalar o actualizar, consulta la página 21. Configura el audio y escucha el patrón de inicio. Para esta primera prueba basta con los instrumentos incluidos.
++01 | Elige dónde escuchar
+En el engranaje de Ajustes, abre Tarjeta de sonido y MIDI. Elige el dispositivo y las salidas conectadas a tus auriculares o monitores. Si vas a grabar, activa también la entrada de tu interfaz. En Idioma puedes cambiar entre español e inglés.
++02 | Comprueba el sonido
+Abre el rack con F6 y elige PAT en la barra superior. Si el patrón está vacío, activa varios pasos en un canal de batería. Pulsa Espacio. Abre el mezclador con F9 y comprueba que el medidor del máster se mueve. Vuelve a pulsar Espacio para parar.
++03 | Fija el pulso
+Prueba 120 BPM y un compás de 4/4. Para medir el tempo de una referencia, pulsa TAP cuatro o más veces al ritmo y deja de pulsar. El botón del compás cambia la métrica. Con el botón derecho sobre el contador alternas entre compases y tiempo.
++04 | Prepara tus herramientas
+Añade una carpeta de sonidos con Alt+F8. Para usar instrumentos o efectos externos, abre Ajustes y busca tus plugins. Escanea los formatos VST3 y VST2 que tengas instalados. Las rutas y los plugins disponibles dependen del equipo.
+=Cuatro palabras para empezar | Qué significan en COTOSTUDIO
+:Canal | Un instrumento o una fuente de audio. Por ejemplo, el bombo.
+:Patrón | Una secuencia de pasos y notas para uno o varios canales. PAT la repite mientras editas.
+:Clip | Una aparición de un patrón o un fragmento de audio en la Playlist. SONG reproduce el arreglo.
+:Insert | Una tira del mezclador para controlar el volumen, los efectos y la salida de una señal.
+!Primera copia | Pulsa Ctrl+Mayús+S y guarda «Mi primera base». Así puedes probar cada ejercicio en una canción propia y volver a ella con Ctrl+O.
+#01 Primeros pasos | El mapa del estudio
+La ventana se organiza por tareas. Si un panel aparece flotando, puedes moverlo por su barra de título y hacer doble clic en ella para ampliarlo o restaurarlo.
+@es-initial
+=Zona | Qué encontrarás
+:Arriba | Archivo, PAT/SONG, controles de reproducción y grabación, metrónomo, BPM, patrón activo, ventanas, sesión y Ajustes.
+:Sonidos · Alt+F8 | Carpetas locales, búsqueda, filtros y preescucha. El otro navegador, F8, reúne patrones, audio y sesión.
+:Rack · F6 | Cada fila es un canal. Los botones de la fila indican cuándo toca su instrumento dentro del patrón.
+:Playlist | Aquí ordenas clips de patrones, grabaciones, sonidos y automatizaciones a lo largo de la canción.
+:Piano Roll · F7 | Editas las notas del canal elegido. La pestaña Automatización permite editar curvas.
+:Mezclador · F9 | Aquí llegan los canales. Un insert reúne una ruta de audio, volumen y efectos. El máster recoge la mezcla final.
+!Haz sitio | Arrastra separadores para repartir el espacio. Usa los botones de ventana para desacoplar o volver a colocar un panel. Esc restaura una vista maximizada.
+#01 Primeros pasos | Tu primer ritmo
+Un ejercicio de cuatro compases. Empieza por un patrón de un compás en 4/4. Cada grupo de cuatro casillas corresponde a un pulso.
+%beat
++01 | Construye un compás en PAT
+En F6 elige un patrón nuevo con +. En Kick activa 1, 5, 9 y 13. En Clap marca 5 y 13. En Hat activa 3, 7, 11 y 15. Pulsa Espacio. Deberías oír cuatro golpes de bombo, dos palmadas y el hi-hat entre los bombos.
++02 | Añade una melodía
+Selecciona Synth o añade un instrumento. Abre F7, pulsa P y dibuja cuatro notas cortas en los pulsos del compás. Prueba Do, Mi, Sol y Mi. Arrastra el borde derecho de la última nota para alargarla. Activa el metrónomo si te cuesta ubicar el pulso.
++03 | Convierte el patrón en un arreglo
+En la Playlist, con el patrón seleccionado y P activo, haz clic en el inicio de los compases 1, 2, 3 y 4 de la misma pista. Selecciona SONG y haz clic al comienzo de la regla. Pulsa Espacio y escucha las cuatro repeticiones.
++04 | Crea una variación
+Las cuatro apariciones apuntan al mismo patrón. Para variar solo el final, pulsa con el botón derecho en el nombre del cuarto clip y elige hacer único el patrón. Cambia el último golpe de esa copia. Guarda con Ctrl+S y abre la exportación con Ctrl+R.
++05 | Aprovecha el rack
+Arrastra por los pasos para activar o quitar varios seguidos. El filtro inferior limita los canales que ves. El menú derecho del nombre permite editar el sonido, abrir el Piano Roll, añadir efectos, renombrar o eliminar el canal. Para colocar un canal de audio, arrastra su nombre a la Playlist.
+!Prueba de oído | Si editas el clon y también cambia el primer compás, revisa qué patrón está seleccionado. En el menú del patrón puedes clonarlo, renombrarlo o dividirlo por canales.
+#02 Composición | Sonidos y muestras
+Abre Sonidos con Alt+F8. Añade la carpeta de tu kit y busca un nombre. La biblioteca y la preescucha son locales. El sonido pasa al proyecto al incorporarlo.
++01 | Ordena la biblioteca
+Marca favoritos, agrúpalos en colecciones y combina palabras, BPM y tonalidad. Corrige el tempo o la tonalidad desde la edición del sonido. Si faltan datos, quita los filtros para localizarlo. Actualiza la carpeta tras añadir archivos y vuelve a localizar los que hayas movido.
+=Arrastra desde Sonidos | Resultado
+:Audio al rack vacío | Crea un sampler. Activa pasos o dibuja notas para disparar la muestra. C5 la reproduce a su altura original.
+:Audio a un sampler | Sustituye el sonido del canal y conserva la secuencia. Compara dos bombos con el mismo ritmo.
+:Audio a la Playlist | Crea un clip en ese punto. También puedes usar Importar audio o arrastrar desde el explorador del sistema.
+:MIDI a un canal o a F7 | Reemplaza las notas de ese canal en el patrón actual. Clona el patrón primero si quieres conservar la frase.
+:MIDI al rack vacío | Crea un canal Synth con las notas importadas.
++02 | Sincroniza un loop
+Escucha el original y cambia a la preescucha sincronizada. Si un loop marcado a 75 BPM encaja a 150, prueba el doble de tempo. También puedes probar la mitad. Al soltarlo en la Playlist elige si aplicas el tempo de la preescucha conservando el tono o usas el original.
++03 | Trabaja sin arrastrar
+El botón derecho sobre un archivo permite escucharlo, crear un canal o añadirlo en la marca de inicio. Sobre una carpeta, puedes actualizar la lista o retirar la referencia sin borrar la carpeta del disco. En F8, Audio muestra lo que ya ha entrado en la canción, como WAV, MP3 y FLAC.
+!Para un bajo 808 | En Editar sonido ajusta afinación, nivel y envolvente. Para deslizar la altura entre notas solapadas, prueba Glide. Activa el autocorte para que cada golpe detenga el anterior. La opción de parar al final de la nota permite controlar la duración desde F7.
+#02 Composición | Piano Roll
+Selecciona un canal y pulsa F7. La altura de una nota indica qué suena, su posición indica cuándo y su anchura indica cuánto dura.
+@es-piano
++01 | Dibuja y escucha
+Pulsa P y haz clic en una fila. Arrastra el cuerpo para mover la nota y su extremo derecho para cambiar la duración. El botón derecho borra. Usa E para seleccionar con un recuadro y C para cortar. Con Alt puedes trabajar fuera de la rejilla.
++02 | Amplía justo donde estás
+Coloca el puntero sobre la regla numerada y gira la rueda. El pulso bajo el cursor se mantiene como referencia. Sobre las notas, Ctrl+rueda hace el mismo zoom y la rueda sola recorre las alturas. Haz clic en la regla para fijar el inicio de PAT.
++03 | Cambia de instrumento sin perder la frase
+Usa el selector superior, su rueda o Alt+↑ y Alt+↓. Activa las notas fantasma para ver otros canales del patrón. Haz doble clic en una de ellas para editar el instrumento que la toca.
+!Haz una prueba | Selecciona dos notas con E. Pulsa Ctrl+B y luego Mayús+↑. La copia aparece a continuación, una octava más alta. Ctrl+Z deshace cada paso.
+#02 Composición | Expresión y armonía
+Empieza con unas pocas notas seleccionadas. Escucha cada transformación en PAT antes de aplicarla a una frase larga.
++01 | Elige rejilla y escala
+El imán determina la resolución del ajuste. Escoge un paso para los golpes de batería o una división más pequeña para redobles. Elige raíz y escala para guiar la melodía. Puedes llevar notas ya escritas a la escala y deshacer el resultado.
++02 | Dibuja la interpretación
+En el carril inferior, pulsa el nombre de la propiedad para alternar velocidad, liberación, panorámica y afinación fina. Arrastra sobre las barras para dibujar valores. El arrastre derecho restablece los valores. Si hay selección, solo afecta a esas notas.
+=Herramientas de F7 | Cuándo usarlas
+:Acordes y arpegios | Genera un acorde a partir de una nota o distribuye sus notas en el tiempo en orden ascendente, descendente o de ida y vuelta.
+:Rasgueo | Desplaza los ataques desde graves o agudos para que un acorde suene menos simultáneo.
+:Humanizar y rampas | Varía el tiempo, la velocidad o ambos. Con una rampa haces que los golpes crezcan o se apaguen progresivamente.
+:Trocear y duración | Divide una nota en repeticiones del tamaño elegido o prueba a reducir a la mitad o duplicar la duración.
+:Invertir y retroceder | Invierte la dirección de las alturas o cambia el orden temporal de la frase.
+:Legato y cuantizar | Ctrl+L alarga hasta la siguiente nota. Ctrl+Q ajusta los inicios a la cuadrícula.
++03 | Salta al insert del instrumento
+Selecciona un clip de patrón en la Playlist y pulsa Ctrl+Mayús+P. Busca «Piano roll» y elige una de las filas por canal. Vuelve a abrir la paleta y busca «Abrir insert» para revisar la mezcla. Busca «Volver» para recuperar la vista anterior.
+!Antes de editar | Sin selección, varias herramientas se aplican al canal entero. La panorámica y la afinación fina por nota funcionan con el sampler y las baterías internas.
+#03 Arreglo | Playlist y secciones
+La Playlist ordena los clips en el tiempo. Activa SONG para oír el arreglo. Haz clic en la regla para fijar el inicio. En ajuste automático, al ampliar la vista también afinas la rejilla.
+%arr
++01 | Ordena las pistas
+Usa P para colocar y mover clips. Arrastra los bordes para recortar. Con C corta uno o arrastra una línea por varios. Desde el menú del nombre del clip puedes moverlo a otra pista. Para nombrar una pista, haz doble clic en su cabecera. Con el botón derecho elige color, silencio o insert para las tomas que sueltes allí. Arrastra por varias cabeceras para agruparlas desde el menú.
++02 | Marca la estructura
+Añade un marcador con doble clic en la banda de marcadores o desde el menú de la regla. Haz clic para empezar desde él, arrastra para moverlo y haz doble clic para editarlo. Con el botón derecho cambia el color o elimínalo. El menú de la regla también permite introducir cambios de tempo.
++03 | Ensaya y duplica una sección
+En Secciones, salta a un marcador. Su rango llega al siguiente marcador distinto. Los que coinciden comparten final. Ajusta el último por compás. Para oír el bucle local, sal de Escuchar, termina la grabación y desactiva punch. Pulsa Parar para salir.
+Elige duplicar y escribe el compás de destino. Revisa las pistas, los elementos excluidos y las colisiones. Solo se copian clips completos a huecos libres. Los patrones siguen enlazados. Quedan fuera los clips de borde, grupos de tomas, automatizaciones, tempo y marcadores.
+!Si otra persona edita | Vuelve a comprobar el destino antes de confirmar. Ctrl+Z deshace toda la duplicación en un paso. Ir a la sección y oír el bucle solo cambia tu vista y tu escucha.
+#03 Arreglo | Edición de audio
+Haz doble clic en un clip de audio para abrir sus propiedades. El menú de su nombre ofrece operaciones distintas a las del cuerpo del clip.
+%wave
+=Objetivo | Cómo hacerlo
+:Limpiar una entrada | Recorta el borde y arrastra el cuadrado superior izquierdo hacia dentro para hacer un fundido. Usa el derecho para suavizar la salida.
+:Equilibrar una toma | Cambia la ganancia del clip antes de tocar el fader del insert. Normalizar lleva el pico del clip a 0 dB. Comprueba después el nivel de la mezcla.
+:Estirar sin desafinar | Alt+arrastra el borde derecho. Activa conservar tono para mantener la altura. Con Mayús durante el estiramiento ignoras la rejilla.
+:Afinar un sample | Ajusta semitonos y centésimas. Para seguir el tempo de la canción, indica los BPM de origen. La velocidad admite del 25 al 400 %.
+:Quitar pausas | Selecciona un clip de audio normal. Busca «quitar silencios» con Ctrl+Mayús+P. Revisa qué fragmentos se conservarán antes de aplicar.
+:Independizar una copia | Usa la opción de hacer único el clip de audio antes de cambiar su ruta de forma independiente.
++01 | Convierte una parte en audio
+En el menú del nombre del clip, elige convertir a audio (Bounce). En un patrón obtienes un clip por instrumento, antes del mezclador y con las mismas rutas. En audio se incorporan fundidos, nivel, tono y velocidad. Ctrl+Z recupera el original.
+!Elige bien dónde pulsar | El botón derecho sobre el nombre abre opciones. Sobre el cuerpo puede borrar el clip o toda la selección. Si ocurre, usa Ctrl+Z.
+#04 Mezcla | Del canal al máster
+Un canal genera o reproduce sonido. El insert lo procesa. El máster reúne las señales que llegan a la salida. Una pista de Playlist indica dónde empieza un clip.
+%route
++01 | Asigna un insert
+En el rack, pulsa la casilla de ruta del canal. M significa salida directa al máster. Elige un insert o crea uno con el nombre del canal. En F9 pulsa su tira para ver los efectos. Puedes renombrar o eliminar el insert desde el menú de su nombre.
++02 | Ajusta la mezcla
+Reproduce la parte más intensa. Baja el fader de las pistas que tapan la voz y usa la panorámica para repartirlas. Mira los medidores del máster. Si la suma satura, reduce los niveles de los canales que llegan a él. El menú de los controles permite restablecer valores.
++03 | Distingue silenciar de escuchar en solo
+En la luz del canal del rack, el clic normal silencia para todos. El clic derecho activa el solo local. Úsalo para encontrar un ruido sin cambiar lo que oyen tus compañeros. Revisa también los silencios de pista y del mezclador.
++04 | Crea un grupo o un envío
+Para controlar varias voces con un fader, dirige sus inserts a un insert de grupo y de ahí al máster. Para compartir una reverberación, crea otro insert, añade la reverb y sube el envío desde cada voz. Así cada voz conserva su ruta principal y aporta su propia cantidad de efecto.
+!Si una ruta no aparece | Comprueba si el destino devuelve la señal al origen. COTOSTUDIO evita conexiones circulares. Para congelar un instrumento, reserva un insert exclusivo. Para voces, consulta la página 26.
+#04 Mezcla | Efectos y automatización
+Los efectos procesan la señal en cadena. La automatización guarda cómo cambia un control a lo largo del arreglo.
++01 | Construye una cadena
+En F9 selecciona una tira y pulsa una ranura vacía. Pulsa un efecto para abrirlo. Con el botón derecho puedes desactivarlo temporalmente, cambiarlo de posición, sustituirlo o quitarlo. Compara el sonido con el efecto activado y desactivado a un volumen parecido.
+=Familia | Un punto de partida
+:EQ y filtro | En el EQ paramétrico arrastra un punto para cambiar frecuencia y ganancia. La rueda cambia el ancho. Doble clic activa o desactiva la banda y el botón derecho permite elegir tipo y pendiente.
+:Compresor y limitador | Suaviza diferencias de nivel o controla picos. Compara antes y después para escuchar si se pierde el ataque.
+:Reverb y delay | Crea espacio o repeticiones. Prueba delay estéreo o ping-pong. El retardo de pista permite ajustar el tiempo de una señal.
+:Chorus y phaser | Aportan movimiento a sonidos sostenidos. Prueba primero en un solo instrumento.
+:Sidechain | Pon el efecto de reducción en el bajo y elige el bombo como señal de control. Ajusta sensibilidad, ataque y recuperación para dejar sitio a cada golpe.
++02 | Dibuja una subida de volumen
+Haz clic derecho en el volumen del canal o insert y crea un clip de automatización. Para otros parámetros, incluidos los de plugins, usa Automatizar en la Playlist. Pulsa el clip y abre la pestaña Automatización.
+Añade puntos con clic, arrástralos para moverlos y bórralos con el botón derecho. Alt permite salir de la rejilla. Deja un primer punto bajo y otro más alto un compás después. Escucha en SONG. La curva también se aplica al exportar la canción.
+!EQ con precisión | Ctrl+arrastrar afina el ajuste. Mayús+clic mantenido aísla la banda en tu equipo. Alt+clic restablece el punto.
+#04 Mezcla | Una cadena para la voz
+Prueba este orden como punto de partida. Activa cada procesador por separado, escucha una frase completa y conserva solo los cambios que te ayuden.
++01 | Corrige primero
+Usa un EQ para reducir el ruido grave si lo oyes. Si las eses sobresalen, añade un de-esser. Localiza la banda con el control de escucha y desactiva esa escucha al terminar. Compara el resultado con y sin el efecto para no quitar claridad.
++02 | Estabiliza el nivel
+Añade un compresor si algunas palabras desaparecen y otras sobresalen. Si solo cambia una parte del espectro, el compresor multibanda permite trabajar por separado con graves, medios y agudos. Conserva los ataques que dan articulación a la voz.
++03 | Añade carácter y espacio
+Prueba distorsión suave para dar textura, o una forma más agresiva para una voz de efecto. El procesador estéreo permite modificar la anchura y el retardo entre lados. Comprueba también la mezcla en mono. Usa envíos de delay y reverb para compartir el ambiente entre varias voces.
++04 | Mide el resultado
+Coloca el medidor de sonoridad LUFS al final del máster. Observa el valor momentáneo, el de los últimos tres segundos y el integrado de la canción. Para comparar dos versiones escucha el mismo tramo a niveles parecidos y comprueba también los picos.
++05 | Guarda la cadena
+En F9 haz clic derecho en el nombre del insert y guarda sus efectos como preajuste de cadena. Escribe un nombre reconocible, por ejemplo «Voz limpia». En otro insert, abre el mismo menú y añade los efectos del preajuste. Se suman a los que ya había.
++06 | Controla el efecto desde otra pista
+En un efecto compatible, abre su menú derecho y elige la fuente de sidechain. Por ejemplo, usa la voz para que un compresor reduzca la base cuando entra la letra. Comprueba el efecto con ambas pistas sonando.
+!En otro equipo | El preajuste se guarda en tu equipo. La cadena incorporada al proyecto requiere que los plugins externos estén disponibles donde se reproduzca. Para entregar el sonido exacto puedes exportar el stem.
+#05 Grabación | Tu primera toma
+Haz una prueba corta antes de grabar una voz completa. Usa auriculares para que la base no vuelva a entrar por el micrófono.
++01 | Prepara la entrada
+En Ajustes comprueba la tarjeta de sonido y la entrada. En F9 crea un insert llamado Voz. Selecciona la entrada mono a la que está conectado el micrófono y comprueba que el insert está armado. Desarma las demás entradas si solo vas a grabar una voz.
++02 | Escucha sin eco
+Habla a la distancia a la que vas a cantar. Ajusta la ganancia de la interfaz para que las partes fuertes no saturen. Si ya te escuchas por la monitorización directa de la interfaz, apaga la de la aplicación para evitar oírte dos veces.
++03 | Graba y revisa
+Activa SONG y haz clic en la regla para marcar el inicio. En el menú derecho de Rec o del metrónomo elige una cuenta previa de uno o dos compases. Pulsa R para grabar y Espacio para terminar. Espera a que aparezca la toma en la Playlist. Desarma el insert y escucha el resultado.
++04 | Corrige únicamente una frase
+Para grabar por entrada y salida automáticas (punch), marca el rango con Ctrl+arrastrar sobre la regla de la Playlist. Configura la reproducción previa en las opciones de grabación. Oirás el contexto antes de entrar. La grabación termina al final del rango y el tema sigue sonando.
+=Modo | Cuándo conviene
+:Normal | Quieres grabar una interpretación seguida, incluso desde varios inserts armados.
+:Punch | Quieres sustituir una frase delimitada y escuchar lo que viene antes.
+:En bucle | Quieres comparar varias interpretaciones del mismo tramo. Usa una sola entrada mono.
+!Antes de repetir | Revisa el rango de la regla y el menú derecho de Rec. Puedes desarmar todos los inserts o armar los que tienen entrada. La selección de entrada es local.
+#05 Grabación | Elige la mejor frase
+El montaje de tomas, también llamado comping, permite combinar interpretaciones sin borrar las fuentes. Cada tramo reproduce una sola pasada.
+%comp
++01 | Fija un bucle en SONG
+Arma un solo insert con una entrada mono. Usa Ctrl+arrastrar en la regla de la Playlist para marcar al menos dos segundos. Haz clic derecho en Rec y elige «Grabar en bucle en este rango». El rango queda fijado al empezar. Este modo desactiva punch y su reproducción previa.
++02 | Graba varias vueltas
+Pulsa R. La cuenta previa suena una vez. Canta tres vueltas y detén la cuarta a mitad con Espacio. La aplicación conserva esa última pasada parcial. Las vueltas comparten una grabación continua y la primera suena inicialmente.
++03 | Monta la voz
+Abre el menú de la toma y elige la opción de escuchar y montar tomas en bucle. Pulsa el nombre de una pasada para escucharla localmente. Arrastra en su fila sobre la frase que prefieras. Por ejemplo, toma la entrada de la segunda y el final de la tercera.
++04 | Suaviza las uniones
+Ajusta el fundido para los próximos cortes y escucha la transición con la base. Ctrl+Z deshace la última elección. Cierra el panel para plegar las tomas. Haz los cambios de frase aquí para mantener alineados los fragmentos.
+!En una sesión | Tus compañeros reciben el audio y el montaje. Hasta que llegue el archivo, la voz puede quedar en silencio. La preescucha de una pasada y el estado del panel son locales.
+#06 Colaboración | Congelar un instrumento
+Si un sintetizador consume demasiada CPU o falta en el equipo de un compañero, puedes imprimir su sonido y conservar el instrumento editable.
++01 | Prepara la ruta
+Asigna el instrumento a un insert exclusivo. Para esta prueba, deja la salida directa al máster. Coloca en la Playlist los patrones que quieres escuchar. El render recorre el arreglo SONG y añade ocho segundos de cola.
++02 | Genera una copia local
+Abre el menú derecho del canal del rack y entra en Congelar instrumento. Elige «Congelar en este equipo». El render incluye los efectos del insert antes del fader. El fader y el máster siguen disponibles para mezclar. Deja terminar el proceso antes de cambiar la fuente.
++03 | Compártela con quien la necesite
+Elige «Publicar render para la sesión». Cada compañero espera la descarga y elige «Usar render publicado» en su equipo. Comprueba el resultado en SONG. En PAT se sigue usando la fuente original, por lo que un compañero sin ese instrumento puede no oírla.
++04 | Vuelve a editar
+Usa «Descongelar en este equipo» para escuchar el instrumento vivo. Si cambias notas, sonidos, efectos o automatización y aparece un aviso de render desactualizado, vuelve a generarlo y publícalo de nuevo. Comprueba de oído los cambios de preset de plugins externos.
+=Necesitas… | Operación
+:Un fragmento nuevo | Convierte un clip en audio desde la Playlist. Trabajas sobre ese pasaje.
+:Aligerar la canción | Congela el canal. Puedes volver a la fuente y elegir la escucha por equipo.
+:Un archivo para enviar | Exporta la mezcla o las pistas con Ctrl+R.
+!Antes de compartir | Escucha el resultado en un segundo equipo cuando sea posible. Cada participante reproduce sus propios archivos y plugins.
+#06 Colaboración | Una canción entre varios
+Usad la versión 2.7 en todos los equipos. El protocolo 15 comprueba la compatibilidad al conectar. Las versiones 2.6 y las preliminares con protocolo 14 no pueden entrar.
++01 | Anfitrión
+Abre la canción y pulsa la insignia de sesión de la parte superior derecha. Elige el puerto y crea la sesión. En la red privada de Tailscale, usa Copiar invitación y pásala en privado. La invitación contiene datos de conexión y por sí sola no autentica a nadie.
++02 | Invitado
+Guarda primero tu trabajo. Pega la invitación en Unirse. Revisa anfitrión, destino y versión antes de conectar. También puedes escribir dirección y puerto o seleccionar un anfitrión reciente. Si trabajáis en la misma red local, usad la dirección del anfitrión en esa red.
++03 | Comprobad que os oís
+En F8 abre Sesión. Comprueba los participantes, cambia tu nombre y usa el chat para acordar quién edita cada parte. Los punteros se ven al coincidir en Playlist o en el mismo instrumento y patrón de F7. Añadid un golpe y comprobad que aparece en ambos equipos. Esperad a que llegue el audio.
++04 | Seguid una reproducción
+Pulsa Escuchar y elige una persona. Su transporte guía el tuyo. Para recuperar Espacio y R, sal desde el botón que muestra a quién sigues. Cada equipo genera el sonido con sus recursos. Si os falta un plugin, usad un render publicado.
+=Alcance | Qué cambia
+:Compartido | Notas, clips, rutas, mezcla, automatizaciones, marcadores y silencios. Acordad los cambios de tempo cuando aparezca la solicitud.
+:Local | Vista, selección, zoom, solo, metrónomo, entrada y armado, favoritos y preescucha. La reproducción es independiente salvo al seguir a alguien.
+:Anfitrión | Puede abrir o iniciar otra canción para el grupo. El invitado puede guardar una copia propia.
+!Si se corta la conexión | Conserva tu ventana abierta. Hay hasta cuatro reintentos cancelables. Para volver a la sesión sin perder cambios, sigue la página siguiente.
+#06 Colaboración | Guardar y recuperar
+La canción editable, una copia de seguridad y un archivo de escucha cumplen funciones distintas. Guarda el proyecto antes de exportar.
++01 | Si se interrumpe una sesión
+Desde el panel de sesión puedes cancelar los reintentos. Si estabas grabando, termina la toma y espera el guardado. Si tu copia cambió o el anfitrión pasó a otro proyecto, busca el borrador local en Archivo o en Projects/Drafts. Comprueba los mensajes por si falta audio.
+En Archivo, abre el último borrador local y verifica la frase. Guarda los cambios posteriores con otro nombre antes de volver a Unirse. Recupera las ediciones divergentes manualmente. Las transferencias incompletas se reinician y se verifican. Si falla el borrador, guarda una copia completa para poder volver. Tras reconectar puedes retomar Escuchar.
++02 | Conserva una versión que puedas abrir
+Ctrl+S guarda el proyecto .cotosong. Ctrl+Mayús+S permite elegir otra ubicación. Conserva la carpeta del proyecto con su audio. Para trasladarlo, incluye los archivos de audio y prueba la copia antes de borrar nada. Los plugins y sus bibliotecas se instalan por separado.
++03 | Recupera un proyecto problemático
+En Ajustes elige la frecuencia de los respaldos automáticos. En Archivo puedes crear o abrir un respaldo y consultar la recuperación del proyecto. Si sospechas de un plugin, sal de la sesión y abre la canción en modo seguro. Los plugins externos quedan desactivados y Guardar crea una copia independiente.
++04 | Reutiliza una configuración
+Archivo permite abrir recientes, guardar una canción como plantilla y decidir con qué plantilla empieza Ctrl+N. Para importar un proyecto .flp, escanea los plugins primero, revisa el informe de sonidos y efectos pendientes y escucha en SONG antes de guardar una copia.
+!Compatibilidad | Los proyectos con montajes de tomas o renders publicados utilizan el formato 3. Al silenciar el original de una conversión rápida o usar ganancia por puntos o efectos por palabra se utiliza el formato 4. Conserva una copia anterior. Borrar tomas no usadas desde Audio es irreversible y afecta a la sesión.
+#07 Entrega | Exportar la mezcla
+Pulsa Ctrl+R o busca «stems» en Ctrl+Mayús+P. La exportación usa una copia de la canción y los recursos disponibles en tu equipo.
+@es-export
+=Elige | Qué obtienes
+:Canción | El arreglo completo con automatización y espacio al final para la cola de los efectos. Revisa la primera y la última nota.
+:Patrón | Una vuelta del patrón activo para usar como loop. Comprueba el empalme reproduciéndolo dos veces.
+:WAV o FLAC | WAV de 24 o 16 bits para trabajar con otros programas. FLAC conserva el audio sin pérdida y ocupa menos espacio.
+:MP3 en Windows | 192 o 320 kbps para enviar una escucha comprimida cuando esté disponible el codificador del sistema.
+:Pistas por separado | Los stems se organizan por insert. Los canales que van directos al máster se agrupan aparte. Asigna inserts distintos antes de exportar si necesitas pistas independientes.
+!Escucha el archivo | Comprueba avisos de audio o plugins ausentes. Si falta una voz, revisa descargas, solos, silencios y renders. Abre el resultado fuera del proyecto y escucha el inicio y el final.
+#07 Entrega | Cuando algo no encaja
+Busca el síntoma y prueba primero el cambio más pequeño. Guarda otra versión antes de reorganizar rutas, sustituir sonidos o recuperar un proyecto.
+=Síntoma | Primera comprobación
+:Veo notas sin sonido | Comprueba PAT o SONG, patrón, canal, silencios y salida. Si el máster se mueve, revisa la salida de audio elegida. Si no se mueve, sigue la ruta desde el canal.
+:El tema repite un compás | Pasa de PAT a SONG. Comprueba también si has activado un bucle de sección y pulsa Parar.
+:La pantalla se mueve | En Ajustes elige seguimiento suave, por páginas o desactivado. Ahí también puedes desactivar las animaciones.
+:No encuentro un canal | Revisa el filtro del rack, el patrón seleccionado y los grupos plegados. Busca su nombre con Ctrl+Mayús+P y vuelve con «Volver».
+:No responde el teclado | Termina de escribir y cierra cualquier diálogo. Haz clic en el editor de destino. Un plugin puede quedarse con las teclas mientras tenga el foco.
+:La voz se oye doble | Comprueba si usas a la vez la monitorización de la interfaz y la de COTOSTUDIO. Desactiva una de ellas.
+:Hay chasquidos | Prueba un búfer mayor en la configuración de audio, desactiva efectos exigentes de uno en uno o congela instrumentos. Un búfer mayor puede aumentar la latencia.
+:No puedo unirme | Comprueba que el anfitrión sigue activo, la red privada, la dirección, el puerto y la versión. Si hay un borrador fallido, guarda una copia antes de reintentar.
+:El render sigue antiguo | Comprueba que estás en SONG, genera el render otra vez y publícalo. En el otro equipo espera la descarga y elige el render actualizado.
+:Me falta una toma | En F8 revisa Audio. Comprueba descargas, el registro y las copias del proyecto. Tras una interrupción conserva los originales de Recordings.
+!Dónde mirar | Ajustes permite mostrar todos los mensajes y abrir la carpeta de datos. Consulta el registro antes de cerrar si una transferencia o un guardado falla.
+#08 Vocal Studio | Instala y actualiza la 2.7.0
+Descarga el paquete de tu sistema desde la publicación de COTOSTUDIO 2.7.0. Si trabajas con otras personas, actualizad todos los equipos antes de abrir una sesión.
+=Sistema | Primer inicio
+:Windows x64 | Extrae el ZIP en una carpeta y abre COTOSTUDIO.exe. En Ajustes comprueba la interfaz y, si usas ASIO, selecciona el controlador de tu dispositivo.
+:Linux x86_64 | Extrae el archivo .tar.gz conservando los permisos. Abre una terminal en la carpeta extraída y ejecuta ./COTOSTUDIO. Necesitas un escritorio X11 o XWayland y audio ALSA.
++01 | Abre una copia del proyecto
+Conserva el proyecto anterior con su carpeta de audio. Abre una copia y guarda con Ctrl+Mayús+S. Si vienes de una edición experimental, localiza manualmente tu proyecto anterior y comprueba la carpeta de datos en Ajustes.
++02 | Comprueba los plugins y las muestras
+Escanea los plugins instalados en este equipo. Si el rack marca un canal con !, abre el editor del sonido. Una muestra ilegible o incompleta debe sustituirse por una copia correcta. Si el archivo sigue llegando de la sesión, espera a que se complete la transferencia.
++03 | Revisa la exportación
+El programa prepara los archivos antes de reemplazar los anteriores. Si falla una pista, comprueba el mensaje, el espacio disponible y la carpeta de destino. Una carpeta reutilizada puede conservar stems de pistas eliminadas. Elige un destino nuevo para entregar solo los actuales.
++04 | Qué cambia en canciones grandes
+El recorte de las conversiones procesa el audio por bloques. También se evitan recorridos repetidos al preparar clips, ordenar la automatización, dibujar notas fantasma y localizar muestras compartidas.
+!Antes de colaborar | Esta edición utiliza el protocolo 15. Una preliminar de la 2.7 con protocolo 14 tampoco es compatible. Asegúrate de que todos descargáis la misma publicación.
+#08 Vocal Studio | Tu espacio de trabajo y tu letra
+Antes de grabar, deja a la vista la Playlist y la letra. Puedes cambiar el aspecto de la ventana sin modificar la canción ni la vista de tus compañeros.
++01 | Elige el tema
+Abre el engranaje de Ajustes y entra en Tema. Prueba Nocturno, Nocturno Studio, Órbita, Boreal, Cabaret o Vector. La elección se guarda en tu equipo. Puedes cambiarla sin cerrar el proyecto.
++02 | Escribe junto al arreglo
+En Archivo abre Mi letra. Escribe o pega el texto y pulsa + Sección para añadir un encabezado. También puedes escribir los títulos entre corchetes, cada uno en su propia línea. Usa Aa para aumentar el tamaño del texto.
+=Ejemplo de letra | Cómo orientarte durante la toma
+:[Estrofa 1] | Escribe debajo la primera frase. Deja una línea vacía antes de cada cambio de parte.
+:[Estribillo] | En Ir a la sección, elige Estribillo para saltar a él sin desplazar todo el texto.
+:[Puente] | Usa otro nombre si hay dos puentes y quieres distinguirlos al grabar.
++03 | Reparte el espacio
+Si abres Mi letra y las dos bibliotecas en una pantalla pequeña, la barra de la Playlist reparte sus herramientas en dos filas. F8 y Alt+F8 te permiten cerrar cada navegador por separado.
++04 | Conserva una copia privada
+El texto se guarda automáticamente en este equipo, fuera del proyecto compartido y de sus respaldos. Al cambiar de canción se guarda también la última edición. Si aparece un error de escritura, copia el texto antes de cerrar.
+!Si cambias de ordenador | La letra de un proyecto guardado se asocia a su ruta local. Si mueves la canción desde el explorador o se la envías a otra persona, lleva una copia del texto por separado.
+#08 Vocal Studio | Graba sin parar la base
+Para repetir una frase mientras suena el arreglo, usa QuickPunch. Si ya conoces los compases exactos de entrada y salida, usa el punch por rango de la página 14.
++01 | Decide cómo te vas a escuchar
+Baja el nivel de los auriculares y detén la reproducción. Haz clic derecho en Grabar y abre Modo grabación o mezcla.
+=Perfil | Cuándo usarlo
+:Mezcla | Para escuchar el máster completo. Vuelve a este modo al terminar de grabar y antes de juzgar la mezcla.
+:Monitorización directa | Te escuchas por la interfaz. Evita mezclar esa señal con otra copia retrasada procedente del programa.
+:Monitorización por software | Quieres oír la entrada a través de COTOSTUDIO. Comprueba el nivel y el retardo con una frase corta.
+Los dos perfiles de grabación omiten en tu escucha los plugins externos del máster y los efectos del máster que declaran latencia. Pueden incluir el limitador. El ajuste es local y no cambia el búfer del dispositivo.
++02 | Prepara la pista
+En F9, elige la entrada del micrófono y arma el insert de voz. Activa SONG. En el menú derecho de Grabar, marca QuickPunch durante la reproducción. Sal de Escuchar si sigues el transporte de otro participante.
++03 | Entra y sal a mano
+Pulsa Espacio para escuchar la base. Justo antes de cantar, pulsa R. Vuelve a pulsar R cuando termines. La base sigue sonando y la toma contiene el intervalo entre las dos pulsaciones. También puedes usar el botón Grabar.
++04 | Revisa la toma
+Detén la reproducción y escucha las entradas y salidas de la frase. Desactiva QuickPunch antes de volver al punch fijo o a las tomas en bucle, ya que tiene prioridad sobre ambos.
+!Para evitar sorpresas | QuickPunch solo conserva el tramo grabado. Entra un poco antes de la primera consonante y deja terminar la última sílaba antes de salir.
+#08 Vocal Studio | Ganancia y efectos por palabra
+Para subir una sílaba o añadir eco al final de una frase, haz clic derecho en el nombre del clip de audio y abre Ganancia del clip y efectos por palabra.
++01 | Acércate a la frase
+Usa la rueda sobre la forma de onda para ampliar. Ver clip entero recupera la vista completa. Si la canción cambia durante la edición, detén la grabación y vuelve a abrir el panel.
++02 | Ajusta el volumen de una palabra
+Elige Envolvente de ganancia. Haz clic para colocar dos puntos antes de la palabra y dos después. Arrastra los dos interiores hacia arriba y deja los exteriores en su nivel original. Así evitas cambiar el resto de la frase.
+=Gesto | Resultado
+:Arrastrar un punto | Cambia su posición y nivel.
+:Mayús + arrastrar | Desplaza toda la curva de ganancia.
+:Clic derecho en un punto | Quita ese punto. Borrar este ajuste limpia la herramienta seleccionada.
++03 | Haz que se repita la última sílaba
+Selecciona un efecto y arrastra sobre la palabra. Prueba una zona corta y escucha el resultado con la base. Para quitar una aplicación, selecciona el mismo efecto y pulsa con el botón derecho en su zona.
+=Efecto | Qué escuchar
+:Delay 1/4 o Delay 1/8 | Eco a negras o corcheas. El tiempo se toma del tempo al inicio del clip.
+:Reverb de sala | Una cola de reverberación en la parte que marques.
+:Teléfono | Una voz de banda estrecha para destacar una respuesta o un adorno.
+!Al recortar | Los puntos y las zonas siguen su posición en el archivo de origen. Cada clip admite hasta 256 puntos de ganancia y 48 zonas de efectos.
+#08 Vocal Studio | Convierte una frase en audio
+Para fijar el sonido que acabas de conseguir, haz clic derecho en el nombre de un patrón o clip de audio y elige Convertir rápidamente a audio.
++01 | Decide qué incluir
+Elige según lo que quieras seguir mezclando después. El máster queda fuera en las tres opciones. La conversión deja hasta ocho segundos para las colas.
+=Opción | Qué se incorpora al archivo
+:Sin efectos (Dry) | El instrumento, los ajustes del clip y su ganancia. Omite efectos por palabra, de canal y de insert.
+:Con efectos (Wet) | Incluye el procesado de la voz, del canal y del insert. Útil cuando quieres fijar la cadena que escuchas.
+:Con efectos y envíos (Wet) | Suma también los retornos de los envíos. Prueba esta opción si la sala o el eco viven en otra pista.
++02 | Compara las versiones
+Aparece un único clip estéreo en una pista libre y audible debajo del original. Se envía directamente al máster para evitar pasar dos veces por la misma cadena. El original queda silenciado. Ctrl+Z deshace la conversión.
++03 | Elige entre conversión rápida y clásica
+Para conservar por separado los instrumentos de un patrón, usa la conversión clásica de la página 10. Si trabajas con un montaje activo de tomas, crea primero un clip independiente. Una señal lateral que provenga de otro clip puede sonar distinta al convertir una parte aislada.
++04 | Mueve el grupo completo
+En el menú derecho del grupo de la Playlist, usa Seleccionar todos los clips del grupo. Revisa la selección antes de desplazar la sección o copiarla con Mayús.
+!Para reducir la carga | Un canal silenciado puede seguir usando CPU. Si tu objetivo es dejar de procesar una cadena pesada, prueba a congelarla como se explica en la página siguiente.
+#08 Vocal Studio | Presets, congelación y rendimiento
+Puedes reutilizar una cadena de voces, dejar parte de ella editable y comprobar qué plugins están consumiendo recursos.
++01 | Guarda una pista de voz
+En el mezclador, haz clic derecho en el nombre del insert y elige Guardar preset de pista. Para reutilizarlo, abre Crear pista desde un preset. Se crea un insert y una pista libre en la Playlist.
+El preset local recuerda el nombre y color de la primera pista asociada, los niveles, los efectos, la salida y los envíos. Vuelve a elegir la entrada y el armado. Las automatizaciones se gestionan por separado. Comprueba el registro si falta un destino o hay nombres repetidos.
++02 | Congela las tomas que comparten un insert
+Desconecta las entradas en vivo. En el menú del canal del rack, elige Congelar insert de voces. El render reúne las tomas que llegan al mismo insert. El fader, los envíos de salida y los buses posteriores siguen activos.
+Si se rechaza la operación, revisa si entran envíos, señales laterales u otros inserts o si el insert mezcla instrumentos y voces. Para volver a grabar, descongela desde el canal de origen.
++03 | Conserva los últimos efectos editables
+Elige Congelar hasta un efecto en este equipo y marca el último que quieras imprimir. Los efectos posteriores siguen activos. Si cambia la cadena o entra una toma nueva, comprueba qué versión suena y vuelve a congelar si hace falta. Para compartir usa un render completo.
++04 | Localiza los plugins que más cuestan
+Abre Archivo y elige Rendimiento de plugins. Observa CPU y latencia durante el pasaje más exigente. Suspender Delay y Reverb de COTO en silencio permite que estos dos efectos descansen al agotarse sus colas. El ajuste es local y los plugins externos siguen procesando.
+!Ejemplo | Congela hasta el compresor y deja el último ecualizador en vivo. Podrás ajustar el brillo mientras escuchas la voz con el resto del arreglo.
+#09 Referencia | Atajos generales
+En Windows y Linux, Mayús equivale a Shift. En algunos teclados portátiles tendrás que mantener Fn para usar las teclas de función.
+=Tecla o combinación | Acción en la ventana principal
+:Espacio | Reproducir o parar. Al parar regresas al marcador verde. También termina la grabación.
+:R | Grabar con los inserts armados. Con QuickPunch activo en SONG, pulsa R para entrar y otra vez para salir sin detener la base.
+:Ctrl + N | Crear una canción con la configuración de inicio elegida.
+:Ctrl + O | Abrir una canción. En sesión, abrir y crear corresponden al anfitrión.
+:Ctrl + S | Guardar la canción.
+:Ctrl + Mayús + S | Guardar como.
+:Ctrl + R | Abrir la exportación de audio.
+:Ctrl + Z | Deshacer tu última acción reversible.
+:Ctrl + Y  /  Ctrl + Mayús + Z | Rehacer.
+:Ctrl + Mayús + P | Buscar acciones y destinos. Prueba «stems», «quitar silencios», un marcador, un canal o un insert.
+=Ventanas | Acción
+:F6 | Mostrar el rack de canales o alternar su ventana flotante.
+:F7 | Mostrar el Piano Roll o alternar su ventana flotante.
+:F8 | Mostrar u ocultar el navegador de patrones, audio y sesión.
+:Alt + F8 | Mostrar u ocultar el panel de Sonidos.
+:F9 | Mostrar el mezclador o alternar su ventana flotante.
+:Tab | Traer el editor del instrumento seleccionado. Dentro de la ventana del plugin, cerrarla si recibe la tecla.
+:Esc | Restaurar la vista maximizada si el panel activo no usa antes la tecla.
+!Buscador | Usa ↑ y ↓ para recorrer resultados, Intro para ejecutar y Esc para cancelar. Las acciones deshabilitadas indican qué falta. Busca «Volver» para recuperar la vista anterior.
+#09 Referencia | Atajos de edición
+Haz clic en el editor antes de usar estas teclas. La Playlist trabaja con clips y el Piano Roll con notas del canal y patrón activos.
+=En ambos editores | Acción
+:P  /  C | Lápiz para dibujar o cuchilla para cortar. En la Playlist también responden P y C con Mayús.
+:Ctrl + A  /  Ctrl + D | Seleccionar todo o quitar la selección.
+:Ctrl + C  /  Ctrl + X | Copiar o cortar.
+:Ctrl + V | Pegar. En F7 conserva los pulsos originales, incluso en otro canal. En Playlist usa el ratón o el inicio de SONG si el puntero está fuera.
+:Ctrl + B | Duplicar a continuación. En Playlist redondea el tramo a compases enteros. En F7 el patrón puede crecer hasta ocho compases.
+:Supr  /  Retroceso | Borrar la selección.
+=Solo en Piano Roll | Acción
+:E | Seleccionar notas con un recuadro.
+:↑  /  ↓ | Subir o bajar un semitono las notas seleccionadas.
+:Ctrl + ↑  /  Ctrl + ↓ | Subir o bajar una octava.
+:Mayús + ↑  /  Mayús + ↓ | Otra forma de subir o bajar una octava.
+:←  /  → | Desplazar la selección un paso de rejilla.
+:Alt + ↑  /  Alt + ↓ | Ir al instrumento anterior o siguiente.
+:Ctrl + L  /  Ctrl + Q | Legato o cuantización a la rejilla.
+=Según el foco | Acción
+:Esc | Quitar selección en Playlist. En el campo de búsqueda de Sonidos, borrar la consulta. En la paleta, cancelar.
+:Intro | Confirmar un diálogo compatible, aplicar el nombre en Sesión, enviar el chat o ajustar al tempo en el campo BPM del clip.
+!Atención en F7 | Sin notas seleccionadas, copiar, cortar, duplicar, legato y cuantizar pueden actuar sobre todas las notas del canal en ese patrón. Para borrar o mover con flechas, selecciona primero.
+#09 Referencia | Gestos de ratón
+La misma combinación puede comportarse de forma distinta sobre una regla, una nota, un borde o una pista. Empieza por ubicar el puntero.
+=Playlist y Piano Roll | Resultado
+:Rueda en la regla | Zoom horizontal alrededor del puntero.
+:Ctrl + rueda en la rejilla | Zoom horizontal. En F7 la rueda sola desplaza las notas verticalmente.
+:Alt al mover o dibujar | Ignorar la rejilla. El borde derecho del audio tiene una función especial.
+:Ctrl + arrastrar en vacío | Seleccionar con un recuadro. Añade Mayús para conservar la selección anterior.
+:Ctrl + clic | Añadir o quitar un clip de la selección. En F7 usa la herramienta E para alternar una nota.
+:Mayús + arrastrar | Copiar al mover una nota, un clip o la selección.
+:Clic derecho en el cuerpo | Borrar. En F7 arrastra con el botón derecho para borrar varias notas. En Playlist puedes borrar toda la selección.
+=Solo en Playlist | Resultado
+:Ctrl + arrastrar en regla | Definir el rango para punch o para grabación en bucle.
+:Mayús + rueda | Desplazamiento horizontal cuando hay espacio para recorrer.
+:Alt + borde derecho | Estirar audio. Añade Mayús para estirar libremente.
+:Mayús + clic en cabecera | Ampliar la selección de pistas desde la primera. Arrastra por los nombres para seleccionar un grupo.
+:Doble clic en el tirador | Restaurar la altura normal de las pistas. Arrastra el tirador para variar la altura.
+=Voces y otros controles | Resultado
+:Mayús + arrastrar la curva | En Ganancia del clip y efectos por palabra, mover toda la envolvente.
+:Clic derecho en una zona | Con el efecto por palabra seleccionado, eliminar esa aplicación.
+:Ctrl + arrastrar en EQ | Ajuste fino. La rueda sobre una banda cambia su ancho.
+:Mayús + clic sostenido en EQ | Escuchar solo la banda mientras mantienes pulsado. Alt+clic restablece la banda.
+:Doble clic en fantasma | Pasar al canal de esa nota. La rueda en el selector de F7 recorre los instrumentos.
+:Botón derecho en Rec | Perfiles, cuenta previa, armado, QuickPunch, punch y bucle. En el metrónomo también abre opciones de grabación.
+!Para volver a empezar | Pulsa el enlace Índice de esta página para volver al mapa de capítulos. Las tres últimas páginas se pueden imprimir como referencia de escritorio.
