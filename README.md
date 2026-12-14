@@ -31,9 +31,9 @@ All participants need protocol 15. Existing songs stay in format 2 or 3 until a 
    On **Windows x64**, extract the Windows ZIP and run **COTOSTUDIO.exe**.
    On **Linux x86_64**, extract the Linux tar.gz, open a terminal in the extracted
    folder and run `./COTOSTUDIO`. Use X11 or XWayland and ALSA. Run `ldd ./COTOSTUDIO`
-   to check for missing libraries. The package is built against glibc 2.43 and the
-   C++ library from GCC 15, so it needs a recent distribution (Arch, CachyOS,
-   Fedora 43 or later); older ones report the missing symbols in `ldd`.
+   to check for missing libraries. The package needs glibc 2.43 and the C++ library
+   symbols up to GLIBCXX_3.4.35, so it runs on a recent distribution (Arch,
+   CachyOS, Fedora 43 or later); older ones report the missing symbols in `ldd`.
    Windows plugins do not load natively on Linux.
    If you used an experimental build, locate the previous project's folder and
    open a copy. Check your data folder in Settings before recording.
