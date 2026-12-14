@@ -40,11 +40,23 @@ bool MainComponent::captureThemes (const juce::File& folder)
         sendLookAndFeelChange();
         gain.sendLookAndFeelChange();
         PluginPerformancePanel cpu (session);
-        for (auto w : { 1280, 1920 })
+        for (auto w : { 1240, 1280, 1366, 1440, 1536, 1600, 1920 })
         {
             setSize (w, w == 1280 ? 800 : 1080);
             resized();
             if (playlist.getBounds().intersects (lyrics->getBounds()) || ! getLocalBounds().contains (lyrics->getBounds())) return false;
+            juce::Array<juce::Rectangle<int>> controls;
+            for (auto* child : playlist.getChildren())
+                if (dynamic_cast<juce::Button*> (child) || dynamic_cast<juce::ComboBox*> (child))
+                {
+                    auto bounds = child->getBounds();
+                    if (bounds.getWidth() < 30 || bounds.getHeight() < 20 || ! playlist.getLocalBounds().contains (bounds)) return false;
+                    for (auto other : controls)
+                        if (other.intersects (bounds)) return false;
+                    controls.add (bounds);
+                }
+            if (controls.size() != 7) return false;
+            if (w != 1280 && w != 1920) continue;
             if (! save (prefix + juce::String (w), createComponentSnapshot (getLocalBounds()))) return false;
         }
         for (float scale : { 1.0f, 1.5f })
@@ -58,8 +70,8 @@ bool MainComponent::captureThemes (const juce::File& folder)
             TRANS ("With effects (Wet)"), TRANS ("With effects and sends (Wet)"), TRANS ("Clip gain and word effects..."),
             TRANS ("Save track preset..."), TRANS ("Create track from preset"), TRANS ("Select all clips in this group"),
             TRANS ("Freeze on this computer"), TRANS ("Freeze through effect locally"), TRANS ("Publish render for session"),
-            TRANS ("QuickPunch during playback"), TRANS ("Recording / mixing mode"), TRANS ("Mix · full master chain"),
-            TRANS ("Record · direct monitoring"), TRANS ("Record · software monitoring"),
+            TRANS ("QuickPunch during playback"), TRANS ("Recording / mixing mode"), TRANS (juce::String::fromUTF8 ("Mix · full master chain")),
+            TRANS (juce::String::fromUTF8 ("Record · direct monitoring")), TRANS (juce::String::fromUTF8 ("Record · software monitoring")),
             TRANS ("Record skips heavy master FX locally. Check volume first.") };
         int width = 0, height = 0;
         for (auto label : items)
