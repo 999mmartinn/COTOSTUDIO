@@ -1330,7 +1330,7 @@ public:
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
                              clipLength (*edit, cache, clip), colour.interpolatedWith (theme::colours::text, 0.48f));
 
-            drawLabel (g, ((bool) clip["bounceMuted"] ? TRANS ("Muted") + " · " : juce::String()) + pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
+            drawLabel (g, ((bool) clip["bounceMuted"] ? TRANS ("Muted") + juce::String::fromUTF8 (" · ") : juce::String()) + pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
         }
 
@@ -1751,9 +1751,9 @@ public:
 
         if (roomForText)
         {
-            name = ((bool) clip["bounceMuted"] ? TRANS ("Muted") + " · " : juce::String()) + assetName (hash);
+            name = ((bool) clip["bounceMuted"] ? TRANS ("Muted") + juce::String::fromUTF8 (" · ") : juce::String()) + assetName (hash);
             if (clip.hasProperty ("compGroup"))
-                name = TRANS ("Take") + " " + juce::String (1 + (int) clip["compPass"]) + "  ·  " + name;
+                name = TRANS ("Take") + " " + juce::String (1 + (int) clip["compPass"]) + juce::String::fromUTF8 ("  ·  ") + name;
             const auto gain = getClipGainDb (clip);
             const auto pitch = getClipPitch (clip);
             const auto speed = getClipSpeed (clip);
