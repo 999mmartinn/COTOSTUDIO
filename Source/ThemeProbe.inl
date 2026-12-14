@@ -81,11 +81,15 @@ bool MainComponent::captureThemes (const juce::File& folder)
             width = juce::jmax (width, w);
         }
         juce::Image image (juce::Image::RGB, width, height * items.size(), true);
-        juce::Graphics g (image);
-        g.fillAll (theme::colours::menu);
-        for (int i = 0; i < items.size(); ++i)
-            theme::look().drawPopupMenuItem (g, { 0, i * height, width, height }, false, i != 16,
-                i == 2, i == 11, i == 0 || i == 9 || i == 12, items[i], {}, nullptr, nullptr);
+        // End the Direct2D draw before reading the backing pixels for the PNG.
+        {
+            juce::Graphics g (image);
+            g.fillAll (theme::colours::menu);
+            for (int i = 0; i < items.size(); ++i)
+                theme::look().drawPopupMenuItem (g, { 0, i * height, width, height }, false, i != 16,
+                    i == 2, i == 11, i == 0 || i == 9 || i == 12, items[i], {}, nullptr, nullptr);
+        }
+        if (image.getPixelAt (0, 0).getBrightness() == 0.0f) return false;
         if (! save (prefix + "labels", image)) return false;
     }
     return true;
