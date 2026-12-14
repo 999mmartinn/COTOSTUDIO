@@ -63,7 +63,8 @@ struct Processor
             const int count = std::min (block, numSamples - base);
 
             // For dense edits only, reject words outside this block once.
-            // Use the exact source-time arithmetic below at both endpoints.
+            // Clip speed is positive, so source time increases. Use the exact
+            // source-time arithmetic below at both endpoints.
             Edits::Word active[Edits::maxWords];
             auto* words = edits.words.data();
             size_t numWords = edits.words.size();

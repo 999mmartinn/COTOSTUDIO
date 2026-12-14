@@ -165,7 +165,7 @@ float SamplerEditor::fractionAtX (float x) const
 juce::String SamplerEditor::makeWaveKey() const
 {
     juce::String key;
-    key << plugin.getLoadedHash() << ";" << (int) plugin.getPeaks().size() << ";" << wave.toString();
+    key << plugin.getLoadedHash() << ";" << (int) plugin.hasLoadError() << ";" << (int) plugin.getPeaks().size() << ";" << wave.toString();
 
     for (auto* p : { plugin.startParam, plugin.endParam, plugin.fadeInParam, plugin.fadeOutParam, plugin.reverseParam })
         key << ";" << p->getCurrentValue();
@@ -200,9 +200,14 @@ void SamplerEditor::renderWave()
     {
         g.setColour (lcdMuted);
         g.setFont (theme::ui (13.0f, theme::Weight::medium));
-        g.drawText (plugin.getAsset().isEmpty() ? TRANS ("No sound yet: drop one on this channel in the rack")
-                                                : TRANS ("The sound is still arriving..."),
-                    wave, juce::Justification::centred, false);
+        auto message = plugin.getAsset().isEmpty() ? TRANS ("No sound yet: drop one on this channel in the rack")
+                                                    : TRANS ("The sound is still arriving...");
+        if (plugin.hasLoadError())
+        {
+            g.setColour (amber);
+            message = TRANS ("Cannot read this sample. Replace it with a complete file.");
+        }
+        g.drawFittedText (message, wave.reduced (6, 0), juce::Justification::centred, 2);
         return;
     }
 

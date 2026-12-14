@@ -5244,10 +5244,10 @@ private:
                         return false;
                 }
                 s->loadSample (sample.hash, broken);
-                if (s->getLoadedHash().isNotEmpty())
+                if (s->getLoadedHash().isNotEmpty() || ! s->hasLoadError())
                     return false;
                 s->loadSample (sample.hash, samples.getFile (sample.hash));
-                if (s->getLoadedHash() != sample.hash)
+                if (s->getLoadedHash() != sample.hash || s->hasLoadError())
                     return false;
 
                 s->initialise ({ te::TimePosition(), sr, 512 });

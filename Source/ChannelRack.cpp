@@ -240,13 +240,15 @@ public:
             revisionChecked = juce::Time::getMillisecondCounter();
             outdated = compiler->frozen.selected (channelID).source != freeze::revision (t->edit, *t);
         }
-        name.setButtonText ((frozen ? (outdated ? TRANS ("Outdated") : TRANS ("Render")) + juce::String::fromUTF8 (" · ")
+        const auto* sampler = dynamic_cast<SamplerPlugin*> (song::getInstrument (*t));
+        const bool unreadable = sampler && sampler->hasLoadError();
+        name.setButtonText (juce::String (unreadable ? "! " : "") + (frozen ? (outdated ? TRANS ("Outdated") : TRANS ("Render")) + juce::String::fromUTF8 (" · ")
                                     : juce::String()) + t->getName());
         const bool selected = rack.state.getSelectedChannel() == t;
         name.setColour (juce::TextButton::buttonColourId,
                         selected ? EditorState::channelColour (index) : theme::colours::well);
         name.setColour (juce::TextButton::textColourOffId, selected ? theme::colours::accentText : theme::colours::text);
-        theme::setIcon (name, song::isSamplerChannel (*t) ? theme::Icon::wave : song::isAudioChannel (*t) ? theme::Icon::wave : theme::Icon::none);
+        theme::setIcon (name, (sampler || song::isAudioChannel (*t)) ? theme::Icon::wave : theme::Icon::none);
 
         if (auto* edit = rack.state.getEdit())
         {

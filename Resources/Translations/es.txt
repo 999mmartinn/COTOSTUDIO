@@ -1451,3 +1451,5 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "With effects and sends (Wet)" = "Con efectos y envíos (Wet)"
 "Without effects (Dry)" = "Sin efectos (Dry)"
 "Write here…" = "Escribe aquí…"
+"Cannot read this sample. Replace it with a complete file." = "No se puede leer esta muestra. Sustitúyela por un archivo completo."
+"Cannot create the export file" = "No se puede crear el archivo de exportación"

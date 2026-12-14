@@ -145,7 +145,10 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
     auto addJob = [this, mp3] (te::RenderSpecification spec, const juce::File& finalFile, bool isStem) -> bool
     {
         if (finalFile.isDirectory() || finalFile.getParentDirectory().createDirectory().failed())
+        {
+            result.error = TRANS ("Cannot create the export file") + ": " + finalFile.getFullPathName();
             return false;
+        }
 
         // Private siblings keep publication on the same filesystem.
         const auto token = ".coto-" + juce::Uuid().toString();
@@ -180,7 +183,7 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
     {
         queue.reset();
         cleanUp();
-        return "Couldn't set up the export (is the song silent?)";
+        return result.error.isNotEmpty() ? result.error : juce::String ("Couldn't set up the export (is the song silent?)");
     }
 
     if (opts.stems)
@@ -190,7 +193,7 @@ juce::String Exporter::start (const juce::ValueTree& songState, const Options& o
         {
             queue.reset();
             cleanUp();
-            return "Couldn't set up all the stems";
+            return result.error.isNotEmpty() ? result.error : juce::String ("Couldn't set up all the stems");
         };
 
         auto stem = base;

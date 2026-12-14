@@ -69,6 +69,7 @@ public:
     void loadSample (const juce::String& hash, const juce::File& file);
 
     /** The fingerprint of the sound loaded right now ("" = none), and its length. */
+    bool hasLoadError() const noexcept                 { return failedSize >= 0; }
     juce::String getLoadedHash() const                  { return loadedFromFile ? loadedHash : juce::String(); }
     double getSampleSeconds() const                     { return sampleSeconds.load(); }
 
