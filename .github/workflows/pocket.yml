@@ -1,0 +1,23 @@
+name: Pocket simulator probe
+
+on:
+  push:
+    branches: [qa/pocket-simulator]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    if: github.event.created && !github.event.deleted && github.repository == '999mmartinn/COTOSTUDIO'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Tracktion and JUCE
+        run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --checkout --depth 1
+      - name: Build and run offline probe on a temporary iPhone simulator
+        run: bash pocket/simulator.sh
