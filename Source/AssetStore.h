@@ -45,6 +45,9 @@ public:
         Never removes the source. Call from a background worker; cancellation is cooperative. */
     ImportResult importRecording (const juce::File&, std::function<bool()> shouldCancel);
 
+    /** Strict WAV import with a trimmed tail. An empty hash without an error means silence. */
+    ImportResult importBounce (const juce::File&, double minimumSeconds, std::function<bool()> shouldCancel);
+
     static juce::String fingerprint (const juce::File&);
 
     /** Takes a file that claims to be this asset (e.g. from a saved song) into the store,
@@ -96,7 +99,8 @@ public:
     static void retryPendingDeletes (const juce::File& storeFolder);
 
 private:
-    ImportResult import (const juce::File&, bool strict, const std::function<bool()>& shouldCancel);
+    ImportResult import (const juce::File&, bool strict, const std::function<bool()>& shouldCancel,
+                         double minimumSeconds = -1.0);
     juce::File folder;
     juce::StringArray addedSinceMark;
     juce::CriticalSection addedLock;

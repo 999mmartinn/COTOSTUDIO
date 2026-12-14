@@ -3057,6 +3057,44 @@ private:
 
         //==============================================================================
         // Audio clips and file sharing
+        steps.push_back ({ "Bounce import: trim across blocks, preserve silence and reject missing, cancelled or truncated WAVs",
+            [this]
+            {
+                AssetStore store (testRoot.getChildFile ("bounce-verified"));
+                const auto raw = testRoot.getChildFile ("bounce-check.wav");
+                auto make = [&] (int impulse)
+                {
+                    raw.deleteFile();
+                    juce::WavAudioFormat wav;
+                    std::unique_ptr<juce::OutputStream> out (raw.createOutputStream());
+                    auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (48000)
+                                                            .withNumChannels (2).withBitsPerSample (24));
+                    juce::AudioBuffer<float> data (2, 32768);
+                    data.clear();
+                    if (impulse >= 0)
+                        data.setSample (1, impulse, 0.5f);
+                    data.setSample (0, 32767, 0.0009f);
+                    return writer && writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
+                };
+                bool ok = store.importBounce (raw, 0.0, {}).error.isNotEmpty() && make (-1);
+                auto silence = store.importBounce (raw, 0.0, {});
+                ok = ok && silence.error.isEmpty() && ! silence.ok();
+                for (int i : { 0, 8191, 8192, 16383, 16384, 32767 })
+                {
+                    ok = ok && make (i);
+                    const auto sound = store.importBounce (raw, 0.125, {});
+                    const int keep = juce::jlimit (6000, 32768, i + 2400);
+                    ok = ok && sound.ok() && juce::roundToInt (sound.lengthSeconds * 48000) == keep;
+                }
+                ok = ok && store.importBounce (raw, 0.0, [] { return true; }).error.isNotEmpty();
+                {
+                    juce::FileOutputStream stream (raw);
+                    ok = ok && stream.setPosition (raw.getSize() / 2) && stream.truncate().wasOk();
+                }
+                checks["bounceImport"] = ok && store.importBounce (raw, 0.0, {}).error.isNotEmpty();
+            },
+            [this] { return checks["bounceImport"]; }, 4000 });
+
         steps.push_back ({ "Recording import: a verified FLAC is published and a cancelled conversion leaves the raw take intact",
             [this]
             {

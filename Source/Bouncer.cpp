@@ -198,13 +198,13 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
                      + (mode == Mode::dry ? " (Dry)" : " (Wet)");
         job.destination = folder.getChildFile ("bounce-" + juce::Uuid().toString() + ".wav");
 
-        if (te::validateRenderSpecification (*copy, job).failed())
-            continue;
-
-        auto planned_ = te::createRenderJob (*copy, job);
-
+        auto planned_ = te::validateRenderSpecification (*copy, job).failed() ? std::nullopt : te::createRenderJob (*copy, job);
         if (! planned_.has_value())
-            continue;
+        {
+            queue.reset();
+            cleanUp();
+            return "Couldn't set up the bounce for " + s.name;
+        }
 
         planned_->params.checkNodesForAudio = false;   // a silent channel still gives a (silent) file
         planned_->name = s.name;
@@ -215,6 +215,7 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
 
     if (planned.empty())
     {
+        queue.reset();
         cleanUp();
         return "Couldn't set up the bounce";
     }
@@ -355,97 +356,54 @@ void Bouncer::rendersFinished()
     if (! running)
         return;
 
-    if (result.mode != Mode::replace)
-        for (auto& job : queue->getJobs())
-            if (cancelled || job->getState() != te::RenderQueue::Job::State::completed)
-            {
-                result.error = cancelled ? TRANS ("Render cancelled") : TRANS ("Render failed");
-                finish();
-                return;
-            }
+    for (auto& job : queue->getJobs())
+        if (cancelled || job->getState() != te::RenderQueue::Job::State::completed)
+        {
+            result.error = cancelled ? TRANS ("Render cancelled") : TRANS ("Render failed") + ": " + job->getName();
+            finish();
+            return;
+        }
 
     // Trimming and adding to the store reads and writes whole files: in the background.
     pool.addJob ([this, weak = juce::WeakReference<Bouncer> (this), jobs = planned, minSeconds = clipSeconds]
     {
         std::vector<Part> parts;
         int silent = 0;
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
+        juce::String error;
 
-        for (auto& p : jobs)
+        for (const auto& p : jobs)
         {
-            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (p.file));
-
-            if (reader == nullptr || reader->lengthInSamples <= 0)
-            {
-                ++silent;
-                p.file.deleteFile();
-                continue;
-            }
-
-            const int numChannels = (int) juce::jmax (1u, reader->numChannels);
-            const int length = (int) reader->lengthInSamples;
-            juce::AudioBuffer<float> audio (numChannels, length);
-            reader->read (&audio, 0, length, 0, true, true);
-            const double rate = reader->sampleRate;
-            reader = nullptr;
+            if (cancelled)
+                break;
+            auto imported = assets.importBounce (p.file, minSeconds, [this] { return cancelled.load(); });
             p.file.deleteFile();
-
-            // Where the sound ends (-60 dB): the clip lasts at least as long as the original.
-            int last = -1;
-
-            for (int ch = 0; ch < numChannels; ++ch)
-                for (int i = length; --i > last;)
-                    if (std::abs (audio.getSample (ch, i)) > 0.001f)
-                    {
-                        last = i;
-                        break;
-                    }
-
-            if (last < 0)
+            if (imported.error.isNotEmpty())
             {
-                ++silent;
-                continue;
+                error = p.channelName + ": " + imported.error;
+                break;
             }
-
-            const int keep = juce::jlimit (1, length, juce::jmax ((int) std::ceil (minSeconds * rate), last + (int) (0.05 * rate)));
-            const auto trimmed = p.file.getSiblingFile (p.file.getFileNameWithoutExtension() + " trimmed.wav");
-
-            {
-                juce::WavAudioFormat wav;
-                std::unique_ptr<juce::OutputStream> out (trimmed.createOutputStream());
-
-                if (out == nullptr)
-                    continue;
-
-                auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
-                                                          .withNumChannels (numChannels).withBitsPerSample (24));
-
-                if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, keep))
-                {
-                    trimmed.deleteFile();
-                    continue;
-                }
-            }
-
-            auto imported = weak != nullptr ? assets.importAudioFile (trimmed) : AssetStore::ImportResult();
-            trimmed.deleteFile();
-
             if (imported.ok())
-                parts.push_back ({ p.channelID, p.channelName, imported, keep / rate });
+                parts.push_back ({ p.channelID, p.channelName, imported, imported.lengthSeconds });
+            else
+                ++silent;
         }
 
-        juce::MessageManager::callAsync ([weak, parts, silent]
+        juce::MessageManager::callAsync ([weak, parts, silent, error]
         {
             if (weak == nullptr)
                 return;
 
-            weak->result.parts = parts;
-            weak->result.silentChannels = silent;
-
-            if (parts.empty())
-                weak->result.error = silent > 0 ? "The clip renders silent on this PC (a plugin missing here?)" : "The bounce failed";
-
+            if (weak->cancelled)
+                weak->result.error = TRANS ("Render cancelled");
+            else if (error.isNotEmpty())
+                weak->result.error = error;
+            else if (parts.empty())
+                weak->result.error = "The clip renders silent on this PC (a plugin missing here?)";
+            else
+            {
+                weak->result.parts = parts;
+                weak->result.silentChannels = silent;
+            }
             weak->finish();
         });
     });
@@ -497,11 +455,10 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
     if (! original.isValid())
         return added;   // deleted meanwhile (or another song): nothing to replace
 
+    // Keep asset, channel and clip creation in one reversible action.
+    edit.getUndoManager().beginNewTransaction();
     const int firstLane = original[song::ids::lane];
     const bool quick = r.mode != Mode::replace;
-    if (! quick)
-        song::removeClip (edit, original);
-
     auto laneIsFree = [&edit] (int lane, double start, double end)
     {
         for (auto& c : song::getClips (edit))
@@ -533,7 +490,10 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
         auto clip = song::addImportedAudio (edit, part.audio, part.channelName + ".wav", lane, r.startBeat);
 
         if (! clip.isValid())
-            continue;
+        {
+            edit.getUndoManager().undoCurrentTransactionOnly();
+            return {};
+        }
 
         clip.setProperty (song::ids::duration, juce::jmax (0.01, part.seconds), &edit.getUndoManager());
 
@@ -553,5 +513,7 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
         added.add (clip);
     }
 
+    if (! quick)
+        song::removeClip (edit, original);
     return added;
 }

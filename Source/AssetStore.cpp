@@ -236,7 +236,13 @@ AssetStore::ImportResult AssetStore::importRecording (const juce::File& source, 
     return import (source, true, shouldCancel);
 }
 
-AssetStore::ImportResult AssetStore::import (const juce::File& source, bool strict, const std::function<bool()>& shouldCancel)
+AssetStore::ImportResult AssetStore::importBounce (const juce::File& source, double minimumSeconds, std::function<bool()> shouldCancel)
+{
+    return import (source, true, shouldCancel, juce::jmax (0.0, minimumSeconds));
+}
+
+AssetStore::ImportResult AssetStore::import (const juce::File& source, bool strict, const std::function<bool()>& shouldCancel,
+                                             double minimumSeconds)
 {
     ImportResult result;
     juce::AudioFormatManager formats;
@@ -272,6 +278,43 @@ AssetStore::ImportResult AssetStore::import (const juce::File& source, bool stri
     {
         result.error = cancelError;
         return result;
+    }
+
+    auto length = reader->lengthInSamples;
+    if (minimumSeconds >= 0.0)
+    {
+        // Bounce WAVs may have long release tails. Find the last sample above -60 dB
+        // backwards, then encode only the retained prefix in the regular FLAC pass.
+        constexpr int window = 8192;
+        juce::AudioBuffer<float> scan (2, window);
+        juce::int64 last = -1;
+        for (auto end = length; end > 0 && last < 0;)
+        {
+            const int n = (int) std::min<juce::int64> (window, end);
+            end -= n;
+            if (cancelled())
+            {
+                result.error = cancelError;
+                return result;
+            }
+            recordingInput->shortRead = false;
+            if (! reader->read (&scan, 0, n, end, true, true) || recordingInput->shortRead)
+            {
+                result.error = "Incomplete bounce: " + source.getFileName();
+                return result;
+            }
+            for (int i = n; --i >= 0;)
+                if (std::abs (scan.getSample (0, i)) > 0.001f || std::abs (scan.getSample (1, i)) > 0.001f)
+                {
+                    last = end + i;
+                    break;
+                }
+        }
+        if (last < 0)
+            return result;
+
+        const auto minimum = (juce::int64) std::ceil (minimumSeconds * reader->sampleRate);
+        length = juce::jlimit ((juce::int64) 1, length, juce::jmax (minimum, last + (juce::int64) (0.05 * reader->sampleRate)));
     }
 
     // Write a FLAC copy into the store under a unique temporary name.
@@ -317,9 +360,9 @@ AssetStore::ImportResult AssetStore::import (const juce::File& source, bool stri
         juce::int64 position = 0;
         bool cutShort = false;
 
-        while (position < reader->lengthInSamples && ! cutShort)
+        while (position < length && ! cutShort)
         {
-            int count = (int) juce::jmin ((juce::int64) blockSize, reader->lengthInSamples - position);
+            int count = (int) juce::jmin ((juce::int64) blockSize, length - position);
 
             if (cancelled())
             {
