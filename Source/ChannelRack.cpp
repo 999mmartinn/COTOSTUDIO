@@ -1042,7 +1042,7 @@ void ChannelRack::showAddChannelMenu()
     });
 }
 
-void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
+void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish, int through)
 {
     auto& session = state.session;
     if (freezer.isRunning() || session.isRecording() || ! session.getSync())
@@ -1059,7 +1059,7 @@ void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
     const auto sequence = session.getSync()->getPluginChangeSequence();
     const auto selected = session.getCompiler()->frozen.selected (id);
     auto& store = session.getAssetStore();
-    if (publish && selected.valid() && selected.source == source && store.has (selected.hash))
+    if (publish && selected.through < 0 && selected.valid() && selected.source == source && store.has (selected.hash))
     {
         // Publish the exact audio in use, including non-deterministic instruments.
         AssetStore::ImportResult file;
@@ -1072,7 +1072,7 @@ void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
         return session.logMessage (TRANS ("Render published. Each participant selects playback locally."));
     }
     auto error = freezer.freeze (snapshot, id,
-        [safe = juce::Component::SafePointer<ChannelRack> (this), root = track.edit.state, id, source, sequence, publish]
+        [safe = juce::Component::SafePointer<ChannelRack> (this), root = track.edit.state, id, source, sequence, publish, through]
         (const Bouncer::Result& result)
     {
         if (! safe)
@@ -1092,7 +1092,7 @@ void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
             return current.logMessage (TRANS ("Source changed during rendering. Render discarded."));
 
         const auto& file = result.parts.front().audio;
-        freeze::Render render { file.hash, source, song::getRoute (*channel), file.lengthSeconds };
+        freeze::Render render { file.hash, source, song::getRoute (*channel), file.lengthSeconds, through };
         if (publish)
         {
             render.publish (*channel, file);
@@ -1107,7 +1107,7 @@ void ChannelRack::freezeChannel (te::AudioTrack& track, bool publish)
             current.logMessage (TRANS ("Local render selected for SONG playback"));
         }
         safe->refresh();
-    });
+    }, through);
     session.logMessage (error.isNotEmpty() ? error : TRANS ("Rendering the song and eight seconds of tail..."));
 }
 
@@ -1133,7 +1133,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
     m.addItem (6, TRANS ("Piano roll (full screen)"), ! song::isAudioChannel (*track));
     m.addSeparator();
 
-    if (! song::isAudioChannel (*track) && state.session.getCompiler())
+    if (state.session.getCompiler())
     {
         juce::PopupMenu menu;
         auto& playback = state.session.getCompiler()->frozen;
@@ -1154,7 +1154,21 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         if (why.isNotEmpty())
             menu.addItem (-1, why, false);
         const bool ready = why.isEmpty() && ! freezer.isRunning() && ! state.session.isRecording();
+        if (song::isAudioChannel (*track))
+            menu.addItem (-1, TRANS ("All vocal takes on this insert") + " · " + juce::String (freeze::sources (*edit, *track).size()), false);
         menu.addItem (10, TRANS ("Freeze on this computer"), ready);
+        if (ready)
+            if (auto* insert = song::resolveRoute (*edit, *track))
+            {
+                juce::PopupMenu prefix;
+                int n = 0;
+                for (auto* fx : song::getInsertEffects (*insert))
+                {
+                    ++n;
+                    prefix.addItem (30000 + n, juce::String (n) + " · " + fx->getName());
+                }
+                if (n > 0) menu.addSubMenu (TRANS ("Freeze through effect locally"), prefix);
+            }
         menu.addItem (11, TRANS ("Publish render for session"), ready);
         if (freezer.isRunning())
             menu.addItem (14, TRANS ("Cancel render"));
@@ -1169,7 +1183,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
             menu.addItem (13, text, here && freeze::blocked (*edit, *track, false).isEmpty()
                                          && shared.insert == song::getRoute (*track));
         }
-        m.addSubMenu (TRANS ("Freeze instrument"), menu);
+        m.addSubMenu (song::isAudioChannel (*track) ? TRANS ("Freeze vocal insert") : TRANS ("Freeze instrument"), menu);
     }
 
     // Our own instruments: "Edit sound..." (FL's channel settings). Plugins: their own window.
@@ -1227,6 +1241,8 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         if (t == nullptr || result == 0)
             return;
 
+        if (result > 30000 && root == e->state)
+            return freezeChannel (*t, false, result - 30000);
         if (result >= 10 && result <= 14)
         {
             auto* compiler = state.session.getCompiler();

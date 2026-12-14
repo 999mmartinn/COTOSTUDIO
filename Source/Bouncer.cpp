@@ -25,12 +25,14 @@ static juce::ValueTree findClipIn (te::Edit& edit, const juce::String& sid)
     return {};
 }
 
-juce::String Bouncer::start (const juce::ValueTree& songState, const juce::String& clipSid, std::function<void (const Result&)> done)
+juce::String Bouncer::start (const juce::ValueTree& songState, const juce::String& clipSid, std::function<void (const Result&)> done, Mode mode)
 {
-    if (running)
+    if (running || queue)
         return "Still bouncing the last clip";
 
     result = {};
+    cancelled = false;
+    result.mode = mode;
     result.clipSid = clipSid;
     planned.clear();
     onDone = std::move (done);
@@ -103,11 +105,32 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
             song::setLaneGroupMuted (*copy, g.sid, false);
     }
 
+    // Quick renders are single stereo files, ready for a clean route on every PC.
+    // Keep instrument synthesis, clip edits and automation, never the master chain.
+    if (mode != Mode::replace)
+    {
+        clip.removeProperty ("bounceMuted", nullptr);
+        for (auto& src : sources)
+        {
+            src.track->setMute (false);
+            if (mode == Mode::dry)
+            {
+                for (auto* fx : song::getEffects (*src.track))
+                    fx->deleteFromParent();
+                song::setRoute (*copy, *src.track, {});
+            }
+        }
+        if (mode != Mode::wetWithSends)
+            for (auto send : song::getSends (*copy))
+                song::removeSend (*copy, send);
+    }
+
     // Each channel plays straight out in the copy: rendered on its own, a channel routed into
     // an insert would be silent (its sound goes on into the insert, which isn't rendered).
     // The new audio goes through that same insert afterwards (see apply).
-    for (auto& src : sources)
-        song::setRoute (*copy, *src.track, {});
+    if (mode == Mode::replace)
+        for (auto& src : sources)
+            song::setRoute (*copy, *src.track, {});
 
     compiler = std::make_unique<PatternCompiler> (*copy, assets);
     compiler->setSongMode (true);
@@ -137,8 +160,12 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
     for (auto& s : sources)
     {
         auto job = spec;
-        job.tracks = { s.track->itemID };
-        job.destination = folder.getNonexistentChildFile ("bounce", ".wav", false);
+        if (mode == Mode::replace)
+            job.tracks = { s.track->itemID };
+        else
+            s.name = (song::isAudioClip (clip) ? s.name : song::findPattern (*copy, clip[song::ids::pattern].toString())[song::ids::name].toString())
+                     + (mode == Mode::dry ? " (Dry)" : " (Wet)");
+        job.destination = folder.getChildFile ("bounce-" + juce::Uuid().toString() + ".wav");
 
         if (te::validateRenderSpecification (*copy, job).failed())
             continue;
@@ -152,6 +179,7 @@ juce::String Bouncer::start (const juce::ValueTree& songState, const juce::Strin
         planned_->name = s.name;
         queue->addJob (std::move (*planned_));
         planned.push_back ({ song::getChannelID (*s.track), s.name, job.destination });
+        if (mode != Mode::replace) break;
     }
 
     if (planned.empty())
@@ -174,7 +202,7 @@ void Bouncer::cancel()
 }
 
 juce::String Bouncer::freeze (const juce::ValueTree& snapshot, const juce::String& id,
-                              std::function<void (const Result&)> done)
+                              std::function<void (const Result&)> done, int through)
 {
     if (running || queue != nullptr)
         return TRANS ("A render is already running");
@@ -190,6 +218,21 @@ juce::String Bouncer::freeze (const juce::ValueTree& snapshot, const juce::Strin
         return fail (reason);
 
     auto* insert = song::resolveRoute (*copy, *channel);
+    // Print the sum entering this bus. Leave sends and downstream buses live.
+    song::setRoute (*copy, *insert, {});
+    for (auto s : song::getSendsFrom (*copy, insert->itemID.toString()))
+        song::removeSend (*copy, s);
+    if (through >= 0)
+    {
+        auto fx = song::getInsertEffects (*insert);
+        if (through > fx.size()) return fail (TRANS ("Chain changed"));
+        for (int i = through; i < fx.size(); ++i) fx[i]->deleteFromParent();
+    }
+    for (auto* member : ::freeze::sources (*copy, *channel))
+        for (auto c : song::getClips (*copy))
+            if (song::isAudioClip (c) && c[song::ids::ch].toString() == song::getChannelID (*member)
+                && ! assets.has (c[song::ids::asset].toString()))
+                return fail (TRANS ("Wait for the sample to arrive"));
     // Remove only the copy's insert fader, including its automation. The live
     // fader and master continue to act on the resulting file exactly once.
     if (auto* fader = song::getVolumePlugin (*insert))
@@ -415,7 +458,9 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
         return added;   // deleted meanwhile (or another song): nothing to replace
 
     const int firstLane = original[song::ids::lane];
-    song::removeClip (edit, original);
+    const bool quick = r.mode != Mode::replace;
+    if (! quick)
+        song::removeClip (edit, original);
 
     auto laneIsFree = [&edit] (int lane, double start, double end)
     {
@@ -427,18 +472,20 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
         return true;
     };
 
-    int nextLane = firstLane;
+    const auto audible = song::getAudibleLanes (edit);
+    int nextLane = firstLane + (quick ? 1 : 0);
 
     for (size_t i = 0; i < r.parts.size(); ++i)
     {
         auto& part = r.parts[i];
         const double endBeat = song::secondsToBeats (edit, song::beatsToSeconds (edit, r.startBeat) + part.seconds);
-        int lane = i == 0 ? firstLane : -1;
+        int lane = ! quick && i == 0 ? firstLane : -1;
 
         for (int l = nextLane; lane < 0 && l < song::numLanes; ++l)
-            if (laneIsFree (l, r.startBeat, endBeat))
+            if ((! quick || audible[(size_t) l]) && laneIsFree (l, r.startBeat, endBeat))
                 lane = l;
 
+        if (quick && lane < 0) return {};
         if (lane < 0)
             lane = juce::jmin (song::numLanes - 1, firstLane + (int) i);
 
@@ -450,6 +497,14 @@ juce::Array<juce::ValueTree> Bouncer::apply (te::Edit& edit, const Result& r)
 
         clip.setProperty (song::ids::duration, juce::jmax (0.01, part.seconds), &edit.getUndoManager());
 
+        if (quick)
+        {
+            if (auto* ch = song::findChannel (edit, clip[song::ids::ch].toString()))
+                song::setRoute (edit, *ch, {});
+            original.setProperty ("bounceMuted", true, &edit.getUndoManager());
+            added.add (clip);
+            break;
+        }
         // Through the same insert as the channel it came from.
         if (auto* source = song::findChannel (edit, part.channelID))
             if (auto* channel = song::findChannel (edit, clip[song::ids::ch].toString()))

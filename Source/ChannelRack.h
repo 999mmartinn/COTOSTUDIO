@@ -79,7 +79,7 @@ private:
     void soundImported (const juce::File&, const AssetStore::ImportResult&, const juce::String& ontoChannelID);
 
     Bouncer freezer { engine, state.session.getAssetStore() };
-    void freezeChannel (te::AudioTrack&, bool publish);
+    void freezeChannel (te::AudioTrack&, bool publish, int through = -1);
     void showAddChannelMenu();
     void layoutRows();
     void timerCallback() override;

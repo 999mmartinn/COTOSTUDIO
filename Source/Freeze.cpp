@@ -4,36 +4,58 @@
 
 namespace freeze
 {
+// All takes feeding a vocal insert are printed together, so its compressor
+// still sees their sum. Never absorb an instrument or an unrelated bus.
+juce::Array<te::AudioTrack*> sources (te::Edit& e, te::AudioTrack& track)
+{
+    juce::Array<te::AudioTrack*> result;
+    result.add (&track);
+    if (song::isAudioChannel (track))
+        for (auto* other : song::getChannels (e))
+            if (other != &track && song::isAudioChannel (*other) && song::getRoute (*other) == song::getRoute (track))
+                result.add (other);
+    return result;
+}
+
 juce::String blocked (te::Edit& edit, te::AudioTrack& track, bool rendering)
 {
     auto* insert = song::resolveRoute (edit, track);
-    if (! insert || song::isAudioChannel (track) || song::resolveRoute (edit, *insert))
-        return TRANS ("Choose an instrument with its own insert feeding the master");
+    if (! insert)
+        return TRANS ("Route the channel to a mixer insert first");
+    auto members = sources (edit, track);
+    if (song::isAudioChannel (track))
+        for (auto* member : members)
+            if (member->isMuted (false))
+                return TRANS ("Unmute the vocal channels first");
     if (edit.shouldPlay())
         for (auto* device : edit.getAllInputDevices())
             if (device->getTargets().contains (insert->itemID))
                 return TRANS ("Disconnect the live input from this insert");
 
     for (auto* other : song::getChannels (edit))
-        if (other != &track && song::resolveRoute (edit, *other) == insert)
+        if (! members.contains (other) && song::resolveRoute (edit, *other) == insert)
             return TRANS ("Another channel uses this insert");
     for (auto* other : song::getInserts (edit))
         if (song::resolveRoute (edit, *other) == insert)
             return TRANS ("Another insert feeds this insert");
 
     for (auto send : song::getSends (edit))
-        if (send[song::ids::from].toString() == insert->itemID.toString()
-            || send[song::ids::to].toString() == insert->itemID.toString())
-            return TRANS ("This insert has a send or return");
+        if (send[song::ids::to].toString() == insert->itemID.toString())
+            return TRANS ("This insert receives a send");
 
-    if (rendering && (! edit.shouldLoadPlugins() || song::getInstrument (track) == nullptr))
+    if (rendering && (! edit.shouldLoadPlugins() || (! song::isAudioChannel (track) && song::getInstrument (track) == nullptr)))
         return TRANS ("Instrument unavailable on this computer");
 
     for (auto p : te::getAllPlugins (edit, true))
     {
         const auto side = p->getSidechainSourceID();
-        const bool here = p->getOwnerTrack() == insert || p->getOwnerTrack() == &track;
-        if (side == track.itemID || side == insert->itemID || (here && side.isValid()))
+        bool here = p->getOwnerTrack() == insert;
+        for (auto* member : members)
+        {
+            if (side == member->itemID) return TRANS ("A sidechain depends on this route");
+            here |= p->getOwnerTrack() == member;
+        }
+        if (side == insert->itemID || (here && side.isValid()))
             return TRANS ("A sidechain depends on this route");
         if (rendering && here)
             if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p); ext && ! ext->getAudioPluginInstance())
@@ -61,7 +83,13 @@ juce::String revision (te::Edit& e, te::AudioTrack& track)
     root.setProperty ("route", insert->itemID.toString(), nullptr);
     root.setProperty ("sample", song::getSamplerAsset (track), nullptr);
     juce::StringArray plugins, patterns;
-    for (auto* source : { &track, insert })
+    auto inputs = sources (e, track);
+    juce::StringArray voices;
+    if (song::isAudioChannel (track))
+        for (auto* t : inputs)
+            voices.add (song::getChannelID (*t));
+    inputs.add (insert);
+    for (auto* source : inputs)
         for (auto* p : source->pluginList.getPlugins())
         {
             if (song::isGeneratedPlugin (p) || (source == insert && p == song::getVolumePlugin (*insert)))
@@ -86,7 +114,8 @@ juce::String revision (te::Edit& e, te::AudioTrack& track)
     }
     auto audible = song::getAudibleLanes (e);
     for (auto c : song::getClips (e))
-        if (patterns.contains (c[song::ids::pattern].toString()) || plugins.contains (c[song::ids::plugin].toString()))
+        if (patterns.contains (c[song::ids::pattern].toString()) || plugins.contains (c[song::ids::plugin].toString())
+            || voices.contains (c[song::ids::ch].toString()))
         {
             append (c);
             auto copy = root.getChild (root.getNumChildren() - 1);
@@ -111,7 +140,7 @@ bool Render::valid() const
 
 void Render::publish (te::AudioTrack& track, const AssetStore::ImportResult& imported) const
 {
-    if (! valid() || hash != imported.hash || source != revision (track.edit, track))
+    if (through >= 0 || ! valid() || hash != imported.hash || source != revision (track.edit, track))
         return;
     auto& undo = track.edit.getUndoManager();
     undo.beginNewTransaction();
@@ -168,16 +197,22 @@ bool applyToExport (te::Edit& copy, AssetStore& store, const juce::String& id, c
     if (! usable (audio, render))
         return false;
     auto* insert = song::resolveRoute (copy, *track);
-    for (auto* p : track->pluginList.getPlugins())
-        p->deleteFromParent();
-    for (auto* p : song::getInsertEffects (*insert))
-        p->deleteFromParent();
+    for (auto* member : sources (copy, *track))
+    {
+        member->state.setProperty ("printForExport", true, nullptr);
+        for (auto* p : member->pluginList.getPlugins()) p->deleteFromParent();
+    }
+    auto effects = song::getInsertEffects (*insert);
+    if (render.through > effects.size()) return false;
+    for (int i = 0; i < effects.size() && (render.through < 0 || i < render.through); ++i)
+        effects[i]->deleteFromParent();
     const te::TimeRange time (te::TimePosition(), te::TimeDuration::fromSeconds (render.seconds));
     auto wave = track->insertWaveClip ("Freeze", audio, { time, {} }, false);
     if (! wave)
         return false;
     wave->setAutoTempo (false);
     wave->state.setProperty (song::ids::generated, true, nullptr);
+    wave->state.setProperty ("freezeSource", render.hash, nullptr);
     return true;
 }
 
@@ -202,7 +237,7 @@ void Playback::restore (te::Edit& edit, AssetStore& store)
         if (auto xml = juce::XmlDocument::parse (file))
         {
             Render r { xml->getStringAttribute ("hash"), xml->getStringAttribute ("revision"),
-                       xml->getStringAttribute ("insert"), xml->getDoubleAttribute ("seconds") };
+                       xml->getStringAttribute ("insert"), xml->getDoubleAttribute ("seconds"), xml->getIntAttribute ("through", -1) };
             if (r.valid() && usable (store.has (r.hash) ? store.getFile (r.hash) : retained (r), r)
                 && (revision (edit, *t) == r.source || Render::published (*t).hash == r.hash))
                 choices[key] = r;
@@ -220,12 +255,15 @@ bool Playback::choose (te::AudioTrack& t, const Render& r, AssetStore& store)
     if (! usable (retained (r), r) && ! appdata::linkOrCopy (store.getFile (r.hash), retained (r)))
         return false;
     auto key = song::getChannelID (t);
+    for (auto& [other, selectedRender] : choices)
+        if (other != key && selectedRender.insert == r.insert) return false;
     auto file = preference (t.edit, key);
     juce::XmlElement xml ("FREEZE");
     xml.setAttribute ("hash", r.hash);
     xml.setAttribute ("revision", r.source);
     xml.setAttribute ("insert", r.insert);
     xml.setAttribute ("seconds", r.seconds);
+    xml.setAttribute ("through", r.through);
     if (file == juce::File() || ! file.getParentDirectory().createDirectory() || ! xml.writeTo (file))
         return false;
     choices[key] = r;
@@ -258,6 +296,8 @@ void Playback::update (te::Edit& edit, AssetStore& store, bool songMode)
         bool enabled = songMode && r.valid() && audio.existsAsFile() && insert
                        && r.insert == insert->itemID.toString() && blocked (edit, *t, false).isEmpty();
 
+        if (enabled && (next.contains (id) || r.through > song::getInsertEffects (*insert).size()))
+            enabled = false;
         te::WaveAudioClip* existing = nullptr;
         for (auto* clip : t->getClips())
             if (clip->state.hasProperty ("freezeSource"))
@@ -283,12 +323,15 @@ void Playback::update (te::Edit& edit, AssetStore& store, bool songMode)
         if (! enabled)
             continue;
 
-        next[id] = r.hash;
-        for (auto* p : t->pluginList.getPlugins())
-            if (! song::isGeneratedPlugin (p))
-                bypass.push_back (p->state);
+        for (auto* member : sources (edit, *t))
+        {
+            next[song::getChannelID (*member)] = r.hash;
+            for (auto* p : member->pluginList.getPlugins())
+                if (! song::isGeneratedPlugin (p)) bypass.push_back (p->state);
+        }
+        int index = 0;
         for (auto* p : song::getInsertEffects (*insert))
-            bypass.push_back (p->state);
+            if (r.through < 0 || index++ < r.through) bypass.push_back (p->state);
     }
 
     // Tracktion omits frozen plugins from its playback graph. Change the

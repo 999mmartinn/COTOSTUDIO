@@ -6,6 +6,8 @@
 #include "MainComponent.h"
 #include "ActionSearch.h"
 #include "Sections.h"
+#include "PrivateLyrics.h"
+#include "PluginPerformance.h"
 #include "FileDialogs.h"
 #include "PopupMenuOptions.h"
 #include "Backups.h"
@@ -835,7 +837,11 @@ MainComponent::MainComponent (te::Engine& e)
     session.onRemoteChange = refreshSessionView;
     session.onRemoteModelChange = [this] { triggerAsyncUpdate(); };
     session.onTransportChanged = refreshSessionView;
-    session.onEditAboutToBeReplaced = [this] { unwatchEdit(); };
+    session.onEditAboutToBeReplaced = [this]
+    {
+        if (lyrics) { lyrics->flush(); lyrics->setVisible (false); }
+        unwatchEdit();
+    };
     session.onEditReplaced = [this]
     {
         history.clear();
@@ -913,7 +919,8 @@ MainComponent::MainComponent (te::Engine& e)
 
         if (session.isRecording())
         {
-            session.setPlaying (false, state.beatsToSeconds (state.songStartBeat));
+            if (! session.getRecorder().quickPunchOut())
+                session.setPlaying (false, state.beatsToSeconds (state.songStartBeat));
             refresh();
             return;
         }
@@ -944,7 +951,9 @@ MainComponent::MainComponent (te::Engine& e)
             const double barBeats = state.getBeatsPerBar();
             auto bar = [barBeats] (double beat) { return juce::String (beat / barBeats + 1.0, std::abs (std::fmod (beat, barBeats)) < 0.001 ? 0 : 2); };
 
-            if (session.getRecorder().isLoopEnabled())
+            if (session.getRecorder().isQuickPunchEnabled())
+                appendLog (TRANS ("QuickPunch: press Record again to finish the take and keep playing."));
+            else if (session.getRecorder().isLoopEnabled())
                 appendLog (TRANS ("Recording loop takes. Press Stop to keep the last partial pass."));
             else if (punch.isActive())
                 appendLog (TRANS ("Punch recording bars {FROM} to {TO}: the song plays from bar {START}; recording stops by itself at the punch-out")
@@ -2196,6 +2205,7 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
         punchFrom.addItem (10 + n, TRANS ("{N} bar(s)").replace ("{N}", juce::String (n)));
 
     m.addSubMenu (TRANS ("Punch range from the start marker (bar {BAR})").replace ("{BAR}", bar (state.songStartBeat)), punchFrom);
+    m.addItem (21, TRANS ("QuickPunch during playback"), ! rec.isRecording(), rec.isQuickPunchEnabled());
     m.addItem (20, TRANS ("Loop recording in this range (one mono input)"), punch.hasRange() && ! rec.isRecording(), rec.isLoopEnabled());
     m.addItem (19, TRANS ("Clear the punch range"), punch.hasRange());
 
@@ -2213,7 +2223,13 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
     m.addItem (40, TRANS ("Disarm all") + (armed > 0 ? " (" + juce::String (armed) + ")" : juce::String()), armed > 0);
     m.addItem (41, TRANS ("Arm every insert that has an input") + (! disarmed.isEmpty() ? " (" + juce::String (disarmed.size()) + ")" : juce::String()),
                ! disarmed.isEmpty());
-    m.addItem (42, TRANS ("Hear the inputs through their inserts (monitoring)"), true, rec.isMonitoring());
+    m.addItem (42, TRANS ("Hear the inputs through their inserts (monitoring)"), rec.getProfile() == Recorder::Profile::mix, rec.isMonitoring());
+    juce::PopupMenu profiles;
+    profiles.addItem (44, TRANS ("Mix · full master chain"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::mix);
+    profiles.addItem (45, TRANS ("Record · direct monitoring"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::direct);
+    profiles.addItem (46, TRANS ("Record · software monitoring"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::software);
+    profiles.addItem (-1, TRANS ("Record skips heavy master FX locally. Check volume first."), false);
+    m.addSubMenu (TRANS ("Recording / mixing mode"), profiles);
     m.addItem (43, TRANS ("Sound card and MIDI..."));
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target), [this] (int r)
@@ -2233,6 +2249,10 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
             session.setMetronome (! session.isMetronomeOn());
             settings()->setValue ("metronome", session.isMetronomeOn());
         }
+        else if (r == 21)
+            recorder.setQuickPunchEnabled (! recorder.isQuickPunchEnabled());
+        else if (r >= 44 && r <= 46)
+            recorder.setProfile (r == 44 ? Recorder::Profile::mix : r == 45 ? Recorder::Profile::direct : Recorder::Profile::software);
         else if (r == 20)
         {
             recorder.setLoopEnabled (! recorder.isLoopEnabled());
@@ -2677,6 +2697,8 @@ void MainComponent::showFileMenu()
 
     m.addItem (item (36, TRANS ("Search actions..."), true, "Ctrl+Shift+P"));
     m.addItem (37, TRANS ("Sections"));
+    m.addItem (39, TRANS ("My lyrics"), state.getEdit() != nullptr, lyrics && lyrics->isVisible());
+    m.addItem (40, TRANS ("Plugin performance"));
     if (session.lastDraft().existsAsFile())
         m.addItem (38, TRANS ("Open last local draft"), canReplace);
     m.addSeparator();
@@ -2760,6 +2782,8 @@ void MainComponent::showFileMenu()
         }
 
         if (r == 36 || r == 37) showActions (r == 37);
+        else if (r == 39) toggleLyrics();
+        else if (r == 40) showPluginPerformance();
         else if (r == 38 && session.canReplaceSong())
             askToSaveChanges ([this] { openSongFile (session.lastDraft()); });
         else if (r == 30)  saveAsTemplate();
@@ -3314,6 +3338,9 @@ void MainComponent::writeSong (const juce::File& file, std::function<void (bool)
             return;
         }
 
+        if (self.lyrics && self.lyrics->isVisible() && self.state.getEdit()
+            && ! self.lyrics->open (*self.state.getEdit(), file, true))
+            self.appendLog (TRANS ("Cannot save lyrics. Copy your text."));
         self.currentFile = file;
         self.updateRecoveryProject();
         self.savedHash = result.songHash;
@@ -4063,6 +4090,33 @@ void MainComponent::paint (juce::Graphics& g)
         g.fillRect (x, 14, 1, topBarHeight - 28);
 }
 
+void MainComponent::toggleLyrics()
+{
+    auto* edit = state.getEdit();
+    if (! edit) return;
+    if (! lyrics)
+    {
+        lyrics = std::make_unique<PrivateLyrics>();
+        addChildComponent (*lyrics);
+        lyrics->onClose = [this] { toggleLyrics(); };
+    }
+    const bool show = ! lyrics->isVisible();
+    if (show ? ! lyrics->open (*edit, currentFile) : ! lyrics->flush())
+    {
+        appendLog (TRANS ("Cannot save lyrics. Copy your text."));
+        return;
+    }
+    lyrics->setVisible (show);
+    resized();
+    repaint();
+}
+
+void MainComponent::showPluginPerformance()
+{
+    juce::CallOutBox::launchAsynchronously (std::make_unique<PluginPerformancePanel> (session),
+                                           fileButton.getBounds(), this);
+}
+
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
@@ -4209,6 +4263,9 @@ void MainComponent::resized()
     bar.removeFromRight (10);
     focusButton.setVisible (false);   // (2.0: nobody is pulled into anyone's playback, so Focus has gone)
     placeRight (shareButton, x.share, 6);
+
+    if (lyrics && lyrics->isVisible())
+        lyrics->setBounds (r.removeFromRight (juce::jlimit (245, 460, r.getWidth() / 4)).reduced (3, 6));
 
     // Body (floating panels can go anywhere in it)
     floatArea = r;
@@ -4372,6 +4429,8 @@ void MainComponent::showActions (bool sectionsOnly)
     const juce::String ok;
     if (! sectionsOnly)
     {
+        search->add (TRANS ("My lyrics"), "letras estructura lyrics", command ([] (auto& m, auto&) { m.toggleLyrics(); }), {}, ok);
+        search->add (TRANS ("Plugin performance"), "cpu performance plugins latencia", command ([] (auto& m, auto&) { m.showPluginPerformance(); }), {}, ok);
         search->add (TRANS ("Back to previous view"), "back volver", command ([] (auto& m, auto&) { m.goBack(); }),
                      {}, history.empty() ? TRANS ("No previous view") : ok);
         search->add (TRANS ("Export audio"), "stems export audio exportar pistas wav mp3 flac",

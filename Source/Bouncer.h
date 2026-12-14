@@ -25,6 +25,8 @@ public:
     Bouncer (te::Engine&, AssetStore&);
     ~Bouncer();
 
+    enum class Mode { replace, dry, wet, wetWithSends };
+
     struct Part
     {
         juce::String channelID, channelName;   // the channel it came from
@@ -37,15 +39,16 @@ public:
         juce::String error, clipSid;
         double startBeat = 0.0;
         std::vector<Part> parts;
+        Mode mode = Mode::replace;
         int silentChannels = 0;
         bool ok() const noexcept               { return error.isEmpty() && ! parts.empty(); }
     };
 
     /** Starts bouncing a clip of this song state (from EditSync::createSnapshot). Returns an
         error text, or "" if it started. onDone runs on the message thread. */
-    juce::String start (const juce::ValueTree& songState, const juce::String& clipSid, std::function<void (const Result&)> onDone);
+    juce::String start (const juce::ValueTree& songState, const juce::String& clipSid, std::function<void (const Result&)> onDone, Mode = Mode::replace);
     /** SONG, including an exclusive insert up to its fader. Original tracks stay intact. */
-    juce::String freeze (const juce::ValueTree&, const juce::String& channelID, std::function<void (const Result&)>);
+    juce::String freeze (const juce::ValueTree&, const juce::String& channelID, std::function<void (const Result&)>, int through = -1);
     void cancel();
     bool isRunning() const noexcept            { return running; }
 

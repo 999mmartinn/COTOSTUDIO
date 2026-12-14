@@ -7,12 +7,14 @@
 // and Tracktion's generated clip are private to this computer.
 namespace freeze
 {
+    juce::Array<te::AudioTrack*> sources (te::Edit&, te::AudioTrack&);
     juce::String blocked (te::Edit&, te::AudioTrack&, bool rendering);
     juce::String revision (te::Edit&, te::AudioTrack&);
     struct Render
     {
         juce::String hash, source, insert;
         double seconds = 0;
+        int through = -1; // local partial freeze, -1 prints the entire insert
 
         static Render published (te::AudioTrack&);
         bool valid() const;

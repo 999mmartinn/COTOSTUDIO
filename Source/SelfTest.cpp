@@ -10,6 +10,9 @@
 #include "Recovery.h"
 #include "Watchdog.h"
 #include "Bouncer.h"
+#include "QuietBuffersTest.h"
+#include "VocalTests.h"
+#include "PrivateLyrics.h"
 #include "Backups.h"
 #include <iostream>
 #include <thread>
@@ -1897,7 +1900,7 @@ private:
             {}, []
             {
                 using collab::Invitation;
-                Invitation invite { "100.85.1.2", juce::String::fromUTF8 ("Música + uno"), 47800, 14 };
+                Invitation invite { "100.85.1.2", juce::String::fromUTF8 ("Música + uno"), 47800, collab::Session::protocolVersion };
                 auto parsed = Invitation::parse (invite.encode(), "1");
                 return parsed.name == invite.name && parsed.address == invite.address && parsed.port == 47800
                     && parsed.protocol == collab::Session::protocolVersion
@@ -1948,6 +1951,9 @@ private:
             {},
             [this] { return host.getSync()->computeContentHash() == newSongHash; },
             4000, 1500 });
+
+        steps.push_back ({ "Vocal Studio: gain envelope and word FX with tails", {}, [] { return vocal::testClipEdits(); } });
+        #include "VocalStudioTests.inl"
 
         struct FreezeTrial
         {
@@ -3767,6 +3773,8 @@ private:
                 return found == fedAtTake3Start;
             } });
 
+        #include "RecorderTests.inl"
+        steps.push_back ({ "Silent returns preserve tails, clock phase and wake-up transients", {}, [] { return quiet::testReturns(); } });
         steps.push_back ({ "2.7 loop takes: mono capture keeps three complete passes and a partial one",
             [this]
             {
@@ -5707,6 +5715,7 @@ private:
             8000, 1200 });
 
         //==============================================================================
+        #include "ProfileTest.inl"
         // Delay (our own built-in effect)
         steps.push_back ({ "Delay: measured (echo times and levels, ping pong, tempo sync, offset, feedback filter, 120% feedback stays bounded, model off)",
             [] {},

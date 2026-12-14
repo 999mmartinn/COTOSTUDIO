@@ -1,4 +1,5 @@
 #include "CompPanel.h"
+#include "VocalPanel.h"
 #include "Playlist.h"
 #include "Sections.h"
 #include "FileDialogs.h"
@@ -1329,7 +1330,7 @@ public:
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
                              clipLength (*edit, cache, clip), colour.interpolatedWith (theme::colours::text, 0.48f));
 
-            drawLabel (g, pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
+            drawLabel (g, ((bool) clip["bounceMuted"] ? TRANS ("Muted") + " · " : juce::String()) + pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
         }
 
@@ -1750,7 +1751,7 @@ public:
 
         if (roomForText)
         {
-            name = assetName (hash);
+            name = ((bool) clip["bounceMuted"] ? TRANS ("Muted") + " · " : juce::String()) + assetName (hash);
             if (clip.hasProperty ("compGroup"))
                 name = TRANS ("Take") + " " + juce::String (1 + (int) clip["compPass"]) + "  ·  " + name;
             const auto gain = getClipGainDb (clip);
@@ -2352,6 +2353,15 @@ public:
         juce::PopupMenu m;
         const auto clipSid = clip[ids::sid].toString();
 
+        juce::PopupMenu quick;
+        quick.addItem (71, TRANS ("Without effects (Dry)"));
+        quick.addItem (72, TRANS ("With effects (Wet)"));
+        quick.addItem (73, TRANS ("With effects and sends (Wet)"));
+        m.addSubMenu (TRANS ("Quickly bounce to audio"), quick, ! state.session.isProjectInSafeMode()
+                      && ! state.session.isRecording() && (! owner.bouncer || ! owner.bouncer->isRunning())
+                      && ! clip.hasProperty ("compGroup") && ! (bool) clip["bounceMuted"]);
+        m.addItem (74, (bool) clip["bounceMuted"] ? TRANS ("Unmute clip") : TRANS ("Mute clip"), ! clip.hasProperty ("compGroup"));
+
         if (isAudioClip (clip))
         {
             auto* channel = findChannel (*edit, clip[ids::ch].toString());
@@ -2380,6 +2390,8 @@ public:
             m.addItem (8, TRANS ("Make unique (its own channel, so it can use another insert)"),
                        channel != nullptr && countClipsOfChannel (*edit, getChannelID (*channel)) > 1);
             m.addItem (5, TRANS ("Properties (volume, fades, pitch, speed)..."));
+            m.addItem (18650, TRANS ("Clip gain and word effects..."),
+                       ! state.session.isRecording() && state.session.getAssetStore().has (hash));
             m.addItem (6, TRANS ("Cut here"));
             m.addItem (9, TRANS ("Strip silence (cut the quiet parts out)"));
             m.addItem (7, TRANS ("Bounce to audio (apply its fades, volume, pitch and speed)"), ! owner.state.session.isProjectInSafeMode() && (owner.bouncer == nullptr || ! owner.bouncer->isRunning()));
@@ -2429,6 +2441,14 @@ public:
             auto pattern = findPattern (*e, target[ids::pattern].toString());
             auto* channel = findChannel (*e, target[ids::ch].toString());
 
+            if (r == 18650 && isAudioClip (target))
+            {
+                auto panel = std::make_unique<vocal::VocalPanel> (st.session, target);
+                auto* top = safe->getTopLevelComponent();
+                auto area = safe->localAreaToGlobal (safe->clipBounds (target).toNearestInt());
+                juce::CallOutBox::launchAsynchronously (std::move (panel), top != nullptr ? top->getLocalArea (nullptr, area) : area, top);
+                return;
+            }
             if (r >= moveToFirstID)
             {
                 // Move to: straight up or down to that track, in time where it is (the
@@ -2461,6 +2481,14 @@ public:
                 st.beginAction();
                 splitClip (*e, target, atBeat);
             }
+            else if (r == 74)
+            {
+                st.beginAction();
+                if ((bool) target["bounceMuted"]) target.removeProperty ("bounceMuted", um);
+                else target.setProperty ("bounceMuted", true, um);
+            }
+            else if (r >= 71 && r <= 73)
+                safe->owner.bounceClip (clipSid, r == 71 ? Bouncer::Mode::dry : r == 72 ? Bouncer::Mode::wet : Bouncer::Mode::wetWithSends);
             else if (r == 7)
             {
                 safe->owner.bounceClip (clipSid);
@@ -4030,6 +4058,7 @@ public:
         m.addItem (4, TRANS ("Add the track below to the group"), canGroupLanes (*edit, group.first, group.count + 1, sid));
         m.addItem (5, TRANS ("Take the last track out of the group"), group.count > 1);
         m.addSeparator();
+        m.addItem (7, TRANS ("Select all clips in this group"));
         m.addItem (6, TRANS ("Ungroup (the tracks and their clips stay)"));
 
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
@@ -4050,6 +4079,19 @@ public:
                 return;
             }
 
+            if (r == 7)
+            {
+                auto current = getLaneGroup (*e, sid);
+                safe->owner.setGroupFolded (sid, false);
+                auto& view = *safe->owner.lanes;
+                view.selected.clear();
+                for (auto clip : getClips (*e))
+                    if ((int) clip[ids::lane] >= current.first && (int) clip[ids::lane] <= current.last())
+                        view.selected.add (clip[ids::sid].toString());
+                view.grabKeyboardFocus();
+                view.repaint();
+                return;
+            }
             if (r == 3)
             {
                 safe->owner.setGroupFolded (sid, ! folded);
@@ -4840,7 +4882,7 @@ void Playlist::showClipProperties (const juce::String& clipSid, juce::Rectangle<
     juce::CallOutBox::launchAsynchronously (std::move (panel), top != nullptr ? top->getLocalArea (nullptr, clipArea) : clipArea, top);
 }
 
-void Playlist::bounceClip (const juce::String& clipSid)
+void Playlist::bounceClip (const juce::String& clipSid, Bouncer::Mode mode)
 {
     auto* edit = state.getEdit();
     auto* sync = state.session.getSync();
@@ -4851,8 +4893,9 @@ void Playlist::bounceClip (const juce::String& clipSid)
     if (bouncer == nullptr)
         bouncer = std::make_unique<Bouncer> (edit->engine, state.session.getAssetStore());
 
-    const auto error = bouncer->start (sync->createSnapshot(), clipSid,
-                                       [safe = juce::Component::SafePointer<Playlist> (this)] (const Bouncer::Result& r)
+    auto snapshot = sync->createSnapshot();
+    const auto error = bouncer->start (snapshot, clipSid,
+                                       [safe = juce::Component::SafePointer<Playlist> (this), root = edit->state, hash = sync->computeContentHash()] (const Bouncer::Result& r)
     {
         auto* e = safe != nullptr ? safe->state.getEdit() : nullptr;
 
@@ -4865,12 +4908,17 @@ void Playlist::bounceClip (const juce::String& clipSid)
             return;
         }
 
+        if (root != e->state || ! safe->state.session.getSync() || hash != safe->state.session.getSync()->computeContentHash())
+        {
+            safe->state.session.logMessage (TRANS ("Song changed during bounce. Please retry."));
+            return;
+        }
         safe->state.beginAction();
         const auto clips = Bouncer::apply (*e, r);
 
         if (clips.isEmpty())
         {
-            safe->state.session.logMessage (TRANS ("Bounce: the clip was deleted meanwhile, nothing was replaced"));
+            safe->state.session.logMessage (TRANS ("Clip unavailable or no free audible track below"));
             return;
         }
 
@@ -4884,7 +4932,7 @@ void Playlist::bounceClip (const juce::String& clipSid)
             safe->state.onSelectionChanged();
 
         safe->refresh();
-    });
+    }, mode);
 
     state.session.logMessage (error.isNotEmpty() ? TRANS ("Bounce failed") + ": " + error : TRANS ("Bouncing to audio..."));
 }

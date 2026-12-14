@@ -132,7 +132,7 @@ private:
     /** The settings panel of an audio clip (volume, fades, pitch, speed), next to it. */
     void showClipProperties (const juce::String& clipSid, juce::Rectangle<int> clipArea);
     /** Replaces a clip with its sound as audio clips (see Bouncer). */
-    void bounceClip (const juce::String& clipSid);
+    void bounceClip (const juce::String& clipSid, Bouncer::Mode = Bouncer::Mode::replace);
     std::unique_ptr<Bouncer> bouncer;
     void showAutomateMenu();
     std::unique_ptr<juce::FileChooser> chooser;
