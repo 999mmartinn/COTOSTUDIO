@@ -408,6 +408,17 @@ public:
     bool needsDraftSave() const { return draftFailed; }
     juce::File lastDraft() const { return recentDraft; }
     bool canResumeListen (const juce::String& id) const { return previousListener.isNotEmpty() && previousListener == id; }
+    // What an interrupted link would have to keep as a local draft, in the same
+    // terms handleConnectionLost uses. Empty when nothing is pending, which is
+    // when the session rejoins by itself.
+    juce::String describePendingLocalChanges() const
+    {
+        if (localSeq != acknowledged) return "changes not acknowledged yet";
+        if (pendingOps.getNumChildren() != 0) return "changes still queued";
+        if (isRecording()) return "a take being recorded";
+        if (recorder != nullptr && recorder->isBusy()) return "the recorder finishing a take";
+        return {};
+    }
 
     static constexpr juce::uint32 magicNumber = 0x53594e43; // "SYNC"
     static constexpr juce::int64 idRangePerPeer = 1000000000; // keeps new IDs from clashing

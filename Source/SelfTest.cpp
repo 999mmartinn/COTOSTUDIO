@@ -9158,9 +9158,35 @@ private:
         // These interruptions deliberately create chat events. Run them after
         // the roster and chat tests, which check the exact number of events.
         steps.push_back ({ "2.7 reconnect: an interrupted TCP session rejoins the same song exactly once",
-            [this] { host.interruptPeerForTest (peer1); },
-            [this] { return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
-                             && peer1.getLastReplaceReason() == "reconnect"; }, 12000, 2400 });
+            [this] {},
+            [this, interrupted = false, reported = juce::String()] () mutable
+            {
+                // An interrupted link rejoins by itself only when nothing is left to
+                // save; a guest still sending changes keeps a local draft instead, as
+                // the draft tests below expect. Wait for that quiet moment so the cut
+                // lands on the same state on every machine.
+                if (! interrupted)
+                {
+                    const auto pending = peer1.describePendingLocalChanges();
+
+                    if (pending.isNotEmpty())
+                    {
+                        if (reported != pending)
+                        {
+                            reported = pending;
+                            std::cout << "    waiting for peer1: " << pending << std::endl;
+                        }
+
+                        return false;
+                    }
+
+                    interrupted = true;
+                    host.interruptPeerForTest (peer1);
+                }
+
+                return allJoined() && hashesEqual() && host.getNumConnectedPeers() == 2
+                                 && peer1.getLastReplaceReason() == "reconnect";
+            }, 20000, 2400 });
 
         steps.push_back ({ "2.7 reconnect: interrupted FLAC restarts and verifies, Listen remains optional",
             [this]
