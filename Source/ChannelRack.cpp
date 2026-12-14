@@ -240,7 +240,7 @@ public:
             revisionChecked = juce::Time::getMillisecondCounter();
             outdated = compiler->frozen.selected (channelID).source != freeze::revision (t->edit, *t);
         }
-        name.setButtonText ((frozen ? (outdated ? TRANS ("Outdated") : TRANS ("Render")) + " · "
+        name.setButtonText ((frozen ? (outdated ? TRANS ("Outdated") : TRANS ("Render")) + juce::String::fromUTF8 (" · ")
                                     : juce::String()) + t->getName());
         const bool selected = rack.state.getSelectedChannel() == t;
         name.setColour (juce::TextButton::buttonColourId,
@@ -1141,13 +1141,13 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         const auto shared = freeze::Render::published (*track);
         const auto why = freeze::blocked (*edit, *track, true);
         const auto current = local.valid() || shared.valid() ? freeze::revision (*edit, *track) : juce::String();
-        menu.addItem (-1, TRANS ("SONG + 8 s · After insert FX, before fader"), false);
+        menu.addItem (-1, TRANS (juce::String::fromUTF8 ("SONG + 8 s · After insert FX, before fader")), false);
         if (local.valid())
         {
             auto label = playback.audible (channelID) ? TRANS ("Playing render") : TRANS ("Playing source");
-            label << " · " << local.hash.substring (0, 8);
+            label << juce::String::fromUTF8 (" · ") << local.hash.substring (0, 8);
             if (local.source != current)
-                label << " · " << TRANS ("Outdated");
+                label << juce::String::fromUTF8 (" · ") << TRANS ("Outdated");
             menu.addItem (-1, label, false);
             menu.addItem (12, TRANS ("Unfreeze on this computer"));
         }
@@ -1155,7 +1155,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
             menu.addItem (-1, why, false);
         const bool ready = why.isEmpty() && ! freezer.isRunning() && ! state.session.isRecording();
         if (song::isAudioChannel (*track))
-            menu.addItem (-1, TRANS ("All vocal takes on this insert") + " · " + juce::String (freeze::sources (*edit, *track).size()), false);
+            menu.addItem (-1, TRANS ("All vocal takes on this insert") + juce::String::fromUTF8 (" · ") + juce::String (freeze::sources (*edit, *track).size()), false);
         menu.addItem (10, TRANS ("Freeze on this computer"), ready);
         if (ready)
             if (auto* insert = song::resolveRoute (*edit, *track))
@@ -1165,7 +1165,7 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
                 for (auto* fx : song::getInsertEffects (*insert))
                 {
                     ++n;
-                    prefix.addItem (30000 + n, juce::String (n) + " · " + fx->getName());
+                    prefix.addItem (30000 + n, juce::String (n) + juce::String::fromUTF8 (" · ") + fx->getName());
                 }
                 if (n > 0) menu.addSubMenu (TRANS ("Freeze through effect locally"), prefix);
             }
@@ -1175,11 +1175,11 @@ void ChannelRack::showChannelMenu (const juce::String& channelID)
         if (shared.valid())
         {
             const bool here = state.session.getAssetStore().has (shared.hash);
-            auto text = TRANS ("Use published render") + " · " + shared.hash.substring (0, 8);
+            auto text = TRANS ("Use published render") + juce::String::fromUTF8 (" · ") + shared.hash.substring (0, 8);
             if (! here)
-                text << " · " << TRANS ("still arriving...");
+                text << juce::String::fromUTF8 (" · ") << TRANS ("still arriving...");
             if (shared.source != current)
-                text << " · " << TRANS ("Outdated");
+                text << juce::String::fromUTF8 (" · ") << TRANS ("Outdated");
             menu.addItem (13, text, here && freeze::blocked (*edit, *track, false).isEmpty()
                                          && shared.insert == song::getRoute (*track));
         }

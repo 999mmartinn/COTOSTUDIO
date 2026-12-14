@@ -163,7 +163,7 @@ namespace chains
             else ++expected;
         if (load (e, *track, file) != expected) skipped.add (TRANS ("Missing effects"));
         return TRANS ("Created track") + " " + juce::String (lane + 1)
-               + (skipped.isEmpty() ? juce::String() : " · " + TRANS ("Skipped") + " " + skipped.joinIntoString (", "));
+               + (skipped.isEmpty() ? juce::String() : juce::String::fromUTF8 (" · ") + TRANS ("Skipped") + " " + skipped.joinIntoString (", "));
     }
 }
 

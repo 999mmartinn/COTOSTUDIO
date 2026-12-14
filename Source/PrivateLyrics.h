@@ -9,7 +9,7 @@ class PrivateLyrics final : public juce::Component, private juce::Timer
 public:
     PrivateLyrics()
     {
-        title.setText (TRANS ("My lyrics") + "  ·  " + TRANS ("Local only"), juce::dontSendNotification);
+        title.setText (TRANS ("My lyrics") + juce::String::fromUTF8 ("  ·  ") + TRANS ("Local only"), juce::dontSendNotification);
         addAndMakeVisible (title);
         close.setButtonText (juce::String::charToString (0x00d7));
         close.onClick = [this] { if (onClose) onClose(); };
@@ -44,8 +44,8 @@ public:
         text.setMultiLine (true, true);
         text.setReturnKeyStartsNewLine (true);
         text.setIndents (10, 10);
-        text.setTextToShowWhenEmpty ("[" + TRANS ("Verse") + "]\n" + TRANS ("Write here…"), juce::Colours::grey);
-        text.onTextChange = [this] { dirty = true; status.setText (TRANS ("Saving…"), juce::dontSendNotification); startTimer (450); };
+        text.setTextToShowWhenEmpty ("[" + TRANS ("Verse") + "]\n" + TRANS (juce::String::fromUTF8 ("Write here…")), juce::Colours::grey);
+        text.onTextChange = [this] { dirty = true; status.setText (TRANS (juce::String::fromUTF8 ("Saving…")), juce::dontSendNotification); startTimer (450); };
         addAndMakeVisible (text);
         setFontSize();
         addAndMakeVisible (status);

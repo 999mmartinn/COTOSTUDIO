@@ -2234,9 +2234,9 @@ void MainComponent::showRecordOptionsMenu (juce::Component* target)
                ! disarmed.isEmpty());
     m.addItem (42, TRANS ("Hear the inputs through their inserts (monitoring)"), rec.getProfile() == Recorder::Profile::mix, rec.isMonitoring());
     juce::PopupMenu profiles;
-    profiles.addItem (44, TRANS ("Mix · full master chain"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::mix);
-    profiles.addItem (45, TRANS ("Record · direct monitoring"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::direct);
-    profiles.addItem (46, TRANS ("Record · software monitoring"), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::software);
+    profiles.addItem (44, TRANS (juce::String::fromUTF8 ("Mix · full master chain")), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::mix);
+    profiles.addItem (45, TRANS (juce::String::fromUTF8 ("Record · direct monitoring")), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::direct);
+    profiles.addItem (46, TRANS (juce::String::fromUTF8 ("Record · software monitoring")), rec.canChangeProfile(), rec.getProfile() == Recorder::Profile::software);
     profiles.addItem (-1, TRANS ("Record skips heavy master FX locally. Check volume first."), false);
     m.addSubMenu (TRANS ("Recording / mixing mode"), profiles);
     m.addItem (43, TRANS ("Sound card and MIDI..."));
