@@ -84,7 +84,7 @@ private:
     void timerCallback() override;
 
     void handleAsyncUpdate() override                       { compileNow(); }
-    void compileAudio (te::AudioTrack&);
+    void compileAudio (te::AudioTrack&, const std::vector<juce::ValueTree>&);
     void compileAutomation();
     void compileSamplers();
     std::map<juce::String, juce::String> compiledCurves;   // "plugin|param" -> what its curve holds now

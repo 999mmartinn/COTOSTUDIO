@@ -3057,6 +3057,25 @@ private:
 
         //==============================================================================
         // Audio clips and file sharing
+        steps.push_back ({ "Automation evaluation: sorted points match clip evaluation at repeated beats and both ends",
+            [] {},
+            []
+            {
+                juce::ValueTree clip (song::ids::PCLIP);
+                for (auto [beat, value] : { std::pair { 3.0, 0.8f }, { 1.0, 0.2f }, { 2.0, 0.6f }, { 2.0, 0.4f } })
+                {
+                    juce::ValueTree point (song::ids::APOINT);
+                    point.setProperty (song::ids::b, beat, nullptr);
+                    point.setProperty (song::ids::v, value, nullptr);
+                    clip.appendChild (point, nullptr);
+                }
+                const auto points = song::getAutomationPoints (clip);
+                for (double beat : { 0.0, 1.0, 1.5, 2.0, 2.00001, 2.5, 3.0, 4.0 })
+                    if (song::getAutomationValueAt (points, beat) != song::getAutomationValueAt (clip, beat))
+                        return false;
+                return song::getAutomationValueAt (points, 2.0) == 0.6f;
+            } });
+
         steps.push_back ({ "Bounce import: trim across blocks, preserve silence and reject missing, cancelled or truncated WAVs",
             [this]
             {

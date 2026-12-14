@@ -210,6 +210,7 @@ void PatternCompiler::compileNow()
     // offset: where in the pattern the placement starts (a clip whose start was cut off).
     struct Placement { juce::ValueTree pattern; double start, length, offset; };
     std::vector<Placement> placements;
+    std::map<juce::String, std::vector<juce::ValueTree>> audioByChannel;
 
     if (songMode)
     {
@@ -225,6 +226,12 @@ void PatternCompiler::compileNow()
         {
             if ((bool) c["bounceMuted"] || ! audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
                 continue;
+
+            if (song::isAudioClip (c))
+            {
+                audioByChannel[c[song::ids::ch].toString()].push_back (c);
+                continue;
+            }
 
             const auto found = patternsBySid.find (c[song::ids::pattern].toString());
 
@@ -275,7 +282,8 @@ void PatternCompiler::compileNow()
     {
         if (song::isAudioChannel (*track))
         {
-            compileAudio (*track);
+            // An empty list also removes clips when switching to PATTERN.
+            compileAudio (*track, audioByChannel[song::getChannelID (*track)]);
             continue;
         }
 
@@ -386,7 +394,7 @@ void PatternCompiler::compileNow()
     transport.looping = true;
 }
 
-void PatternCompiler::compileAudio (te::AudioTrack& track)
+void PatternCompiler::compileAudio (te::AudioTrack& track, const std::vector<juce::ValueTree>& clips)
 {
     // Which audio clips should play on this channel (song mode only, file present here).
     struct Wanted
@@ -406,14 +414,9 @@ void PatternCompiler::compileAudio (te::AudioTrack& track)
 
     if (songMode && ! frozen.audible (channelID) && ! (bool) track.state["printForExport"])
     {
-        const auto audible = song::getAudibleLanes (edit);
-
-        for (auto& c : song::getClips (edit))
+        wanted.reserve (clips.size());
+        for (const auto& c : clips)
         {
-            if ((bool) c["bounceMuted"] || ! song::isAudioClip (c) || c[song::ids::ch].toString() != channelID
-                 || ! audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
-                continue;
-
             const auto hash = c[song::ids::asset].toString();
 
             if (! assets.has (hash))
@@ -608,7 +611,7 @@ void PatternCompiler::compileAutomation()
 
     if (songMode)
         for (auto& c : song::getClips (edit))
-            if (song::isAutomationClip (c) && ! song::getAutomationPoints (c).isEmpty()
+            if (song::isAutomationClip (c) && c.getChildWithName (song::ids::APOINT).isValid()
                  && audible[(size_t) juce::jlimit (0, song::numLanes - 1, (int) c[song::ids::lane])])
             {
                 const double start = c[song::ids::start];
@@ -637,9 +640,10 @@ void PatternCompiler::compileAutomation()
             if (! beats.empty())
                 beats.push_back ({ juce::jmax (beats.back().first, c.start - 1.0e-4), beats.back().second });
 
-            beats.push_back ({ c.start, song::getAutomationValueAt (c.tree, 0.0) });
+            const auto points = song::getAutomationPoints (c.tree);
+            beats.push_back ({ c.start, song::getAutomationValueAt (points, 0.0) });
 
-            for (auto& p : song::getAutomationPoints (c.tree))
+            for (const auto& p : points)
             {
                 const double b = c.start + (double) p[song::ids::b];
 
@@ -647,7 +651,7 @@ void PatternCompiler::compileAutomation()
                     beats.push_back ({ b, (float) p[song::ids::v] });
             }
 
-            beats.push_back ({ end, song::getAutomationValueAt (c.tree, end - c.start) });
+            beats.push_back ({ end, song::getAutomationValueAt (points, end - c.start) });
         }
 
         auto& out = wanted[key];
