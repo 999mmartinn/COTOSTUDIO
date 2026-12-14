@@ -2,6 +2,7 @@
 #include "SongModel.h"
 #include "VocalEdits.h"
 #include <map>
+#include <unordered_set>
 #include "DrumSynthPlugin.h"
 #include "SamplerPlugin.h"
 #include "ParametricEQPlugin.h"
@@ -2140,18 +2141,23 @@ double getAssetSeconds (te::Edit& edit, const juce::String& hash)
 juce::StringArray getAssetHashes (te::Edit& edit)
 {
     juce::StringArray hashes;
+    std::unordered_set<juce::String> seen;
+    auto add = [&] (const juce::String& hash)
+    {
+        if (hash.isNotEmpty() && seen.insert (hash).second)
+            hashes.add (hash); // retain first appearance order
+    };
 
     for (auto a : getAssetsTree (edit, false))
-        hashes.addIfNotAlreadyThere (a[ids::sid].toString());
+        add (a[ids::sid].toString());
 
     for (auto& c : getClips (edit))
         if (isAudioClip (c))
-            hashes.addIfNotAlreadyThere (c[ids::asset].toString());
+            add (c[ids::asset].toString());
 
     for (auto* t : getChannels (edit))
-        hashes.addIfNotAlreadyThere (getSamplerAsset (*t));
+        add (getSamplerAsset (*t));
 
-    hashes.removeEmptyStrings();
     return hashes;
 }
 

@@ -8,6 +8,19 @@ using namespace song;
 
 namespace
 {
+    // Build a snapshot per operation. Iterate the rack separately to preserve
+    // drawing order and hit priority, even when notes overlap.
+    using PatternNotes = std::map<juce::String, std::vector<juce::ValueTree>>;
+
+    PatternNotes notesByChannel (const juce::ValueTree& pattern)
+    {
+        PatternNotes notes;
+        for (auto note : pattern)
+            if (note.hasType (ids::PNOTE))
+                notes[note[ids::ch].toString()].push_back (note);
+        return notes;
+    }
+
     const char* const noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
     /** Notes copied with Ctrl+C / Ctrl+X (this PC only). Ctrl+V puts them back at the same
@@ -335,6 +348,7 @@ public:
 
         const auto clip = g.getClipBounds().toFloat();
         const auto channels = getChannels (*edit);
+        const auto notes = notesByChannel (state.getPattern());
 
         for (int i = 0; i < channels.size(); ++i)
         {
@@ -343,7 +357,10 @@ public:
 
             const auto colour = EditorState::channelColour (i);
 
-            for (auto& n : getNotes (state.getPattern(), getChannelID (*channels[i])))
+            auto found = notes.find (getChannelID (*channels[i]));
+            if (found == notes.end())
+                continue;
+            for (const auto& n : found->second)
             {
                 auto r = noteBounds (n).reduced (0.5f, 2.0f);
 
@@ -368,11 +385,13 @@ public:
 
         auto* current = getNoteChannel();
 
+        const auto notes = notesByChannel (state.getPattern());
         for (auto* t : getChannels (*edit))
             if (t != current && ! isAudioChannel (*t))
-                for (auto& n : getNotes (state.getPattern(), getChannelID (*t)))
-                    if (noteBounds (n).contains (p))
-                        return getChannelID (*t);
+                if (auto found = notes.find (getChannelID (*t)); found != notes.end())
+                    for (const auto& n : found->second)
+                        if (noteBounds (n).contains (p))
+                            return found->first;
 
         return {};
     }
@@ -2328,13 +2347,14 @@ void PianoRoll::showChannelMenu()
     auto list = instrumentChannels (*edit);
     auto all = song::getChannels (*edit);
     auto pattern = state.getPattern();
+    const auto notes = notesByChannel (pattern);
     juce::PopupMenu m;
     m.addSectionHeader (TRANS ("Edit the notes of") + " (" + pattern[ids::name].toString() + ")");
 
     for (int i = 0; i < list.size(); ++i)
     {
         auto* t = list[i];
-        const bool hasNotes = ! getNotes (pattern, getChannelID (*t)).isEmpty();
+        const bool hasNotes = notes.find (getChannelID (*t)) != notes.end();
         m.addColouredItem (1 + i, juce::String::fromUTF8 ("\xe2\x96\xa0  ") + t->getName()
                                     + (hasNotes ? juce::String::fromUTF8 ("  \xe2\x80\xa2") : juce::String()),
                            EditorState::channelColour (all.indexOf (t)), true, t == state.getSelectedChannel());
