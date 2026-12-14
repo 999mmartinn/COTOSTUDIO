@@ -4,7 +4,7 @@
 
 namespace chains
 {
-    bool save (te::AudioTrack& insert, const juce::String& name);
+    bool save (te::AudioTrack& insert, const juce::String& name, bool full = false);
 }
 
 /**

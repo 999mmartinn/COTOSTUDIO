@@ -25,7 +25,7 @@ namespace chains
         return found;
     }
 
-    bool save (te::AudioTrack& insert, const juce::String& name, bool full = false)
+    bool save (te::AudioTrack& insert, const juce::String& name, bool full)
     {
         juce::ValueTree chain ("CHAIN");
 
