@@ -111,6 +111,7 @@ private:
 
     // Status bar and all messages
     StatusBar statusBar { engine, session };
+    juce::String templateLyricsKey;
     std::unique_ptr<class PrivateLyrics> lyrics;
     void toggleLyrics();
     void showPluginPerformance();

@@ -52,12 +52,12 @@ public:
     }
     ~PrivateLyrics() override { flush(); }
 
-    // Unsaved and remote songs use their pattern UUID. Saved projects also use the
-    // canonical local path so two songs derived from a template can diverge.
-    static juce::File location (te::Edit& edit, const juce::File& songFile)
+    // A template instance has a fresh local key. Remote sessions with no local
+    // file can reconnect via their pattern family. Saved projects use their path.
+    static juce::File location (te::Edit& edit, const juce::File& songFile, juce::String draft = {})
     {
         auto patterns = song::getPatterns (edit);
-        auto key = songFile == juce::File() ? juce::String() : songFile.getFullPathName();
+        auto key = songFile == juce::File() ? draft : songFile.getFullPathName();
         if (key.isEmpty() && ! patterns.isEmpty()) key = patterns.getFirst()[song::ids::sid].toString();
         if (key.isEmpty()) key = edit.state[te::IDs::projectID].toString();
         if (key.isEmpty()) return {};
@@ -65,12 +65,24 @@ public:
                .getChildFile (juce::SHA256 (key.toRawUTF8(), key.getNumBytesAsUTF8()).toHexString() + ".txt");
     }
 
-    bool open (te::Edit& edit, const juce::File& path, bool saveAs = false)
+    static bool saveCopy (const juce::File& next, const juce::String& contents)
     {
-        auto next = location (edit, path);
-        if (next == file && file != juce::File()) return true;
+        if (next == juce::File()) return false;
+        if (next.existsAsFile() && next.loadFileAsString() != contents
+            && ! next.copyFileTo (next.getNonexistentSibling())) return false;
+        return next.getParentDirectory().createDirectory().wasOk()
+               && next.replaceWithText (contents, false, false, "\n");
+    }
+
+    bool belongsTo (te::Edit& edit) const { return owner == edit.state; }
+
+    bool open (te::Edit& edit, const juce::File& path, bool saveAs = false, juce::String draft = {})
+    {
+        auto next = location (edit, path, draft);
+        if (next == file && file != juce::File()) { owner = edit.state; return true; }
         if (! flush() || next == juce::File()) return false;
-        if (saveAs && ! next.exists() && ! text.isEmpty() && ! write (next)) return false;
+        if (saveAs && ! saveCopy (next, text.getText())) return false;
+        owner = edit.state;
         file = next;
         text.setText (file.loadFileAsString(), false);
         text.setCaretPosition (0);
@@ -131,6 +143,7 @@ private:
         }
     }
 
+    juce::ValueTree owner;
     juce::File file;
     juce::Array<int> positions;
     juce::Label title, status;

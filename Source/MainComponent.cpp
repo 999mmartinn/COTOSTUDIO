@@ -839,7 +839,12 @@ MainComponent::MainComponent (te::Engine& e)
     session.onTransportChanged = refreshSessionView;
     session.onEditAboutToBeReplaced = [this]
     {
-        if (lyrics) { lyrics->flush(); lyrics->setVisible (false); }
+        if (lyrics)
+        {
+            if (lyrics->flush()) lyrics.reset();
+            else lyrics->setVisible (false);
+            resized();
+        }
         unwatchEdit();
     };
     session.onEditReplaced = [this]
@@ -857,6 +862,8 @@ MainComponent::MainComponent (te::Engine& e)
         // A song from somewhere else (joining, or the host switched songs) isn't the
         // file this PC was saving to; a fresh copy of the same song (resync) still is.
         const auto reason = session.getLastReplaceReason();
+        if (reason == "join" || reason == "newSong" || reason == "own")
+            templateLyricsKey.clear();
 
         if (! expectingOwnSong && (reason == "join" || reason == "newSong" || reason == "own"))
         {
@@ -1468,6 +1475,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             return false;
    #endif
 
+    if (lyrics && lyrics->hasKeyboardFocus (true) && dynamic_cast<juce::TextEditor*> (getCurrentlyFocusedComponent()))
+        return false;
     const auto cmd = juce::ModifierKeys::commandModifier;
 
     if (key == juce::KeyPress ('p', cmd | juce::ModifierKeys::shiftModifier, 0))
@@ -2927,6 +2936,7 @@ void MainComponent::newSongFromTemplate (const juce::File& file)
                 return;
             }
 
+            self.templateLyricsKey = juce::Uuid().toString();
             // A new, untitled song: Save asks for its name (the template itself stays as it is).
             self.currentFile = juce::File();
             self.savedHash = self.lastAutosaveHash = self.currentHash();
@@ -3338,9 +3348,19 @@ void MainComponent::writeSong (const juce::File& file, std::function<void (bool)
             return;
         }
 
-        if (self.lyrics && self.lyrics->isVisible() && self.state.getEdit()
-            && ! self.lyrics->open (*self.state.getEdit(), file, true))
-            self.appendLog (TRANS ("Cannot save lyrics. Copy your text."));
+        if (auto* edit = self.state.getEdit(); edit && self.currentFile != file)
+        {
+            bool ok = true;
+            if (self.lyrics && self.lyrics->belongsTo (*edit))
+                ok = self.lyrics->open (*edit, file, true);
+            else
+            {
+                auto from = PrivateLyrics::location (*edit, self.currentFile, self.templateLyricsKey);
+                auto to = PrivateLyrics::location (*edit, file);
+                if (from.existsAsFile()) ok = PrivateLyrics::saveCopy (to, from.loadFileAsString());
+            }
+            if (! ok) self.appendLog (TRANS ("Cannot save lyrics. Copy your text."));
+        }
         self.currentFile = file;
         self.updateRecoveryProject();
         self.savedHash = result.songHash;
@@ -4101,7 +4121,7 @@ void MainComponent::toggleLyrics()
         lyrics->onClose = [this] { toggleLyrics(); };
     }
     const bool show = ! lyrics->isVisible();
-    if (show ? ! lyrics->open (*edit, currentFile) : ! lyrics->flush())
+    if (show ? ! lyrics->open (*edit, currentFile, false, templateLyricsKey) : ! lyrics->flush())
     {
         appendLog (TRANS ("Cannot save lyrics. Copy your text."));
         return;
