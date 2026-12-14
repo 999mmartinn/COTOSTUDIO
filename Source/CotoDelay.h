@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "QuietBuffers.h"
 
 /**
     The maths of COTOSTUDIO's Delay, kept apart from the engine so the self-test can
@@ -149,7 +150,7 @@ namespace dly
     }
 
     //==============================================================================
-    class Processor
+    class Processor : public quiet::Activity
     {
     public:
         void prepare (double newSampleRate)
@@ -167,6 +168,8 @@ namespace dly
 
         void reset()
         {
+            delays = post = diffusion = {};
+            asleep.store (false, std::memory_order_relaxed);
             line.clear();
             postLine.clear();
             writePos = 0;
@@ -230,6 +233,7 @@ namespace dly
             const double offset = juce::jlimit (-1.0, 1.0, s.offset);
             const double preCoef = 1.0 - std::exp (-1.0 / (0.03 * sampleRate));
 
+            const bool skip = canSkip (drained(), ch, numChannels, numSamples);
             for (int i = 0; i < numSamples; ++i)
             {
                 const double inL = ch[0][i];
@@ -249,6 +253,23 @@ namespace dly
                 {
                     currentTime += (target - currentTime) * slideCoef;
                     fadeLeft = 0;
+                }
+
+                // Keep all time-dependent controls running through silence.
+                // Frozen lines (model off or diffusion disabled) retain their
+                // history until they actually run again, even if output is zero.
+                if (skip)
+                {
+                    if (fadeLeft > 0) --fadeLeft;
+                    lfoPhase += lfoStep;
+                    if (lfoPhase > juce::MathConstants<double>::twoPi) lfoPhase -= juce::MathConstants<double>::twoPi;
+                    if (lofiRate)
+                    {
+                        holdPhase += holdStep;
+                        if (holdPhase >= 1.0) holdPhase -= 1.0;
+                    }
+                    smoothOffset (s.model, offset, preCoef);
+                    continue;
                 }
 
                 const double lfo = std::sin (lfoPhase), lfo90 = std::cos (lfoPhase);
@@ -372,13 +393,9 @@ namespace dly
                 }
 
                 // Offset (mono / stereo): one side's echoes come later, by a share of the time.
-                const bool useOffset = s.model == mono || s.model == stereo;
-                const double preTarget[2] = { useOffset ? currentTime * juce::jmax (0.0, -offset) : 0.0,
-                                              useOffset ? currentTime * juce::jmax (0.0, offset) : 0.0 };
-
+                smoothOffset (s.model, offset, preCoef);
                 for (int c = 0; c < 2; ++c)
                 {
-                    preCurrent[(size_t) c] += (preTarget[c] - preCurrent[(size_t) c]) * preCoef;
                     postLine.setSample (c, postPos, (float) out[c]);
                     out[c] = readLinear (postLine, c, postPos, preCurrent[(size_t) c]);
                 }
@@ -392,9 +409,69 @@ namespace dly
                 if (numChannels > 1)
                     ch[1][i] = (float) (dryR + (mid - side) * s.wet);
             }
+
+            if (skip)
+            {
+                if (s.model != off) writePos = (writePos + numSamples) % lineLength;
+                postPos = (postPos + numSamples) % lineLength;
+                if (apGain > 0.0)
+                    for (auto& ap : allpasses)
+                        ap.pos = (ap.pos + numSamples) % (int) ap.buf.size();
+                return;
+            }
+
+            // The feedback filters can settle into a limit cycle just above
+            // DBL_MIN with flush-to-zero active. These values cannot survive
+            // a single write to the float delay lines.
+            auto flush = [] (double& value) { if (std::abs (value) < 1.0e-200) value = 0.0; };
+            for (size_t c = 0; c < 2; ++c)
+            {
+                flush (filters[c].ic1);
+                flush (filters[c].ic2);
+                flush (toneLp[c]);
+                flush (toneHp[c]);
+                flush (holdValue[c]);
+            }
+            auto clearWrites = [this, numSamples] (const juce::AudioBuffer<float>& buf, int pos)
+            {
+                return quiet::writesSilent (buf.getReadPointer (0), lineLength, pos, numSamples)
+                    && quiet::writesSilent (buf.getReadPointer (1), lineLength, pos, numSamples);
+            };
+            if (s.model != off)
+                delays.wrote (clearWrites (line, writePos), lineLength, numSamples);
+            post.wrote (clearWrites (postLine, postPos), lineLength, numSamples);
+            if (apGain > 0.0)
+            {
+                bool empty = true;
+                for (const auto& ap : allpasses)
+                    empty = empty && quiet::writesSilent (ap.buf.data(), (int) ap.buf.size(), ap.pos, numSamples);
+                diffusion.wrote (empty, (int) allpasses.front().buf.size(), numSamples);
+            }
         }
 
     private:
+        quiet::History delays, post, diffusion;
+
+        void smoothOffset (int model, double offset, double coef)
+        {
+            const bool useOffset = model == mono || model == stereo;
+            const double target[2] = { useOffset ? currentTime * juce::jmax (0.0, -offset) : 0.0,
+                                      useOffset ? currentTime * juce::jmax (0.0, offset) : 0.0 };
+            for (size_t c = 0; c < 2; ++c)
+                preCurrent[c] += (target[c] - preCurrent[c]) * coef;
+        }
+
+        bool drained() const noexcept
+        {
+            if (! delays.empty() || ! post.empty() || ! diffusion.empty())
+                return false;
+            for (size_t i = 0; i < 2; ++i)
+                if (holdValue[i] != 0.0 || filters[i].ic1 != 0.0 || filters[i].ic2 != 0.0
+                    || toneLp[i] != 0.0 || toneHp[i] != 0.0)
+                    return false;
+            return true;
+        }
+
         Settings settings;
         double sampleRate = 44100.0;
         juce::AudioBuffer<float> line, postLine;

@@ -36,6 +36,7 @@ public:
     void deinitialise() override                        {}
     void reset() override                               { processor.reset(); }
     void applyToBuffer (const te::PluginRenderContext&) override;
+    bool sleeping() const noexcept                     { return processor.sleeping(); }
 
     rvb::Settings getSettings() const;
 

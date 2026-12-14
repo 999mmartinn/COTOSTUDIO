@@ -35,6 +35,7 @@ public:
     void deinitialise() override                        {}
     void reset() override                               { processor.reset(); }
     void applyToBuffer (const te::PluginRenderContext&) override;
+    bool sleeping() const noexcept                     { return processor.sleeping(); }
 
     dly::Settings getSettings() const;
     double getBpm() const                               { return bpm.load(); }

@@ -52,7 +52,21 @@ public:
     /** Whether assigned inputs are heard through their inserts (monitoring). Turn it
         off if your interface's own "direct monitor" already lets you hear yourself. */
     void setMonitoring (bool);
-    bool isMonitoring() const noexcept                   { return monitoring; }
+    bool isMonitoring() const noexcept                   { return profile == Profile::mix ? monitoring : profile == Profile::software; }
+
+    /** Local playback profiles, independent of the shared mixer and of the
+        saved monitor preference. Both recording profiles skip high-latency
+        master processing. Direct requires monitoring on the audio interface. */
+    enum class Profile { mix, direct, software };
+    Profile getProfile() const noexcept { return profile; }
+    bool canChangeProfile() const;
+    void setProfile (Profile);
+
+    /** R enters and exits recording without resetting a running playhead.
+        Nothing is captured or shared outside the recorded interval. */
+    void setQuickPunchEnabled (bool);
+    bool isQuickPunchEnabled() const noexcept { return quickPunch; }
+    bool quickPunchOut();
 
     /** Monitoring of one insert's input (the playlist track's speaker button, 1.12): heard
         only while this and the overall monitoring are both on. On by default. */
@@ -84,6 +98,8 @@ public:
     {
         punch = p;
         punch.preRollBars = juce::jlimit (0, 4, punch.preRollBars);
+        if (punch.on)
+            quickPunch = false;
         if (punch.on || ! punch.hasRange())
             loopTakes = false;
     }
@@ -97,7 +113,10 @@ public:
             return;
         loopTakes = enable && punch.hasRange();
         if (loopTakes)
+        {
             punch.on = false;
+            quickPunch = false;
+        }
     }
     const Punch& getPunch() const noexcept               { return punch; }
 
@@ -142,6 +161,11 @@ private:
     const Choice* liveChoice (const juce::String& insertID) const;
     int countInBars = 0;
     bool monitoring = true;
+    Profile profile = Profile::mix;
+    std::vector<juce::ValueTree> skippedMaster;
+    void applyProfile();
+    bool quickPunch = false;
+    bool quickTake = false;
     Punch punch;
     bool loopTakes = false;
     bool continuousStop = false;

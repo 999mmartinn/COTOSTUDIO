@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "QuietBuffers.h"
 #include "CotoDelay.h"   // the tempo divisions (pre-delay in note values)
 
 /**
@@ -62,7 +63,7 @@ namespace rvb
     }
 
     //==============================================================================
-    class Processor
+    class Processor : public quiet::Activity
     {
     public:
         void prepare (double newSampleRate)
@@ -84,6 +85,8 @@ namespace rvb
 
         void reset()
         {
+            history = {};
+            asleep.store (false, std::memory_order_relaxed);
             std::fill (predelay.begin(), predelay.end(), 0.0f);
             std::fill (erLine.begin(), erLine.end(), 0.0f);
             for (auto& l : lines) std::fill (l.begin(), l.end(), 0.0f);
@@ -114,6 +117,23 @@ namespace rvb
             const double apGain = 0.75 * juce::jlimit (0.0, 1.0, s.diffusion);
             const double modSamples = juce::jlimit (0.0, 1.0, s.modDepth) * 0.003 * sampleRate;
             const double lfoStep = juce::MathConstants<double>::twoPi * juce::jlimit (0.01, 10.0, s.modSpeedHz) / sampleRate;
+            if (canSkip (history.empty(), ch, numChannels, numSamples))
+            {
+                // Modulation must remain phase-locked with the unsuspended signal.
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    lfoPhase += lfoStep;
+                    if (lfoPhase > juce::MathConstants<double>::twoPi) lfoPhase -= juce::MathConstants<double>::twoPi;
+                }
+                predelayPos = (predelayPos + numSamples) % (int) predelay.size();
+                erPos = (erPos + numSamples) % (int) erLine.size();
+                for (size_t i = 0; i < diffusers.size(); ++i)
+                    diffPos[i] = (diffPos[i] + numSamples) % (int) diffusers[i].size();
+                for (size_t i = 0; i < lines.size(); ++i)
+                    linePos[i] = (linePos[i] + numSamples) % (int) lines[i].size();
+                return;
+            }
+
             const double rt = juce::jlimit (0.05, 60.0, s.decaySeconds);
             const double rtLow = juce::jlimit (0.05, 120.0, rt * juce::jlimit (0.1, 8.0, s.bassMultiplier));
 
@@ -250,9 +270,26 @@ namespace rvb
             // Flush denormals in the feedback states.
             for (auto& v : lowState)  if (std::abs (v) < 1.0e-20) v = 0.0;
             for (auto& v : dampState) if (std::abs (v) < 1.0e-20) v = 0.0;
+
+            if (std::abs (hpState) < 1.0e-200) hpState = 0.0;
+            if (std::abs (lpState) < 1.0e-200) lpState = 0.0;
+
+            // All rings advance by exactly one sample per frame. Count a
+            // complete turn of the longest ring after the last nonzero write.
+            auto zeros = [numSamples] (const auto& line, int pos)
+            {
+                return quiet::writesSilent (line.data(), (int) line.size(), pos, numSamples);
+            };
+            bool empty = hpState == 0.0 && lpState == 0.0 && zeros (predelay, predelayPos) && zeros (erLine, erPos);
+            for (size_t i = 0; empty && i < lines.size(); ++i)
+                empty = lowState[i] == 0.0 && dampState[i] == 0.0 && zeros (lines[i], linePos[i]);
+            for (size_t i = 0; empty && i < diffusers.size(); ++i)
+                empty = zeros (diffusers[i], diffPos[i]);
+            history.wrote (empty, (int) predelay.size(), numSamples);
         }
 
     private:
+        quiet::History history;
         Settings settings;
         double sampleRate = 44100.0;
         std::vector<float> predelay, erLine;

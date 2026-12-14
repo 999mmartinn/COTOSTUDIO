@@ -69,6 +69,8 @@ void Recorder::attachTo (te::Edit* newEdit)
         recordingFolders().erase (edit);
     }
 
+    skippedMaster.clear();
+    quickTake = false;
     ++editGeneration;
     loopTakes = false;
     edit = newEdit;
@@ -90,6 +92,7 @@ void Recorder::attachTo (te::Edit* newEdit)
     }
 
     applyChoices();
+    applyProfile();
 }
 
 //==============================================================================
@@ -308,7 +311,7 @@ void Recorder::setMonitoring (bool shouldMonitor)
 
 bool Recorder::inputMonitored (const juce::String& inputID) const
 {
-    if (! monitoring)
+    if (! isMonitoring())
         return false;
 
     for (auto& [insertID, choice] : choices)
@@ -368,6 +371,80 @@ void Recorder::restoreChoices (const juce::String& text)
 }
 
 //==============================================================================
+bool Recorder::canChangeProfile() const
+{
+    return edit != nullptr && ! isBusy() && ! isRecording() && ! edit->getTransport().isPlaying();
+}
+
+void Recorder::setProfile (Profile next)
+{
+    if (! canChangeProfile())
+        return;
+
+    profile = next;
+    applyChoices();
+    applyProfile();
+    log (profile == Profile::mix ? TRANS ("Mix mode: master effects restored")
+                                 : TRANS ("Recording mode: external and latency-inducing master effects bypassed locally. Check listening level."));
+}
+
+void Recorder::applyProfile()
+{
+    if (! canChangeProfile())
+        return;
+
+    // Like instrument Freeze, the playback graph alone honours 'frozen'.
+    // EditSync excludes it from sync and project snapshots. Do not use
+    // Edit::setLowLatencyMonitoring, which modifies shared enabled flags.
+    std::vector<juce::ValueTree> next;
+    if (profile != Profile::mix)
+        for (auto* p : song::getMasterEffects (*edit))
+            if ((p->getLatencySeconds() > 0.0 || dynamic_cast<te::ExternalPlugin*> (p) != nullptr)
+                && (! p->isFrozen() || std::find (skippedMaster.begin(), skippedMaster.end(), p->state) != skippedMaster.end()))
+                next.push_back (p->state);
+
+    bool changed = false;
+    for (auto& old : skippedMaster)
+        if (std::find (next.begin(), next.end(), old) == next.end())
+        {
+            old.removeProperty (te::IDs::frozen, nullptr);
+            changed = true;
+        }
+
+    for (auto& state : next)
+        if (! (bool) state[te::IDs::frozen])
+        {
+            state.setProperty (te::IDs::frozen, true, nullptr);
+            changed = true;
+        }
+    skippedMaster = std::move (next);
+    if (changed)
+        edit->restartPlayback();
+}
+
+void Recorder::setQuickPunchEnabled (bool enabled)
+{
+    if (isRecording())
+        return;
+
+    quickPunch = enabled;
+    if (enabled)
+    {
+        punch.on = false;
+        loopTakes = false;
+    }
+}
+
+bool Recorder::quickPunchOut()
+{
+    if (! quickTake || ! isRecording())
+        return false;
+
+    edit->getTransport().stopRecording (false);
+    quickTake = false;
+    return true;
+}
+
 bool Recorder::isRecording() const
 {
     return edit != nullptr && edit->getTransport().isRecording();
@@ -383,6 +460,8 @@ bool Recorder::start (double startSeconds)
     if (getNumArmed() == 0)
         return false;
 
+    applyProfile();
+    quickTake = false;
     recordingPeriod = 0;
     continuousStop = false;
     loopSource = emergencySource = juce::File();
@@ -413,6 +492,49 @@ bool Recorder::start (double startSeconds)
 
     auto& transport = edit->getTransport();
 
+    auto confirmQuickTake = [&]
+    {
+        // The engine can set its transport flag even if opening the
+        // recording file failed. Never show a red light for an empty stream.
+        if (transport.isRecording())
+        {
+            for (auto* input : edit->getAllInputDevices())
+                if (input->isRecording())
+                {
+                    quickTake = true;
+                    return true;
+                }
+            transport.stopRecording (false);
+        }
+        log (TRANS ("Could not start QuickPunch. Check the input and recording folder."));
+        return false;
+    };
+
+    if (quickPunch && transport.isPlaying())
+    {
+        // Tracktion's live record path prepares armed inputs at the current
+        // stream position. No stop, play, seek, pre-roll or count-in.
+        auto* ctx = transport.getCurrentPlaybackContext();
+        if (ctx == nullptr || ! ctx->getSyncPoint() || ctx->getNodePlayHead() == nullptr)
+        {
+            log (TRANS ("Wait for playback to start before punching in."));
+            return false;
+        }
+
+        takePunchIn = takePunchOut = -1.0;
+        // SONG playback normally wraps. Disable that before arming the
+        // stream, rather than waiting one transport timer tick and risking
+        // a wrap inside a take near the end of the song.
+        const bool wasLooping = transport.looping;
+        transport.looping = false;
+        ctx->getNodePlayHead()->setLoopRange (false, {});
+        transport.record (false, false);
+        if (confirmQuickTake())
+            return true;
+        transport.looping = wasLooping;
+        return false;
+    }
+
     if (transport.isPlaying())
         transport.stop (false, false);
 
@@ -436,12 +558,14 @@ bool Recorder::start (double startSeconds)
                 : punch.preRollBars == 1 ? te::Edit::CountIn::oneBar : te::Edit::CountIn::none;
     }
 
-    edit->setCountInMode (countIn);
+    edit->setCountInMode (quickPunch ? te::Edit::CountIn::none : countIn);
     if (loopTakes)
         transport.setLoopRange (captureRange);
     transport.looping = loopTakes;
     transport.setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, startSeconds)));
     transport.record (false, false);
+    if (quickPunch)
+        return confirmQuickTake();
 
     if (loopTakes)
     {
