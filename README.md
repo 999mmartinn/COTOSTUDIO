@@ -10,6 +10,19 @@ Free software under the **GNU AGPLv3** (see `LICENSE`), built on
 [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (GPLv3) and
 [JUCE](https://juce.com) (AGPLv3). Formerly called *SyncTest*.
 
+## Vocal Studio (local development branch)
+
+All participants need protocol 15. Existing songs stay in format 2 or 3 until a clip uses mute, a gain envelope or word effects (format 4). Save a separate copy before using these features with older clients.
+
+* **File → My lyrics** keeps a personal, autosaved text beside the playlist. Add a section or type headings such as `[Verse]` and `[Chorus]`, use the jump menu and enlarge the text with **Aa**. The notebook lives under Settings/Lyrics on this computer, outside the shared song and its backups. Saved files use their local path. Moving a project externally does not move its lyrics. Remote sessions use their pattern family.
+* **Right-click a pattern or audio clip → Quickly bounce to audio**. Dry keeps the instrument, clip edits and gain but skips word FX, channel FX and mixer inserts. Wet includes channel and insert processing. Choose the third option for send returns. The print excludes master effects and uses up to eight seconds of tail. The original is muted and a single stereo file appears below on a free audible lane with a clean route. Undo restores the original. The original channel may still consume CPU. Active comp groups must first be copied to an independent clip. Other tracks supplying a sidechain do not play during this isolated bounce.
+* **Right-click audio → Clip gain and word effects**. Edit points on the waveform, shift-drag to move them together or right-click to remove. Drag over words for quarter or eighth note echo, hall or telephone processing. Delay time follows the tempo at clip start. Edits use positions in the source file and stay with trims. Up to 256 points and 48 effect regions per clip.
+* **Right-click an insert name → Save track preset / Create track from preset**. The local preset recreates an insert and free playlist lane. It recalls the first matching lane's name and colour, mix levels, effects, output and sends. Check the log for missing or ambiguous destinations. Input devices, arming and automation clips are separate. Right-click a playlist group to select all its clips for a collective edit.
+* **File → Plugin performance** shows CPU and latency per plugin, with an optional local switch for automatic suspension of COTO Delay and Reverb after their buffers drain. External plugins keep processing.
+* **Right-click Record** with playback stopped to choose Mix, direct input via the interface, or software monitoring. Turn down your monitoring level first. Both recording profiles locally bypass external master effects and master effects reporting latency, including limiters. Device buffer size and the shared mix stay unchanged.
+* **QuickPunch** in the Record menu overrides fixed punch and loop recording. Arm the microphone, play in SONG and press Record or R to start and end a take while playback continues. Only the punched interval is recorded.
+* **Channel menu → Freeze** can print an instrument or the sum of audio takes through a common insert. Outgoing sends, downstream buses and the insert fader remain live. You can also freeze locally through a chosen effect. Unfreeze from the originating channel. Disconnect live inputs first. Incoming sends, sidechains, upstream inserts and mixed instrument/voice buses are excluded. Publish the full render for someone without the plugins, then choose it on their computer.
+
 ## Download and first start
 
 1. From the newest release, download **COTOSTUDIO.exe** (or the zip with the

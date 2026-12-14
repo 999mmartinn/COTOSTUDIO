@@ -26,8 +26,7 @@
 */
 namespace project
 {
-    constexpr int formatVersion = 4;  // 4: muted clips, gain envelopes and word effects
-     // 2.7: comps and published renders
+    constexpr int formatVersion = 4;  // 3: comps and renders. 4: muted clips, gain envelopes and word effects.
 
     /** One audio file of the song, as the song calls it. */
     struct AudioFile
