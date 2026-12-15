@@ -2,7 +2,7 @@ name: Pocket unsigned iPhone build
 
 on:
   push:
-    branches: [qa/pocket-device-v4]
+    branches: [qa/pocket-device-v4-retry]
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   device:
     if: github.run_attempt == '1' && github.event.created && !github.event.deleted && github.repository == '999mmartinn/COTOSTUDIO'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
