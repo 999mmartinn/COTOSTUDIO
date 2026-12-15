@@ -1,0 +1,33 @@
+name: Pocket unsigned iPhone build
+
+on:
+  push:
+    branches: [qa/pocket-device]
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    if: github.run_attempt == '1' && github.event.created && !github.event.deleted && github.repository == '999mmartinn/COTOSTUDIO'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Tracktion and JUCE
+        run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --checkout --depth 1
+      - name: Build and verify the unsigned iPhone application
+        run: bash pocket/studio/device.sh "$RUNNER_TEMP/pocket-device"
+      - name: Save unsigned package and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pocket-device
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/pocket-device/CotoStudio-Pocket-unsigned.ipa
+            ${{ runner.temp }}/pocket-device/SHA256SUMS
