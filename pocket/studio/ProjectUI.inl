@@ -116,7 +116,7 @@
         cancelPreview();
         preview.reset();
         mixing = editing = false;
-        position = 0;
+        cue = position = 0;
         level = 0;
         trace.fill (0);
         base = std::move (p.base);

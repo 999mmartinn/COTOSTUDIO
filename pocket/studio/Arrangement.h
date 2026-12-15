@@ -60,7 +60,7 @@ struct TrackEdit
     Arrangement current;
     std::vector<Arrangement> undo, redo;
     std::shared_ptr<Clip> layer;
-    enum Action { split, trimIn, trimOut, move, remove, reset, quieter, louder, mute };
+    enum Action { split, trimIn, trimOut, move, remove, reset, quieter, louder, mute, level };
 
     explicit TrackEdit (double length)
     {
@@ -68,7 +68,7 @@ struct TrackEdit
         current.parts.push_back ({ 0, 0, length });
     }
 
-    bool apply (Action op, double at, double beatLength)
+    bool apply (Action op, double at, double beatLength, int db = 0)
     {
         if (! std::isfinite (at) || at < 0 || at > beatLength) return false;
         auto next = current;
@@ -112,7 +112,8 @@ struct TrackEdit
             case mute: next.muted = ! next.muted; break;
             case quieter:
             case louder:
-                next.db = std::clamp (next.db + (op == louder ? 1 : -1), -48, 6);
+            case level:
+                next.db = std::clamp (op == level ? db : next.db + (op == louder ? 1 : -1), -48, 6);
                 if (next.db == current.db) return false;
                 next.gain = std::pow (10.f, next.db / 20.f);
                 break;

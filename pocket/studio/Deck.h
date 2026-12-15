@@ -1,7 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Mix.h"
-#include "Clip.h"
+#include "Punch.h"
 #include "VocalChain.h"
 
 namespace pocket
@@ -65,6 +65,7 @@ struct Deck
     int64 cursor = 0, frames = 0, length = 0;
     double rate = 0;
     int delay = 0;
+    PunchPass* pass = nullptr;
     float peak = 0;
     std::array<float, Clip::bins> trace {};
 
@@ -138,6 +139,7 @@ struct Deck
         inserts = nullptr;
         space = nullptr;
         sink = nullptr;
+        pass = nullptr;
         beat = voice = nullptr;
         edit = nullptr;
         layerCount = 0;
@@ -153,10 +155,10 @@ struct Deck
             if (input == nullptr) stop (lostInput);
             else
             {
-                const int skip = (int) jlimit<int64> (0, count, delay - cursor);
+                const int skip = (int) jlimit<int64> (0, count, delay + (pass ? pass->origin : 0) - cursor);
                 const int n = (int) jmin<int64> (count - skip, length - frames);
                 const float* mono = input + skip;
-                if (n > 0 && ! sink->write (&mono, n)) stop (overflow);
+                if (n > 0 && ! (pass ? pass->feed (*sink, mono, n, frames) : sink->write (&mono, n))) stop (overflow);
                 else
                 {
                     for (int i = 0; i < n; ++i)
@@ -224,7 +226,8 @@ struct Deck
                 const double time = (cursor + offset + i) / rate;
                 const float baseGain = beatLevel.getNextValue();
                 const float bus = voiceLevel.getNextValue();
-                const float overdub = mode == recording ? backing (time) * bus : 0;
+                const float old = pass && ! pass->active ? pass->previous (time) : 0;
+                const float overdub = mode == recording ? (backing (time) + old) * bus : 0;
                 const float voiceGain = bus * (listening ? monitorLevel.getNextValue() : 1.f);
                 const float amount = space ? roomLevel.getNextValue() : 0;
                 for (int c = 0; c < channels; ++c)
@@ -269,6 +272,29 @@ struct Capture
         writer = std::make_unique<AudioFormatWriter::ThreadedWriter> (wav.release(), thread, 262144);
         writer->setFlushInterval ((int) rate);
         return Result::ok();
+    }
+
+    Result finishPass (PunchPass& pass, Clip& clip, double rate, bool completeTake)
+    {
+        if (! pass.written)
+        {
+            writer.reset();
+            if (! pass.count) path.deleteFile(); // Empty writer created by this pass.
+            return Result::fail (completeTake ? "No phrases recorded" : "Punch interrupted");
+        }
+        const auto raw = path;
+        {
+            Clip dry;
+            auto result = finish (dry, pass.written, rate);
+            if (result.failed()) return result;
+            if (std::all_of (pass.phrases.begin(), pass.phrases.begin() + pass.count,
+                             [] (const auto& phrase) { return phrase.skipped; }))
+                return Result::fail ("All phrases undone. Dry WAV retained");
+            path = raw.getSiblingFile ("Punch-" + Uuid().toString() + ".partial.wav");
+            result = pass.render (path, dry, rate);
+            if (result.failed()) return result;
+        }
+        return finish (clip, pass.limit, rate, completeTake);
     }
 
     Result finish (Clip& clip, int64 frames, double rate, bool completeTake = false)

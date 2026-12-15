@@ -19,7 +19,9 @@ class Studio : public Component, private AudioIODeviceCallback, private Timer
 public:
     Studio()
     {
+        setLookAndFeel (&skin);
         setupTune();
+        setupLayers();
         setupMixer();
         setupClips();
         disk.startThread();
@@ -30,9 +32,73 @@ public:
             b->setTitle (b->getName());
         }
         load.onClick = [this] { projectMenu(); };
-        record.onClick = [this] { if (running) finish(); else arm(); };
+        for (auto* b : { &punch, &earlier, &later, &lead, &openBeat })
+        {
+            addChildComponent (b);
+            b->setColour (TextButton::buttonColourId, Colour (0xff302943));
+        }
+        openBeat.setColour (TextButton::buttonColourId, Colour (0xffbcafff));
+        openBeat.setColour (TextButton::textColourOffId, Colour (0xff140e26));
+        openBeat.onClick = [this] { if (! base && ! busy && ! waiting) choose(); };
+        earlier.onClick = [this] { seekTo (cue - 1); };
+        later.onClick = [this] { seekTo (cue + 1); };
+        lead.onClick = [this]
+        {
+            leadSeconds = leadSeconds == 4 ? 1 : leadSeconds * 2;
+            lead.setButtonText ("Lead " + String (leadSeconds) + "s");
+            seekTo (cue);
+        };
+        punch.setClickingTogglesState (true);
+        punch.setColour (TextButton::buttonOnColourId, Colour (0xffa995ff));
+        punch.setColour (TextButton::textColourOnId, Colours::black);
+        punch.onClick = [this]
+        {
+            seekTo (cue);
+            status = punching() ? "Drag to cue, then listen or arm" : "Ready to play";
+            update();
+        };
+        record.onClick = [this]
+        {
+            if (punching() && running && writing)
+            {
+                {
+                    const ScopedLock lock (devices.getAudioCallbackLock());
+                    if (deck.mode != Deck::recording) return;
+                    if (! pass.toggle (deck.cursor))
+                    {
+                        status = "End or phrase limit reached / Stop";
+                        repaint();
+                        return;
+                    }
+                }
+                status = pass.active ? "Recording phrase " + String (pass.count) : "Listening / Tap In for next phrase";
+                update();
+            }
+            else if (punching() && running)
+            {
+                finish(); // Leave listen-only playback before requesting microphone access.
+                arm();
+            }
+            else if (running) finish();
+            else arm();
+        };
         play.onClick = [this] { if (running) finish(); else start (false); };
-        rewind.onClick = [this] { if (running) finish(); position = 0; repaint(); };
+        rewind.onClick = [this]
+        {
+            if (writing && punching() && ! pass.active && pass.count)
+            {
+                {
+                    const ScopedLock lock (devices.getAudioCallbackLock());
+                    auto& skip = pass.phrases[pass.count - 1].skipped;
+                    skip = ! skip;
+                }
+                status = pass.phrases[pass.count - 1].skipped ? "Last phrase undone" : "Last phrase restored";
+                update();
+                return;
+            }
+            if (running) finish();
+            seekTo (0);
+        };
         previous.onClick = [this] { select (selected - 1); };
         next.onClick = [this] { select (selected + 1); };
         update();
@@ -41,6 +107,7 @@ public:
 
     ~Studio() override
     {
+        setLookAndFeel (nullptr);
         stopTimer();
         cancelPreview();
         devices.removeAudioCallback (this);
@@ -89,7 +156,15 @@ public:
    #endif
    #endif
 private:
-    enum Icon { folder, mic, triangle, back, left, right, square };
+    struct Skin : LookAndFeel_V4
+    {
+        void drawButtonBackground (Graphics&, Button&, const Colour&, bool, bool) override;
+        Font getTextButtonFont (TextButton&, int) override { return Font (FontOptions (14.f, Font::bold)); }
+        void drawComboBox (Graphics&, int, int, bool, int, int, int, int, ComboBox&) override;
+        void drawLinearSlider (Graphics&, int, int, int, int, float, float, float,
+                               Slider::SliderStyle, Slider&) override;
+    } skin;
+    enum Icon { folder, mic, triangle, back, left, right, square, undoArrow, redoArrow };
     struct Key : Button
     {
         Key (const String& label, Icon shape) : Button (label), icon (shape) {}
@@ -145,6 +220,7 @@ private:
     void updateChain()
     {
         syncDelayMix();
+        syncSpaces();
         repaint();
         const ScopedLock lock (devices.getAudioCallbackLock());
         if (deck.inserts) chain.set (settings);
@@ -360,6 +436,7 @@ private:
             const ScopedLock lock (devices.getAudioCallbackLock());
             if (deck.mode != Deck::idle) deck.setMix (mix);
         }
+        syncSpaces();
         amount.setEnabled (reverb.getToggleState());
         repaint();
     }
@@ -370,6 +447,8 @@ private:
         vocalGain.setValue (Mix::mainDb, dontSendNotification);
         restoreRoom();
     }
+
+   #include "Mixer.inl"
 
     void setupMixer()
     {
@@ -419,7 +498,12 @@ private:
         mixButton.onClick = [this] { mixing = true; update(); };
         closeMix.onClick = [this] { mixing = false; update(); };
         resetMix.onClick = [this] { if (editing) restoreEffect(); else resetLevels(); };
-        settingsButton.onClick = [this] { editing = ! editing; update(); };
+        settingsButton.onClick = [this]
+        {
+            if (layerView) layerView = false;
+            else editing = ! editing;
+            update();
+        };
         setupChain();
         // Keep the original Main and Adlib presets available from the editor.
         settings.echo.wet = 0.10;
@@ -486,33 +570,47 @@ private:
         };
         clips.layer.onClick = [this]
         {
-            auto& pin = currentTrack().layer;
-            if (pin) { pin.reset(); clips.hint = "Removed from overdubs"; }
-            else
-            {
-                int64 frames = voice->data.getNumSamples();
-                for (const auto& entry : tracks)
-                    if (entry.second.layer) frames += entry.second.layer->data.getNumSamples();
-                if (layers() >= Arrangement::maxLayers || frames > 28800000)
-                    clips.hint = "Layer limit reached. Unpin another take.";
-                else
-                {
-                    pin = voice;
-                    clips.hint = currentTrack().current.muted ? "Layer on  /  Unmute to hear it"
-                                                            : "Layer on  /  Plays during recording";
-                }
-            }
+            const bool on = ! currentTrack().layer;
+            if (! setPinned (selected, on)) clips.hint = "Layer limit reached. Unpin another take.";
+            else clips.hint = ! on ? "Removed from overdubs"
+                            : currentTrack().current.muted ? "Layer on  /  Unmute to hear it"
+                                                           : "Layer on  /  Plays during recording";
             clips.refresh();
         };
     }
     std::unique_ptr<FileChooser> chooser;
     bool running = false, writing = false, busy = false, waiting = false;
     int selected = -1, request = 0;
-    double position = 0, hz = 0;
+    double position = 0, hz = 0, cue = 0;
+    int leadSeconds = 2;
+    TextButton earlier { "-1 s" }, later { "+1 s" }, lead { "Lead 2s" }, openBeat { "Open Beat" };
+    bool shortcuts() const { return base && punching() && ! mixing && ! writing; }
+    double launchPoint() const { return punching() ? jmax (0.0, cue - leadSeconds) : cue; }
+
+    void seekTo (double seconds)
+    {
+        if (running || busy || waiting || ! base) return;
+        cue = jlimit (0.0, jmax (0.0, base->length() - 0.001), seconds);
+        position = launchPoint();
+        repaint();
+    }
+
+    // Only keep the position of a phrase that made it into the saved take.
+    void recallPhrase()
+    {
+        int64 offset = 0;
+        for (int i = 0; i < pass.count && offset < pass.written; ++i)
+        {
+            const auto& phrase = pass.phrases[i];
+            if (! phrase.skipped) cue = phrase.first / hz;
+            offset += phrase.last - phrase.first;
+        }
+    }
     float level = 0;
     std::array<float, Clip::bins> trace {};
     String status = "Open a beat to get started";
     void layoutStudio (Rectangle<int> safe);
+    void paintLayers (Graphics&);
     Rectangle<int> lastSafe, area, lanes;
 
     enum { chromatic = 1, major, minor };
@@ -660,7 +758,16 @@ private:
             return;
         }
         if (! mixing) editing = false;
-        const bool quickTune = showTune() && (! editing || page == tuning);
+        if (! mixing || ! voice || writing || editing) layerView = false;
+        refreshLayers (ready);
+        const bool quickTune = showTune() && ! shortcuts() && ! layerView && (! editing || page == tuning);
+        openBeat.setVisible (! base);
+        openBeat.setEnabled (ready);
+        for (auto* b : { &earlier, &lead, &later })
+        {
+            b->setVisible (shortcuts());
+            b->setEnabled (ready);
+        }
         tune.setVisible (quickTune);
         tonic.setVisible (quickTune);
         scale.setVisible (quickTune);
@@ -674,10 +781,10 @@ private:
         monitor.setVisible (writing);
         mixButton.setEnabled (available);
         closeMix.setVisible (mixing);
-        resetMix.setVisible (mixing);
+        resetMix.setVisible (mixing && ! layerView);
         settingsButton.setVisible (mixing);
-        settingsButton.setButtonText (editing ? "Mixer" : "Settings");
-        resetMix.setButtonText (editing ? "Reset" : "Preset");
+        settingsButton.setButtonText (editing || layerView ? "Mixer" : "FX");
+        resetMix.setButtonText ("Reset");
         effect.setVisible (editing);
         enabledFx.setVisible (editingInsert());
         for (auto* box : { &delayPreset, &delayTime, &delayModel }) box->setVisible (editing && page == delayPage);
@@ -685,25 +792,33 @@ private:
         compType.setVisible (editing && page == compressor);
         for (auto* box : { &band, &shape, &slope }) box->setVisible (editing && page == equalizer);
         editor.setVisible (editing);
-        reverb.setVisible (mixing && (! editing || editingRoom()));
+        reverb.setVisible (mixing && ! layerView && (! editing || editingRoom()));
         amount.setVisible (reverb.isVisible());
-        beatGain.setVisible (mixing && ! editing);
-        vocalGain.setVisible (mixing && ! editing);
-        delayWet.setVisible (mixing && ! editing);
+        beatGain.setVisible (mixing && ! editing && ! layerView);
+        vocalGain.setVisible (mixing && ! editing && ! layerView);
+        delayWet.setVisible (mixing && ! editing && ! layerView);
         delayButton.setVisible (delayWet.isVisible());
         if (! getLocalBounds().isEmpty()) resized();
-        previous.setVisible (! mixing);
-        next.setVisible (! mixing);
+        previous.setVisible (voice && (! mixing || layerView) && ! writing && ! arranging);
+        next.setVisible (previous.isVisible());
         load.setEnabled (ready);
-        play.setEnabled (available && base && ! writing);
-        record.setEnabled (available && base && (! running || writing));
-        rewind.setEnabled (available && base && ! writing);
+        punch.setVisible (base && ! mixing && ! arranging);
+        punch.setEnabled (ready);
+        const bool armed = writing && punching();
+        punch.setButtonText (armed ? (pass.active ? "Recording" : "Armed") : "Punch");
+        play.setEnabled (available && base && (! writing || armed));
+        record.setEnabled (available && base && (punching() || ! running || writing));
+        const bool undoPhrase = armed && ! pass.active && pass.count;
+        rewind.setEnabled (available && base && (! writing || undoPhrase));
+        rewind.icon = undoPhrase ? (pass.phrases[pass.count - 1].skipped ? redoArrow : undoArrow) : back;
+        rewind.setTitle (undoPhrase ? (pass.phrases[pass.count - 1].skipped ? "Redo" : "Undo") : "Start");
         previous.setEnabled (ready && selected > 0);
         next.setEnabled (ready && selected + 1 < (int) takes.size());
-        play.icon = running && ! writing ? square : triangle;
-        record.icon = writing ? square : mic;
-        record.setTitle (writing ? "Stop" : "Record");
-        play.setTitle (running && ! writing ? "Stop" : "Play");
+        play.icon = running && (! writing || armed) ? square : triangle;
+        record.icon = writing && (! armed || pass.active) ? square : mic;
+        record.setTitle (punching() ? (! armed ? (voice ? "Retake" : "Arm") : pass.active ? "Punch Out" : "Punch In") : writing ? "Stop" : "Record");
+        play.setTitle (play.icon == square ? "Stop" : punching() ? "Listen" : "Play");
+        for (auto* b : { &rewind, &play, &record }) b->setVisible (base && ! arranging && ! layerView);
         repaint();
     }
 
@@ -728,15 +843,18 @@ private:
         if (it != tracks.end() && it->second.layer)
         {
             setTake (it->second.layer, index);
-            position = 0;
+            position = launchPoint();
             status = "Layer selected";
+            layerMessage.clear();
+            update();
         }
         else readClip (URL (takes[(size_t) index]), index);
     }
 
     void readClip (URL url, int index)
     {
-        mixing = false;
+        if (! layerView || index < 0) mixing = false;
+        layerMessage.clear();
         busy = true;
         status = String::fromUTF8 ("Loading audio…");
         update();
@@ -751,27 +869,47 @@ private:
             {
                 if (! safe) return;
                 safe->busy = false;
-                if (result.failed()) safe->status = result.getErrorMessage();
+                if (result.failed()) safe->layerMessage = safe->status = result.getErrorMessage();
                 else
                 {
                     if (index < 0)
                     {
+                        safe->cue = 0;
                         safe->base = clip;
                         safe->takes.clear();
                         safe->takeHashes.clear();
                         safe->tracks.clear();
                     }
                     safe->setTake (index < 0 ? nullptr : clip, index);
-                    safe->position = 0;
-                    safe->status = "Use wired headphones when recording";
+                    safe->position = safe->launchPoint();
+                    safe->status = index < 0 ? "Drag the waveform to cue" : "Ready to play";
                 }
                 safe->update();
             });
         });
     }
 
+    TextButton punch { "Punch" };
+    PunchPass pass;
+    bool punchStarted = false;
+    bool punching() const { return punch.getToggleState() && ! clips.isVisible(); }
+
+    void mouseDown (const MouseEvent& e) override { mouseDrag (e); }
+    void mouseDrag (const MouseEvent& e) override
+    {
+        if (! mixing && ! clips.isVisible() && base && lanes.contains (e.getMouseDownPosition()))
+            seekTo (base->length() * (e.x - area.getX() - 14.0) / jmax (1, area.getWidth() - 28));
+    }
+
     void arm()
     {
+        if (punching() && ((voice && (currentTrack().layer || currentTrack().current.muted))
+                           || takes.size() >= PocketProject::maxTakes))
+        {
+            status = takes.size() >= PocketProject::maxTakes ? "Take limit reached" : "Unpin and unmute this take first";
+            repaint();
+            return;
+        }
         if (RuntimePermissions::isGranted (RuntimePermissions::recordAudio)) return start (true);
         mixing = false;
         waiting = true;
@@ -828,7 +966,8 @@ private:
             deck.monitorInput (active ? &chain : nullptr, active ? &room : nullptr);
         }
         showMonitor (active);
-        status = active ? "Monitoring FX  /  Recording dry" : "Recording dry vocal";
+        status = punching() && ! pass.active ? "Listening / Tap Punch In"
+                 : active ? "Monitoring FX  /  Recording dry" : "Recording dry vocal";
     }
 
     void start (bool write)
@@ -857,7 +996,7 @@ private:
         {
             const auto folder = File::getSpecialLocation (File::userDocumentsDirectory)
                                 .getChildFile ("CotoStudio Pocket/Tomas");
-            auto result = capture.open (folder, hz, disk, base->length(), delay);
+            auto result = capture.open (folder, hz, disk, base->length() * (punching() ? 2 : 1), delay);
             if (result.failed()) return fail (result.getErrorMessage());
         }
         if (! write && voice)
@@ -871,8 +1010,15 @@ private:
             const ScopedLock lock (devices.getAudioCallbackLock());
             deck.start (*base, voice.get(), hz, write ? capture.writer.get() : nullptr, delay, &room, levels, roomControls.settings().decaySeconds, &chain);
             deck.arrange (tracks, selected);
-            if (! write && clips.isVisible())
-                deck.cursor = jmin<int64> (deck.length - 1, (int64) (clips.cursor * hz));
+            punchStarted = write && punching();
+            if (punchStarted)
+            {
+                deck.frames = deck.cursor = jmin<int64> (deck.length - 1, (int64) (launchPoint() * hz));
+                pass.prepare (deck.cursor, deck.length, hz, voice.get(), voice ? &tracks.at (selected).current : nullptr);
+                deck.pass = &pass;
+            }
+            if (! write)
+                deck.cursor = jmin<int64> (deck.length - 1, (int64) ((clips.isVisible() ? clips.cursor : launchPoint()) * hz));
             if (! write && wantsTune() && preview && ! stale)
             {
                 deck.tuned = preview->samples.data();
@@ -888,9 +1034,9 @@ private:
             mixing = false;
             showMonitor (false);
         }
-        position = clips.isVisible() ? clips.cursor : 0;
+        position = clips.isVisible() ? clips.cursor : write && ! punching() ? 0 : launchPoint();
         level = 0;
-        status = write ? "Recording dry vocal" : "Playing";
+        status = write ? (punching() ? "Listening / Tap Punch In" : "Recording dry vocal") : "Playing";
         update();
     }
 
@@ -913,11 +1059,13 @@ private:
             status = String::fromUTF8 ("Saving WAV…");
             const auto reason = deck.end;
             const auto frames = deck.frames;
-            pool.addJob ([this, safe = SafePointer<Studio> (this), frames, reason, rate = hz]
+            pool.addJob ([this, safe = SafePointer<Studio> (this), frames, reason, rate = hz, punched = punchStarted]
             {
                 auto clip = std::make_shared<Clip>();
-                auto result = capture.finish (*clip, frames, rate, reason == Deck::complete);
+                auto result = punched ? capture.finishPass (pass, *clip, rate, reason == Deck::complete)
+                                      : capture.finish (*clip, frames, rate, reason == Deck::complete);
                 const auto hash = result.wasOk() ? PocketProject::digest (capture.path) : String();
+                if (result.wasOk() && hash.isEmpty()) result = Result::fail ("Cannot verify saved WAV");
                 MessageManager::callAsync ([safe, clip, result, reason, hash]
                 {
                     if (! safe) return;
@@ -932,14 +1080,16 @@ private:
                         safe->status = reason == Deck::complete ? "WAV saved to the takes folder"
                                                                : String::fromUTF8 ("Recording interrupted · Partial WAV saved");
                     }
-                    safe->position = 0;
+                    if (safe->punchStarted && result.wasOk() && reason == Deck::complete)
+                        safe->recallPhrase();
+                    safe->position = safe->launchPoint();
                     safe->update();
                 });
             });
         }
         else
         {
-            position = 0;
+            position = launchPoint();
             status = deck.end == Deck::complete ? "Ready to play" : String::fromUTF8 ("Playback interrupted");
         }
         update();
