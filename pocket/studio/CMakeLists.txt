@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CotoPocket VERSION 0.1.0 LANGUAGES C CXX)
+project(CotoPocket VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -24,12 +24,17 @@ juce_add_gui_app(CotoPocket
     COMPANY_NAME "COTOSTUDIO contributors"
     BUNDLE_ID "org.cotostudio.pocket.studio"
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Graba tu voz sobre la instrumental que elijas."
+    MICROPHONE_PERMISSION_TEXT "Record your voice over a backing track of your choice."
     FILE_SHARING_ENABLED TRUE
+    PLIST_TO_MERGE "<plist><dict><key>LSSupportsOpeningDocumentsInPlace</key><true/></dict></plist>"
     NEEDS_CURL FALSE NEEDS_WEB_BROWSER FALSE)
+juce_generate_juce_header(CotoPocket)
 target_sources(CotoPocket PRIVATE Main.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_sources(CotoPocket PRIVATE SafeArea.mm)
+endif()
 target_compile_definitions(CotoPocket PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=0)
-target_link_libraries(CotoPocket PRIVATE PocketArt juce::juce_audio_utils)
+target_link_libraries(CotoPocket PRIVATE PocketArt juce::juce_audio_utils juce::juce_cryptography)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(CotoPocket PRIVATE "-latomic")
 endif()
