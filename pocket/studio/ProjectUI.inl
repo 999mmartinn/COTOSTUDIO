@@ -164,6 +164,24 @@
    #if JUCE_LINUX
     std::unique_ptr<pocketui::TransferWindow> transferWindow;
    #endif
+    std::unique_ptr<direct::Panel> directPanel;
+    void directTransfer (bool sending)
+    {
+        if (busy || running || waiting || clips.isVisible() || (sending && ! base)) return;
+        busy = true;
+        update();
+        directPanel = std::make_unique<direct::Panel> (false, sending, projectsFolder(),
+                                                       sending ? snapshotProject (true) : nullptr);
+        directPanel->dismiss = [this]
+        {
+            busy = false;
+            update();
+        };
+        addAndMakeVisible (*directPanel);
+        directPanel->setBounds (lastSafe);
+        directPanel->toFront (true);
+    }
+
     ScopedMessageBox replacePrompt;
 
     void projectMenu()
@@ -176,6 +194,8 @@
         PopupMenu menu;
         menu.addItem (1, "Open Beat...");
         menu.addItem (2, "Save Version", base != nullptr);
+        menu.addItem (dirs.size() + 4, "Send to CotoStudio...", base != nullptr);
+        menu.addItem (dirs.size() + 5, "Receive from CotoStudio...");
        #if JUCE_LINUX
         const int referenceAction = dirs.size() + 3;
         menu.addItem (referenceAction, "Create PC Reference...", ! transferWindow || ! transferWindow->isVisible());
@@ -203,6 +223,8 @@
             {
                 if (! safe || ! action || safe->busy || safe->running || safe->waiting) return;
                 if (action == 2) return safe->projectJob (true, root);
+                if (action == dirs.size() + 4 || action == dirs.size() + 5)
+                    return safe->directTransfer (action == dirs.size() + 4);
                #if JUCE_LINUX
                 if (action == dirs.size() + 3)
                 {

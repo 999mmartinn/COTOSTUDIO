@@ -134,6 +134,7 @@ void Studio::resized()
 void Studio::layoutStudio (Rectangle<int> safe)
 {
     lastSafe = safe;
+    if (directPanel) directPanel->setBounds (safe);
     repaint();
     area = safe.reduced (safe.getWidth() > 350 ? 20 : 13, 8);
     clips.setBounds (area);

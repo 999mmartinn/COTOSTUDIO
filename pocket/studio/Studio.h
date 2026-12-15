@@ -3,6 +3,7 @@
 #include "Effects.h"
 #include "ClipEditor.h"
 #include "PocketProject.h"
+#include "DirectPanel.h"
 #if JUCE_LINUX
  #include "../../Source/PocketTransferWindow.h"
 #endif
@@ -107,6 +108,7 @@ public:
 
     ~Studio() override
     {
+        directPanel.reset();
         setLookAndFeel (nullptr);
         stopTimer();
         cancelPreview();
@@ -119,6 +121,7 @@ public:
 
     void suspend()
     {
+        if (directPanel && directPanel->isVisible()) directPanel->close();
         ++request;
         if (running)
         {

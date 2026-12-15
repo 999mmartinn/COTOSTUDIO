@@ -2,7 +2,7 @@ name: Pocket unsigned iPhone build
 
 on:
   push:
-    branches: [qa/pocket-device-v3]
+    branches: [qa/pocket-device-v4]
 
 permissions:
   contents: read

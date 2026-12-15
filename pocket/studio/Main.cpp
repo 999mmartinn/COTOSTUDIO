@@ -33,7 +33,7 @@ class PocketApp final : public JUCEApplication
 {
 public:
     const String getApplicationName() override { return "CotoStudio Pocket"; }
-    const String getApplicationVersion() override { return "0.3.0"; }
+    const String getApplicationVersion() override { return "0.4.0"; }
     void initialise (const String& args) override
     {
        #if JUCE_LINUX

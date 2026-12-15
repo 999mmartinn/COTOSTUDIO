@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CotoPocket VERSION 0.3.0 LANGUAGES C CXX)
+project(CotoPocket VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -26,7 +26,7 @@ juce_add_gui_app(CotoPocket
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Record your voice over a backing track of your choice."
     FILE_SHARING_ENABLED TRUE
-    PLIST_TO_MERGE "<plist><dict><key>LSSupportsOpeningDocumentsInPlace</key><true/></dict></plist>"
+    PLIST_TO_MERGE "<plist><dict><key>LSSupportsOpeningDocumentsInPlace</key><true/><key>NSLocalNetworkUsageDescription</key><string>Transfer projects between Pocket and your computer over Tailscale when you choose Send or Receive.</string></dict></plist>"
     NEEDS_CURL FALSE NEEDS_WEB_BROWSER FALSE)
 juce_generate_juce_header(CotoPocket)
 target_sources(CotoPocket PRIVATE Main.cpp)
