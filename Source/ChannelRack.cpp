@@ -977,17 +977,27 @@ void ChannelRack::filesDropped (const juce::StringArray& files, int x, int y)
 
 void ChannelRack::addSoundFile (const juce::File& file, const juce::String& ontoChannelID)
 {
+    if (state.getEdit() == nullptr)
+        return;
+
+    const int openedSong = state.session.getOpenedSongs();
     auto* store = &state.session.getAssetStore();
     state.session.logMessage ("Adding " + file.getFileName() + " to the channel rack...");
     juce::Component::SafePointer<ChannelRack> safe (this);   // made here, on the message thread
 
-    importPool.addJob ([safe, file, ontoChannelID, store]
+    importPool.addJob ([safe, file, ontoChannelID, store, openedSong]
     {
         auto result = store->importAudioFile (file);   // converts to FLAC (background thread)
 
-        juce::MessageManager::callAsync ([safe, file, ontoChannelID, result]
+        juce::MessageManager::callAsync ([safe, file, ontoChannelID, result, openedSong]
         {
-            if (safe != nullptr)
+            if (safe == nullptr)
+                return;
+
+            // Another song was opened while it was being converted: it doesn't belong in that one.
+            if (safe->state.session.getOpenedSongs() != openedSong)
+                safe->state.session.logMessage (TRANS ("The song changed before this could be added:") + " " + file.getFileName());
+            else
                 safe->soundImported (file, result, ontoChannelID);
         });
     });

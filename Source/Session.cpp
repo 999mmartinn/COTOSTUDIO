@@ -471,6 +471,8 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, bool assignSyncIDs
     editSync.reset();
     edit.reset();
     edit = std::move (newEdit);
+    if (! keepPluginHistory)
+        ++openedSongs;      // another song, not a fresh copy of this one
     if (! keepHistory)
         pluginStateHistory = std::make_shared<project::RetainedPluginStates>();
     safeModeSource = juce::File();
@@ -1067,7 +1069,7 @@ void Session::handleConnectionLost (PeerConnection& c)
             attempts = 0;
         }
         else if (! retrying && mode == Mode::connecting)
-            log (TRANS ("Handshake failed. Check the connection and that both participants use COTOSTUDIO 2.7."));
+            log (TRANS ("Handshake failed. Check the connection and that both participants use COTOSTUDIO 2.7 or later."));
         retryAt = tick + 4;
         pendingOps.removeAllChildren (nullptr);
         deferredSnapshot = {};

@@ -33,6 +33,7 @@
 #include "Exporter.h"
 #include "SamplerPlugin.h"
 #include "EditorState.h"
+#include "ChannelRack.h"
 #include "Playlist.h"
 #include "SamplePreviewer.h"
 #include "SoundLibrary.h"
@@ -385,6 +386,7 @@ private:
     project::SaveResult saveResult;
     bool saveDone = false, openDone = false;
     juce::String openError { "not done" }, newError { "not done" };
+    int openedBefore = 0, notAdded = 0;
     int resyncsBefore = 0, channelsBefore = 0, clipsBefore = 0, insertsBefore = 0;
     int inPlaceBefore = 0;
     double playFed = 0.0;
@@ -2143,6 +2145,7 @@ private:
 
                 inPlaceBefore = peer1.getInPlaceResyncCount();
                 resyncsBefore = peer1.getResyncCount();
+                openedBefore = peer1.getOpenedSongs();
 
                 // A change on peer 1 that never leaves it (as if lost on the way).
                 auto* sync = peer1.getSync();
@@ -2170,7 +2173,8 @@ private:
                         samePlugin = driftPlugin != nullptr && t->pluginList[0] == driftPlugin;
 
                 const bool ok = hashesEqual() && clapBack && &P1() == driftEdit && samePlugin
-                             && peer1.getInPlaceResyncCount() == inPlaceBefore + 1 && peer1.getResyncCount() == resyncsBefore + 1;
+                             && peer1.getInPlaceResyncCount() == inPlaceBefore + 1 && peer1.getResyncCount() == resyncsBefore + 1
+                             && peer1.getOpenedSongs() == openedBefore;   // still the same song
 
                 if (ok)
                     std::cout << "    merged in place: same song object, Kick's instrument still loaded, Clap renamed back" << std::endl;
@@ -9366,6 +9370,59 @@ private:
             },
             [this] { return ! peer1.isBusyWithFile() && ! peer1.needsDraftSave()
                          && testRoot.getChildFile ("recovered/recovered.cotosong").existsAsFile(); } });
+
+        // 3.0: a sound still being converted when another song is opened used to land in that one.
+        struct Panels
+        {
+            Panels (te::Engine& e, collab::Session& s) : state (s), rack (e, state), playlist (state) {}
+            EditorState state;
+            ChannelRack rack;
+            Playlist playlist;
+        };
+        auto panels = std::make_shared<std::unique_ptr<Panels>>();
+
+        steps.push_back ({ "3.0 import: sounds dropped on the rack and the playlist join the open song",
+            [this, panels]
+            {
+                newError = fourth.newProject();
+                *panels = std::make_unique<Panels> (engine, fourth);
+                channelsBefore = song::getChannels (*fourth.getEdit()).size();
+                (*panels)->rack.addSoundFile (voiceFile);
+                (*panels)->playlist.importFiles ({ toneFile }, 3, 0.0);
+            },
+            [this]
+            {
+                auto& e = *fourth.getEdit();
+                int audio = 0;
+                for (auto& c : song::getClips (e))
+                    audio += song::isAudioClip (c) ? 1 : 0;
+                return newError.isEmpty() && audio == 1 && song::getChannels (e).size() == channelsBefore + 2;
+            },
+            10000 });
+
+        steps.push_back ({ "3.0 import: another song opened while they are converted -> they stay out of it, and it says so",
+            [this, panels]
+            {
+                notAdded = 0;
+                fourth.onLog = [this] (const juce::String& m) { notAdded += m.contains ("The song changed before this could be added") ? 1 : 0; };
+                (*panels)->rack.addSoundFile (bigFile);
+                (*panels)->playlist.importFiles ({ bigFile }, 3, 0.0);
+                newError = fourth.newProject();     // (the answers can only arrive after this)
+                fourth.getEdit()->getUndoManager().clearUndoHistory();
+                channelsBefore = song::getChannels (*fourth.getEdit()).size();
+            },
+            [this, panels]
+            {
+                if (notAdded < 2)
+                    return false;
+
+                auto& e = *fourth.getEdit();
+                const bool ok = newError.isEmpty() && song::getChannels (e).size() == channelsBefore && song::getAssets (e).size() == 0;
+                fourth.onLog = nullptr;
+                panels->reset();
+                return ok;
+            },
+            20000 });
     }
 
     void timerCallback() override

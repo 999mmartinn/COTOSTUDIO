@@ -1377,7 +1377,8 @@ countries: es mx ar co cl pe ve uy ec gt cu bo do hn py sv ni cr pa pr
 "Duplicate" = "Duplicar"
 "Open song..." = "Abrir canción..."
 "Render" = "Render"
-"Handshake failed. Check the connection and that both participants use COTOSTUDIO 2.7." = "Falló el saludo. Comprueba la conexión y que ambos uséis COTOSTUDIO 2.7."
+"Handshake failed. Check the connection and that both participants use COTOSTUDIO 2.7 or later." = "Falló el saludo. Comprueba la conexión y que ambos uséis COTOSTUDIO 2.7 o posterior."
+"The song changed before this could be added:" = "La canción cambió antes de poder añadir esto:"
 
 // Vocal Studio
 "Word effects" = "Efectos por palabra"

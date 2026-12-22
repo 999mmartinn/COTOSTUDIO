@@ -5175,7 +5175,7 @@ void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, doub
 {
     if (state.getEdit() == nullptr)
         return;
-    const auto model = state.getEdit()->state;
+    const int openedSong = state.session.getOpenedSongs();   // (a fresh copy of the same song in a session is still this song)
     for (int i = 0; i < files.size(); ++i)
     {
         const auto file = files[i];
@@ -5185,19 +5185,22 @@ void Playlist::importFiles (const juce::Array<juce::File>& files, int lane, doub
 
         juce::Component::SafePointer<Playlist> safePlaylist (this);   // made here, on the message thread
 
-        importPool.addJob ([safePlaylist, file, targetLane, startBeat, store, speed, model]
+        importPool.addJob ([safePlaylist, file, targetLane, startBeat, store, speed, openedSong]
         {
             auto result = store->importAudioFile (file);   // converts to FLAC (background thread)
 
-            juce::MessageManager::callAsync ([safe = safePlaylist, result, file, targetLane, startBeat, speed, model]
+            juce::MessageManager::callAsync ([safe = safePlaylist, result, file, targetLane, startBeat, speed, openedSong]
             {
                 if (safe == nullptr)
                     return;
 
                 auto* edit = safe->state.getEdit();
 
-                if (edit == nullptr || edit->state != model)
+                if (edit == nullptr || safe->state.session.getOpenedSongs() != openedSong)
+                {
+                    safe->state.session.logMessage (TRANS ("The song changed before this could be added:") + " " + file.getFileName());
                     return;
+                }
                 if (! result.ok())
                 {
                     safe->state.session.logMessage (result.error.isNotEmpty() ? result.error : "Import failed");

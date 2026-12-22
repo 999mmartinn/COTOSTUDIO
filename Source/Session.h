@@ -134,6 +134,10 @@ public:
     void leave();
 
     te::Edit* getEdit() const noexcept           { return edit.get(); }
+    /** Counts the songs opened, made or received here. The Edit object also changes when a
+        session sends a fresh copy of the same song; this doesn't: work that ends later (a
+        sound being converted) compares it to know whether its song is still the open one. */
+    int getOpenedSongs() const noexcept          { return openedSongs; }
     EditSync* getSync() const noexcept           { return editSync.get(); }
     Mode getMode() const noexcept                { return mode; }
     int getPeerIndex() const noexcept            { return peerIndex; }
@@ -437,6 +441,7 @@ private:
     juce::File songFile;
     juce::StringArray audioToForget;   // set when the song is being closed
     bool songClosing = false;
+    int openedSongs = 0;
     void forgetAudioNow (te::Edit* nextSong);
     std::unique_ptr<Recorder> recorder;
     juce::ValueTree deferredSnapshot;   // a fresh copy that arrived while recording
