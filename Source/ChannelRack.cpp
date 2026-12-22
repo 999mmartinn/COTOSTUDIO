@@ -280,7 +280,37 @@ public:
             volume.setDoubleClickReturnValue (true, (te::decibelsToVolumeFaderPosition (0.0f) - range.getStart()) / juce::jmax (0.0001f, range.getLength()));
         }
 
-        repaint();
+        // Only what changed is drawn again: this runs for every row, several times a second.
+        const auto pattern = rack.state.getPattern();
+        const bool audio = song::isAudioChannel (*t);
+        auto steps = audio || ! pattern.isValid() ? std::vector<bool>()
+                                                  : song::getSteps (pattern, channelID, song::getNumSteps (pattern));
+
+        if (audio != shownAudio || steps != shownSteps)
+        {
+            shownAudio = audio;
+            shownSteps = std::move (steps);
+            repaint();
+        }
+
+        movePlayhead();
+    }
+
+    /** Draws again only the two steps the playhead left and reached. */
+    void movePlayhead()
+    {
+        const int playhead = rack.state.getPlayheadStep();
+
+        if (playhead == shownPlayhead)
+            return;
+
+        const int numSteps = (int) shownSteps.size();
+
+        for (int s : { shownPlayhead, playhead })
+            if (juce::isPositiveAndBelow (s, numSteps))
+                repaint (stepBounds (s, numSteps).getSmallestIntegerContainer().expanded (1, 3));
+
+        shownPlayhead = playhead;
     }
 
     void resized() override
@@ -340,11 +370,17 @@ public:
         const int numSteps = song::getNumSteps (pattern);
         const int playhead = rack.state.getPlayheadStep();
         const auto colour = EditorState::channelColour (index);
+        const auto steps = song::getSteps (pattern, channelID, numSteps);
+        const auto clip = g.getClipBounds().toFloat();
 
         for (int s = 0; s < numSteps; ++s)
         {
             auto r = stepBounds (s, numSteps).reduced (1.5f, 0.0f);
-            const bool on = song::hasStep (pattern, channelID, s);
+
+            if (r.getRight() < clip.getX() - 2.0f || r.getX() > clip.getRight() + 2.0f)
+                continue;   // (the playhead moves: only two steps need drawing)
+
+            const bool on = steps[(size_t) s];
             if ((theme::isBoreal() || theme::isCabaret() || theme::isVector()) && r.getWidth() >= 10)
             {
                 drawPad (g, r, s, colour, on, s == playhead);
@@ -480,6 +516,11 @@ public:
     bool paintValue = true, outdated = false;
     juce::uint32 revisionChecked = 0;
     int lastStep = -1;
+
+    // What the row shows now, to draw only what changes.
+    std::vector<bool> shownSteps;
+    bool shownAudio = false;
+    int shownPlayhead = -1;
 };
 
 //==============================================================================
@@ -542,6 +583,7 @@ ChannelRack::~ChannelRack()
 
 void ChannelRack::refresh()
 {
+    stale = false;
     auto* edit = state.getEdit();
     juce::StringArray ids;
     juce::Array<int> colourIndexes;   // position in the full list, so colours don't change with the filter
@@ -705,18 +747,38 @@ void ChannelRack::layoutRows()
         rows[i]->setBounds (0, i * rowHeight, content.getWidth(), rowHeight);
 }
 
+void ChannelRack::refreshWhenShown()
+{
+    if (isShowing())
+        refresh();
+    else
+        stale = true;
+}
+
+void ChannelRack::visibilityChanged()
+{
+    if (stale && isShowing())
+        refresh();
+}
+
 void ChannelRack::timerCallback()
 {
+    if (! isShowing())
+        return;     // hidden or minimised: caught up when it's back
+
+    if (stale)
+        refresh();
+
     // Playhead and knobs moved by other people.
-    const int playhead = state.getPlayheadStep();
-    const bool playheadMoved = playhead != lastPlayhead;
-    lastPlayhead = playhead;
+    const bool follow = ++ticks % 6 == 0;
 
-    static int tick = 0;
-
-    if (playheadMoved || ++tick % 6 == 0)
-        for (auto* r : rows)
+    for (auto* r : rows)
+    {
+        if (follow)
             r->refresh();
+        else
+            r->movePlayhead();
+    }
 }
 
 void ChannelRack::paintOverChildren (juce::Graphics& g)

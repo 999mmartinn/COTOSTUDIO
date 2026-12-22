@@ -763,6 +763,18 @@ bool hasStep (const juce::ValueTree& pattern, const juce::String& channelID, int
     return false;
 }
 
+std::vector<bool> getSteps (const juce::ValueTree& pattern, const juce::String& channelID, int numSteps)
+{
+    std::vector<bool> steps ((size_t) juce::jmax (0, numSteps));
+
+    for (const auto& n : pattern)
+        if (n.hasType (ids::PNOTE) && n[ids::ch].toString() == channelID)
+            if (const int step = stepOf (n); juce::isPositiveAndBelow (step, numSteps))
+                steps[(size_t) step] = true;
+
+    return steps;
+}
+
 juce::ValueTree addNote (te::Edit& edit, juce::ValueTree pattern, const juce::String& channelID,
                          int pitch, double beat, double lengthBeats, int velocity)
 {

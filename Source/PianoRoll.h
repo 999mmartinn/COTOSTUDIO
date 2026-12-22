@@ -33,6 +33,9 @@ public:
     ~PianoRoll() override;
 
     void refresh();
+    /** The same, left for when the panel is seen again if it's hidden now. */
+    void refreshWhenShown();
+    void visibilityChanged() override;
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -84,6 +87,7 @@ private:
     juce::TextButton pencilButton, selectButton, sliceButton, snapButton, scaleButton, detachButton, fullScreenButton;
     bool detached = false;
     double zoom = 1.0;              // 1 = the whole pattern fits the width
+    bool stale = false;     // something changed while hidden
     double sizedForLength = -1.0;
     void showScaleMenu();
     void updateScaleButton();

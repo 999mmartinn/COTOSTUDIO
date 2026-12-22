@@ -846,6 +846,9 @@ public:
 
         const bool selected = mixer.state.selectedInsert == insertID;
         auto* t = getTrack();
+        const auto oldPlate = plateText;
+        const auto oldNames = effectNames;
+        const auto oldStates = effectStates;
 
         if (isMaster())
             plateText = TRANS ("Master");
@@ -853,7 +856,6 @@ public:
             plateText = juce::String (getInsertNumber (*edit, *t)) + " " + t->getName();
 
         name.setTooltip (plateText + "  -  " + TRANS ("click: select (its effects on the right). Right-click: rename, delete"));
-        juce::ignoreUnused (selected);
 
         // Effects shown on the strip (Pro Tools-style inserts).
         effectNames.clearQuick();
@@ -920,7 +922,16 @@ public:
             dbLabel.setText (db <= -96.0f ? juce::String::fromUTF8 ("-\xe2\x88\x9e") : (db > 0.05f ? "+" : "") + juce::String (db, 1), juce::dontSendNotification);
         }
 
-        repaint();
+        // Every strip comes through here five times a second: drawn again only when it looks different.
+        const auto colour = getColour();
+
+        if (plateText != oldPlate || effectNames != oldNames || effectStates != oldStates
+             || selected != shownSelected || colour != shownColour)
+        {
+            shownSelected = selected;
+            shownColour = colour;
+            repaint();
+        }
     }
 
     void updateMeter()
@@ -1174,6 +1185,8 @@ public:
     juce::Array<int> effectStates;   // 0 on, 1 bypassed, 2 not installed here
     juce::Rectangle<int> plateArea, effectsArea, scaleArea;
     int numEffectRows = 0;
+    bool shownSelected = false;
+    juce::Colour shownColour;
 };
 
 //==============================================================================
@@ -1488,6 +1501,7 @@ Mixer::~Mixer()
 
 void Mixer::refresh()
 {
+    stale = false;
     auto* edit = state.getEdit();
     juce::StringArray ids;
     ids.add ({});   // master
@@ -1582,14 +1596,41 @@ void Mixer::layoutStrips()
     repaint();
 }
 
+void Mixer::refreshWhenShown()
+{
+    if (isShowing())
+        refresh();
+    else
+        stale = true;
+}
+
+void Mixer::visibilityChanged()
+{
+    if (stale && isShowing())
+        refresh();
+}
+
 void Mixer::timerCallback()
 {
+    if (! isShowing())
+    {
+        // Nobody sees the meters: the audio thread needn't feed them either.
+        if (std::exchange (metering, false))
+            for (auto* s : strips)
+                s->meter.update (nullptr);
+
+        return;
+    }
+
+    metering = true;
+
+    if (stale)
+        refresh();
+
     for (auto* s : strips)
         s->updateMeter();
 
-    static int tick = 0;
-
-    if (++tick % 6 == 0)    // follow changes made by other people
+    if (++ticks % 6 == 0)    // follow changes made by other people
         for (auto* s : strips)
             s->refresh();
 }

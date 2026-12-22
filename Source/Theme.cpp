@@ -225,6 +225,13 @@ void fillPanel (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour fill)
 
 void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
 {
+    // Nearly every repaint inside a panel (the playhead, a meter, one clip) is away from its edge.
+    const auto dirty = g.getClipBounds();
+    const int corner = (int) std::ceil (panelRadius());
+
+    if (area.reduced (2, corner).contains (dirty) || area.reduced (corner, 2).contains (dirty))
+        return;
+
     const auto r = area.toFloat();
     juce::Path corners;
     corners.addRectangle (r);
@@ -404,8 +411,8 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         g.fillPath (it->second.second, transform);
 }
 
-void setIcon (juce::Button& b, Icon icon)        { b.getProperties().set ("icon", (int) icon); b.repaint(); }
-void setStyle (juce::Button& b, const char* s)   { b.getProperties().set ("style", juce::String (s)); b.repaint(); }
+void setIcon (juce::Button& b, Icon icon)        { if (b.getProperties().set ("icon", (int) icon)) b.repaint(); }
+void setStyle (juce::Button& b, const char* s)   { if (b.getProperties().set ("style", juce::String (s))) b.repaint(); }
 
 //==============================================================================
 // Motion: short fades only. One timer, running only while something is changing; each step

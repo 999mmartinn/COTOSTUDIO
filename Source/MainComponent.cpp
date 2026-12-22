@@ -1301,6 +1301,10 @@ MainComponent::~MainComponent()
 
 void MainComponent::appendLog (const juce::String& s)
 {
+    // A long session (or a chatty connection) can't make the log grow for ever.
+    if (logView.getTotalNumChars() > 200000)
+        logView.setText (logView.getText().substring (100000).fromFirstOccurrenceOf ("\n", false, false), false);
+
     logView.moveCaretToEnd();
     logView.insertTextAtCaret (juce::Time::getCurrentTime().toString (false, true, true, true) + "  " + s + "\n");
     statusBar.setMessage (s);
@@ -1446,9 +1450,9 @@ void MainComponent::refresh (bool allowClipChanges)
     updateTitle();
     browser.refresh();
     playlist.refresh (allowClipChanges);
-    rack.refresh();
-    pianoRoll.refresh();
-    mixer.refresh();
+    rack.refreshWhenShown();
+    pianoRoll.refreshWhenShown();
+    mixer.refreshWhenShown();
     automationEditor.refresh();
 }
 

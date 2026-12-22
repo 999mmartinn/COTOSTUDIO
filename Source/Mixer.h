@@ -25,6 +25,9 @@ public:
     ~Mixer() override;
 
     void refresh();
+    /** The same, left for when the panel is seen again if it's hidden now. */
+    void refreshWhenShown();
+    void visibilityChanged() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -61,6 +64,10 @@ private:
     StripsViewport stripsViewport;
     juce::TextButton addInsertButton { "+ Insert" }, detachButton { "Own window" }, fullScreenButton { "Full screen" };
     std::unique_ptr<Slots> slots;
+
+    int ticks = 0;
+    bool stale = false;     // something changed while hidden
+    bool metering = true;
 
     void layoutStrips();
     void timerCallback() override;

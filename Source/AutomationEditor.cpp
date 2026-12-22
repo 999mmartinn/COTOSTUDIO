@@ -126,7 +126,7 @@ void AutomationEditor::refresh()
 void AutomationEditor::timerCallback()
 {
     // The playhead, while the song plays.
-    if (state.getSongPlayheadBeat() >= 0.0 && getClip().isValid())
+    if (isShowing() && state.getSongPlayheadBeat() >= 0.0 && getClip().isValid())
         repaint();
 }
 

@@ -208,6 +208,20 @@ void SessionPill::refreshLatency()
     }
 }
 
+// Asking the system for its network interfaces is slow, and the badge blinks while it waits.
+juce::String SessionPill::tailscaleAddress()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+
+    if (tailscaleChecked == 0 || now - tailscaleChecked > 5000)
+    {
+        tailscaleChecked = juce::jmax ((juce::uint32) 1, now);
+        tailscale = collab::Session::findTailscaleAddress();
+    }
+
+    return tailscale;
+}
+
 void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 {
     using Mode = collab::Session::Mode;
@@ -269,7 +283,7 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
         {
             status = TRANS ("Hosting") + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (people.size()) + " "
                       + (people.size() == 1 ? TRANS ("person") : TRANS ("people"));
-            const auto ts = ms < 0 ? collab::Session::findTailscaleAddress() : juce::String();
+            const auto ts = ms < 0 ? tailscaleAddress() : juce::String();
             detail = ts.isNotEmpty() ? ts : TRANS ("waiting for friends");
             break;
         }

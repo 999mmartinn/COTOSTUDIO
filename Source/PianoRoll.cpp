@@ -2391,8 +2391,23 @@ PianoRoll::~PianoRoll()
     stopTimer();
 }
 
+void PianoRoll::refreshWhenShown()
+{
+    if (isShowing())
+        refresh();
+    else
+        stale = true;
+}
+
+void PianoRoll::visibilityChanged()
+{
+    if (stale && isShowing())
+        refresh();
+}
+
 void PianoRoll::refresh()
 {
+    stale = false;
     auto* channel = state.getSelectedChannel();
 
     heading = channel != nullptr ? channel->getName() : TRANS ("no channel");
@@ -2516,6 +2531,12 @@ void PianoRoll::viewMoved()
 
 void PianoRoll::timerCallback()
 {
+    if (! isShowing())
+        return;     // hidden or minimised: caught up when it's back
+
+    if (stale)
+        refresh();
+
     grid->cursorLayer.update (*grid, grid->othersPointers());
 
     // Another instrument or pattern picked with the mouse still on the notes: you're there now.

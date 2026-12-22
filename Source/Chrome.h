@@ -59,7 +59,11 @@ public:
     void refreshLatency();
 
 private:
+    juce::String tailscaleAddress();
+
     int lastLatency = -1;
+    juce::String tailscale;
+    juce::uint32 tailscaleChecked = 0;
     collab::Session& session;
 };
 

@@ -187,9 +187,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(COTOSTUDIO PRIVATE Source/PluginScanProcess.cpp Source/PluginScanCatalog.cpp Source/PluginScanExport.cpp Source/PluginScanner.cpp Source/PluginScanTest.cpp)
     option(COTOSTUDIO_LINUX_DESKTOP "Enable the Linux desktop and ALSA device backend" OFF)
     option(COTOSTUDIO_LINUX_JACK "Enable the JUCE JACK device backend on Linux" OFF)
-    # The experimental desktop launcher isolates IPC from the host XWayland server.
+    # Shared-memory blits: far cheaper than sending every repaint through the X socket. JUCE tries
+    # them when it starts and goes back to the socket if the X server can't see our memory (a
+    # launcher with its own IPC namespace, a remote display).
+    option(COTOSTUDIO_LINUX_XSHM "Draw through X11 shared memory when the server allows it" ON)
     target_compile_definitions(COTOSTUDIO PRIVATE
-        JUCE_USE_XSHM=0
+        JUCE_USE_XSHM=$<BOOL:${COTOSTUDIO_LINUX_XSHM}>
         JUCE_ALSA=$<BOOL:${COTOSTUDIO_LINUX_DESKTOP}>
         JUCE_JACK=$<BOOL:${COTOSTUDIO_LINUX_JACK}>)
 
@@ -210,8 +213,14 @@ target_link_libraries(COTOSTUDIO PRIVATE
     juce::juce_audio_processors
     juce::juce_audio_utils
     juce::juce_cryptography
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_lto_flags)
+    juce::juce_recommended_config_flags)
+
+# Whole-program optimisation: for the builds people get. It takes minutes to link, so it can be
+# left out while working.
+option(COTOSTUDIO_LTO "Optimise the whole program when linking (slow)" ON)
+if (COTOSTUDIO_LTO)
+    target_link_libraries(COTOSTUDIO PRIVATE juce::juce_recommended_lto_flags)
+endif()
 
 #==============================================================================
 # A tiny effect with one "Gain" knob, as VST3 and VST2. The self-test loads it as a

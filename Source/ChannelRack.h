@@ -18,6 +18,9 @@ public:
 
     /** Call when the song changed; rebuilds rows only if the channel list changed. */
     void refresh();
+    /** The same, left for when the panel is seen again if it's hidden now. */
+    void refreshWhenShown();
+    void visibilityChanged() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -64,7 +67,8 @@ private:
     juce::TextButton detachButton, fullScreenButton;
     juce::StringArray rowIDs;
     juce::Array<int> rowColourIndexes;
-    int lastPlayhead = -2, scaleSteps = 0;
+    int ticks = 0, scaleSteps = 0;
+    bool stale = false;     // something changed while hidden
 
     juce::ThreadPool importPool { 1 };
     std::unique_ptr<juce::FileChooser> chooser;

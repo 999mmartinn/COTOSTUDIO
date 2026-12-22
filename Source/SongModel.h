@@ -209,6 +209,10 @@ namespace song
     // Notes
     juce::Array<juce::ValueTree> getNotes (const juce::ValueTree& pattern, const juce::String& channelID);
     bool hasStep (const juce::ValueTree& pattern, const juce::String& channelID, int step);
+
+    /** Every step of a channel at once: the rack draws whole rows, and asking hasStep() for each
+        step walks all the pattern's notes each time. */
+    std::vector<bool> getSteps (const juce::ValueTree& pattern, const juce::String& channelID, int numSteps);
     void setStep (te::Edit&, juce::ValueTree pattern, const te::AudioTrack& channel, int step, bool on);
     juce::ValueTree addNote (te::Edit&, juce::ValueTree pattern, const juce::String& channelID,
                              int pitch, double beat, double lengthBeats, int velocity = 100);
