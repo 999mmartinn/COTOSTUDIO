@@ -507,28 +507,7 @@ public:
     {
         auto r = getLocalBounds().toFloat();
 
-        if (theme::isPrisma())
-        {
-            // A prism: white light in, the song's colours out.
-            const auto c = r.getCentre();
-            juce::Path prism;
-            prism.addTriangle (c.x, c.y - 11.0f, c.x - 11.0f, c.y + 9.0f, c.x + 11.0f, c.y + 9.0f);
-            g.setColour (theme::colours::text);
-            g.drawLine (c.x - 22.0f, c.y + 4.0f, c.x - 7.0f, c.y - 1.0f, 1.6f);
-
-            for (int i = 0; i < 5; ++i)
-            {
-                static constexpr int order[] = { 0, 2, 5, 1, 3 };   // orange, amber, violet, sky, pink
-                g.setColour (theme::channelColour (order[i]));
-                g.drawLine (c.x + 5.5f, c.y - 2.0f + (float) i * 0.8f, c.x + 23.0f, c.y - 3.0f + (float) i * 3.2f, 1.9f);
-            }
-
-            g.setColour (theme::colours::bg);
-            g.fillPath (prism);
-            g.setColour (theme::colours::text);
-            g.strokePath (prism, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
-        }
-        else if (theme::isBoreal() || theme::isCabaret() || theme::isVector())
+        if (theme::isBoreal() || theme::isCabaret() || theme::isVector())
         {
             g.setColour (theme::colours::accent);
             auto mark = r.removeFromLeft (23).withSizeKeepingCentre (20, 20);
@@ -567,7 +546,8 @@ public:
             clip.addRoundedRectangle (fit, theme::studio::large);
             g.saveState();
             g.reduceClipRegion (clip);
-            g.drawImage (image, fit, juce::RectanglePlacement::stretchToFit);
+            g.drawImage (sharpAt (juce::roundToInt (fit.getWidth() * g.getInternalContext().getPhysicalPixelScaleFactor())),
+                         fit, juce::RectanglePlacement::stretchToFit);
             g.restoreState();
         }
         else
@@ -586,7 +566,23 @@ public:
 
 private:
     MainComponent& owner;
-    juce::Image image;
+    juce::Image image, small;
+    int smallWidth = 0;
+
+    /** The badge at the size it's shown: halved step by step, as one big reduction leaves its letters jagged. */
+    const juce::Image& sharpAt (int width)
+    {
+        if (width != smallWidth)
+        {
+            smallWidth = width;
+            small = image;
+
+            while (small.getWidth() >= width * 2 && small.getWidth() > 2)
+                small = small.rescaled (small.getWidth() / 2, small.getHeight() / 2, juce::Graphics::mediumResamplingQuality);
+        }
+
+        return small;
+    }
 };
 
 /** The rounded panel around the Piano roll / Mixer / Automation tabs. */
@@ -2052,8 +2048,7 @@ void MainComponent::layoutRail (juce::Rectangle<int> r)
     }
 
     updateRail();
-    logo->setVisible (true);
-    logo->setBounds (r.removeFromTop (topBarHeight));
+    r.removeFromTop (topBarHeight);     // the logo's corner (see resized)
     r.removeFromTop (4);
     r.removeFromBottom (4);
 
@@ -4338,6 +4333,19 @@ void MainComponent::resized()
 
     const auto x = widthsFor (level);
     auto bar = fullBar;
+
+    if (prisma)
+    {
+        // Our badge stands over the rail and a little into the bar; only the rail's width in a window with no room.
+        const bool roomy = needed (x) + 62 <= fullBar.getWidth();
+        logo->setVisible (true);
+        logo->setBounds (roomy ? juce::Rectangle<int> (8, (topBarHeight - 46) / 2, 112, 46)
+                               : juce::Rectangle<int> (4, 0, railWidth - 8, topBarHeight));
+
+        if (roomy)
+            bar.removeFromLeft (62);
+    }
+
     topBarSeparators.clearQuick();
 
     auto place = [&bar, h] (juce::Component& c, int width, int gapAfter = 6)
