@@ -115,7 +115,9 @@ private:
     class LaneHeader;
     class ScrollViewport;
     class HeightHandle;
+    class Overview;
     std::unique_ptr<HeightHandle> heightHandle;
+    std::unique_ptr<Overview> overview;   // the whole song in a strip (Prisma's layout)
 
     EditorState& state;
     std::unique_ptr<Lanes> lanes;
@@ -149,7 +151,7 @@ private:
     double laidOutSongEnd = 0.0;
     float pixelsPerBeat = 22.0f;
     juce::String armSignature;   // the tracks' arm / monitor state last painted (repaints when it changes)
-    int ticksSinceArmCheck = 0;
+    int ticksSinceArmCheck = 0, ticksSinceOverview = 0;
     static constexpr float minPixelsPerBeat = 1.0f;   // 4 pixels a bar in 4/4: 300 bars in 1200 pixels
     bool wasPlaying = false;
     int lastPlayheadX = -1;   // where the playhead was drawn (only its strip is repainted while playing)

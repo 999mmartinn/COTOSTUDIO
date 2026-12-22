@@ -32,7 +32,7 @@ for skin, body in re.findall(r"if \(skin == Skin::(\w+)\)\n    \{\n(.*?)\n    \}
         palette[name] = value or palette[alias]
     assert palette['accent'] != base['accent']
     palettes[skin] = palette
-assert len(palettes) == 5
+assert len(palettes) == 6
 
 failed = []
 for skin, palette in palettes.items():

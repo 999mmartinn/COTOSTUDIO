@@ -1201,7 +1201,7 @@ public:
                 continue;
 
             const auto c = getMarkerColour (m);
-            g.setColour ((c.isTransparent() ? theme::colours::lilac : c).withAlpha (0.45f));
+            g.setColour ((c.isTransparent() ? theme::mark() : c).withAlpha (0.45f));
             const float dashes[] = { 5.0f, 4.0f };
             g.drawDashedLine ({ x + 0.5f, (float) view.getY(), x + 0.5f, (float) view.getBottom() }, dashes, 2, 1.0f);
         }
@@ -1316,8 +1316,14 @@ public:
 
             const auto colour = pattern.isValid() ? patternColour (pattern) : theme::colours::dim;
             const bool viewed = patternSid == viewedSid;
-            fastClipBox (g, r, colour.withAlpha (0.18f), colour.withAlpha (1.0f),   // with the name strip
-                         viewed ? theme::colours::accent : colour, viewed ? theme::studio::iconStroke : 1.0f);
+            const bool solid = theme::isPrisma();   // the clip is a block of its colour, printed in dark ink
+            const auto print = theme::inkOn (colour);
+
+            if (solid)
+                fastClipBox (g, r, colour, {}, viewed ? theme::colours::text : colour, viewed ? theme::studio::iconStroke : 1.0f);
+            else
+                fastClipBox (g, r, colour.withAlpha (0.18f), colour.withAlpha (1.0f),   // with the name strip
+                             viewed ? theme::colours::accent : colour, viewed ? theme::studio::iconStroke : 1.0f);
 
             if (! pattern.isValid())
                 continue;
@@ -1328,7 +1334,7 @@ public:
 
             if (preview.numRows > 0 && h > 0.0f)
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
-                             clipLength (*edit, cache, clip), colour.interpolatedWith (theme::colours::text, 0.48f));
+                             clipLength (*edit, cache, clip), solid ? print.withAlpha (0.62f) : colour.interpolatedWith (theme::colours::text, 0.48f));
 
             drawLabel (g, ((bool) clip["bounceMuted"] ? TRANS ("Muted") + juce::String::fromUTF8 (" · ") : juce::String()) + pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
@@ -1353,7 +1359,7 @@ public:
             g.setColour (theme::studio::glowLilac());
             g.fillRoundedRectangle (outline, theme::studio::medium);
             g.setColour (theme::colours::accent);
-            g.drawRoundedRectangle (outline, theme::studio::medium, theme::studio::iconStroke);
+            g.drawRoundedRectangle (outline, theme::studio::medium, theme::isPrisma() ? 2.0f : theme::studio::iconStroke);
         }
 
         if (marquee)
@@ -1417,7 +1423,7 @@ public:
     {
         const juce::Colour colour = theme::colours::teal;
         const bool selected = state.selectedAutomation == clip[ids::sid].toString();
-        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::accent : colour, selected ? theme::studio::iconStroke : 1.0f);
+        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::accent : theme::isPrisma() ? colour.withAlpha (0.45f) : colour, selected ? theme::studio::iconStroke : 1.0f);
 
         // The curve across the clip.
         const double len = getClipLength (edit, clip);
@@ -1650,7 +1656,10 @@ public:
         const auto colour = laneColour.isTransparent() ? EditorState::channelColour (index) : laneColour;
         const bool selected = state.selectedChannel == channelID;
 
-        fastClipBox (g, r, colour.withAlpha (0.16f), {}, selected ? theme::colours::accent : colour, selected ? theme::studio::iconStroke : 1.0f);
+        const bool solid = theme::isPrisma();
+        const auto print = theme::inkOn (colour);
+        fastClipBox (g, r, solid ? colour : colour.withAlpha (0.16f), {},
+                     selected ? theme::colours::accent : colour, selected ? theme::studio::iconStroke : 1.0f);
 
         // A very narrow clip or an exposed handle can have no waveform pixels to draw.
         const auto body = r.reduced (2.0f, 2.0f);
@@ -1665,7 +1674,7 @@ public:
                 const auto file = store.getFile (hash);
                 const double offset = clip[ids::offset], duration = clip[ids::duration];
                 const float zoom = juce::jlimit (0.05f, 4.0f, juce::Decibels::decibelsToGain ((float) getClipGainDb (clip)));
-                g.setColour (colour.interpolatedWith (theme::colours::text, 0.40f));
+                g.setColour (solid ? colour.interpolatedWith (print, 0.68f) : colour.interpolatedWith (theme::colours::text, 0.40f));
 
                 const double span = duration * getClipSpeed (clip);   // seconds of the file across the clip
                 const double from = offset + span * (double) ((shown.getX() - body.getX()) / body.getWidth());
@@ -1678,7 +1687,7 @@ public:
             else
             {
                 const double progress = store.getProgress (hash);
-                g.setColour (theme::colours::muted);
+                g.setColour (solid ? print : theme::colours::muted);
                 g.setFont (theme::ui (11.0f));
                 g.drawText (progress >= 0.0 ? TRANS ("receiving") + " " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
                                             : TRANS ("waiting for the file..."),
@@ -1774,12 +1783,12 @@ public:
         }
 
         const auto tab = maxTab.withWidth (tabWidth);
-        g.setColour (colour.interpolatedWith (theme::colours::lcd, 0.63f));
+        g.setColour (solid ? colour : colour.interpolatedWith (theme::colours::lcd, 0.63f));
         g.fillRoundedRectangle (tab, theme::studio::medium);
 
         if (roomForText)
         {
-            drawLabel (g, name, g.getCurrentFont(), theme::colours::text, tab.reduced (textInset, 0.0f).toNearestInt());
+            drawLabel (g, name, g.getCurrentFont(), solid ? print : theme::colours::text, tab.reduced (textInset, 0.0f).toNearestInt());
         }
     }
 
@@ -2956,7 +2965,7 @@ public:
     static juce::Colour markerColour (const juce::ValueTree& m)
     {
         const auto c = getMarkerColour (m);
-        return c.isTransparent() ? theme::colours::lilac : c;
+        return c.isTransparent() ? theme::mark() : c;
     }
 
     static juce::String markerLabel (const juce::ValueTree& m)
@@ -3667,7 +3676,7 @@ public:
 
                 if (! colour.isTransparent())
                 {
-                    g.setColour (colour.withAlpha (0.14f));
+                    g.setColour (colour.withAlpha (theme::isPrisma() ? 0.08f : 0.14f));
                     g.fillRect (indent, y, getWidth() - 1 - indent, laneHeight);
                     g.setColour (colour);
                     g.fillRect (indent, y + 1, 4, laneHeight - 2);
@@ -3683,7 +3692,7 @@ public:
                     auto box = juce::Rectangle<float> ((float) getWidth() - 25.0f, (float) y + 3.0f, 21.0f, 11.0f);
                     g.setColour (theme::colours::accentSoft);
                     g.fillRoundedRectangle (box, theme::studio::small);
-                    g.setColour (theme::colours::lilac);
+                    g.setColour (theme::mark());
                     g.setFont (theme::mono (8.5f, true));
                     g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92") + badge, box.toNearestInt(), juce::Justification::centred, false);
                 }
@@ -4322,6 +4331,163 @@ private:
     int startHeight = Playlist::normalLaneHeight;
 };
 
+//==============================================================================
+/** The whole song in a strip: every clip in its colour, the part on screen as a window.
+    Drag it (or click anywhere) to go there. Drawn once into an image, again only when the
+    song changes; scrolling and playing just copy it. */
+class Playlist::Overview  : public juce::Component,
+                            public juce::SettableTooltipClient
+{
+public:
+    explicit Overview (Playlist& p) : owner (p)
+    {
+        setOpaque (true);
+        setTooltip (TRANS ("The whole song. Click or drag to go to that part of the playlist"));
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    static constexpr int height = 30;
+
+    void songChanged()      { stale = true; }
+
+    /** From the playlist's timer, so that dragging a clip doesn't redraw the song every frame. */
+    void catchUp()
+    {
+        if (stale && isShowing())
+        {
+            repaint();
+            owner.repaint (0, getY(), getX(), getHeight());     // the song's length, beside it
+        }
+    }
+
+    double beats() const    { return juce::jmax (32.0, owner.laidOutSongEnd); }
+    float xOf (double beat) const   { return (float) (beat / beats() * getWidth()); }
+
+    void movePlayhead()
+    {
+        const int x = owner.shownPlayBeat >= 0.0 ? juce::roundToInt (xOf (owner.shownPlayBeat)) : -1;
+
+        if (x == shownPlayhead)
+            return;
+
+        for (int px : { shownPlayhead, x })
+            if (px >= 0)
+                repaint (px - 2, 0, 4, getHeight());
+
+        shownPlayhead = x;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (stale || ! picture.isValid())
+            drawSong (g.getInternalContext().getPhysicalPixelScaleFactor());
+
+        g.drawImage (picture, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+
+        // What the playlist shows now; the rest a little darker.
+        const float left = xOf (owner.viewport->getViewPositionX() / (double) owner.pixelsPerBeat);
+        const float right = juce::jmin ((float) getWidth(), xOf ((owner.viewport->getViewPositionX() + owner.viewport->getViewWidth()) / (double) owner.pixelsPerBeat));
+        const auto window = juce::Rectangle<float> (left, 0.0f, juce::jmax (6.0f, right - left), (float) getHeight());
+        g.setColour (theme::colours::wellAlt.withAlpha (0.62f));
+        g.fillRect (0.0f, 0.0f, window.getX(), (float) getHeight());
+        g.fillRect (window.getRight(), 0.0f, juce::jmax (0.0f, (float) getWidth() - window.getRight()), (float) getHeight());
+        g.setColour (theme::colours::text.withAlpha (0.75f));
+        g.drawRoundedRectangle (window.reduced (0.5f), 3.0f, 1.0f);
+
+        if (owner.shownPlayBeat >= 0.0)
+        {
+            g.setColour (theme::colours::text);
+            g.fillRect (xOf (owner.shownPlayBeat) - 0.75f, 0.0f, 1.5f, (float) getHeight());
+        }
+    }
+
+    void resized() override                                 { stale = true; }
+    void lookAndFeelChanged() override                      { stale = true; }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        // Inside the window: it moves with the mouse from where it was caught. Outside: it goes there.
+        const float left = xOf (owner.viewport->getViewPositionX() / (double) owner.pixelsPerBeat);
+        const float width = xOf (owner.viewport->getViewWidth() / (double) owner.pixelsPerBeat);
+        grab = e.position.x >= left && e.position.x <= left + width ? e.position.x - left : width * 0.5f;
+        mouseDrag (e);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const double beat = (e.position.x - grab) / (double) juce::jmax (1, getWidth()) * beats();
+        owner.viewport->setViewPosition (juce::jlimit (0, juce::jmax (0, owner.lanes->getWidth() - owner.viewport->getViewWidth()),
+                                                       juce::roundToInt (beat * owner.pixelsPerBeat)),
+                                         owner.viewport->getViewPositionY());
+    }
+
+private:
+    Playlist& owner;
+    juce::Image picture;
+    bool stale = true;
+    int shownPlayhead = -1;
+    float grab = 0.0f;
+
+    void drawSong (float scale)
+    {
+        stale = false;
+        const int w = juce::jmax (1, juce::roundToInt (getWidth() * scale)), h = juce::jmax (1, juce::roundToInt (getHeight() * scale));
+
+        if (picture.getWidth() != w || picture.getHeight() != h)
+            picture = juce::Image (juce::Image::RGB, w, h, false);
+
+        juce::Graphics g (picture);
+        g.fillAll (theme::colours::wellAlt);
+        auto* edit = owner.state.getEdit();
+
+        if (edit == nullptr)
+            return;
+
+        auto& cache = owner.lanes->songData (*edit);
+        struct Bar { double start, length; int row; juce::Colour colour; };
+        std::vector<Bar> bars;
+        int top = std::numeric_limits<int>::max(), bottom = 0;
+
+        for (const auto& clip : getClips (*edit))
+        {
+            const int lane = clip[ids::lane];
+            juce::Colour colour = theme::colours::teal;
+
+            if (isAudioClip (clip))
+            {
+                const auto channel = cache.channelOrder.find (clip[ids::ch].toString());
+                colour = getLaneColour (*edit, lane);
+
+                if (colour.isTransparent())
+                    colour = EditorState::channelColour (channel != cache.channelOrder.end() ? channel->second : 0);
+            }
+            else if (! isAutomationClip (clip))
+            {
+                const auto pattern = owner.lanes->patternOf (cache, clip);
+                colour = pattern.isValid() ? patternColour (pattern) : theme::colours::dim;
+            }
+
+            const int row = owner.rowOfLane[(size_t) juce::jlimit (0, numLanes - 1, lane)];
+            top = juce::jmin (top, row);
+            bottom = juce::jmax (bottom, row);
+            bars.push_back ({ (double) clip[ids::start], owner.lanes->clipLength (*edit, cache, clip), row, colour });
+        }
+
+        if (bars.empty())
+            return;
+
+        // The rows in use fill the strip (a few tracks don't become giant blocks).
+        const float pad = 3.0f * scale, rowHeight = ((float) h - pad * 2.0f) / (float) juce::jmax (6, bottom - top + 1);
+        const float perBeat = (float) (w / beats());
+
+        for (const auto& b : bars)
+        {
+            g.setColour (b.colour);
+            g.fillRect ((float) b.start * perBeat, pad + (float) (b.row - top) * rowHeight,
+                        juce::jmax (1.0f, (float) b.length * perBeat - 0.5f), juce::jmax (1.0f, rowHeight - (rowHeight > 3.0f ? 1.0f : 0.0f)));
+        }
+    }
+};
+
 void Playlist::setLaneHeight (int pixels)
 {
     pixels = juce::jlimit (normalLaneHeight, maxLaneHeight, pixels);
@@ -4355,12 +4521,17 @@ Playlist::Playlist (EditorState& s) : state (s)
     viewport->onScroll = [this] (bool horizontal, bool vertical)
     {
         if (horizontal)
+        {
             ruler->repaint();
+            overview->repaint();
+        }
         if (vertical)
             header->repaint();
     };
 
     addAndMakeVisible (*viewport);
+    overview = std::make_unique<Overview> (*this);
+    addChildComponent (*overview);
     heightHandle = std::make_unique<HeightHandle> (*this);
     addAndMakeVisible (*heightHandle);
     addAndMakeVisible (*ruler);
@@ -5100,6 +5271,7 @@ void Playlist::refresh (bool allowClipChanges)
         ++songChanges;
     auto changes = std::move (changedClips);
     changedClips.clear();
+    overview->songChanged();
 
     auto* edit = state.getEdit();
     if (allowClipChanges && ! fullRefresh && ! changes.isEmpty() && edit != nullptr
@@ -5127,6 +5299,26 @@ void Playlist::paint (juce::Graphics& g)
     theme::fillPanel (g, getLocalBounds());
     auto top = getLocalBounds().removeFromTop (headerHeight).reduced (12, 0);
     theme::drawPanelTitle (g, top, TRANS ("Playlist"));
+
+    if (overview->isVisible())
+    {
+        // Beside the strip: how long the song is.
+        auto* edit = state.getEdit();
+        const double seconds = edit != nullptr ? beatsToSeconds (*edit, laidOutSongEnd) : 0.0;
+        const auto length = juce::String ((int) seconds / 60) + ":" + juce::String ((int) seconds % 60).paddedLeft ('0', 2);
+        auto cell = overview->getBounds().withX (1).withWidth (laneHeaderWidth - 1).reduced (8, 0);
+        g.setColour (theme::colours::text);
+        g.setFont (theme::mono (13.0f, true));
+        g.drawText (length, cell.removeFromLeft (48), juce::Justification::centredLeft, false);
+        g.setColour (theme::colours::dim);
+        g.setFont (theme::ui (11.0f));
+        g.drawText (TRANS ("{N} bars").replace ("{N}", juce::String ((int) std::ceil (laidOutSongEnd / state.getBeatsPerBar()))),
+                    cell, juce::Justification::centredRight, true);
+    }
+
+    if (theme::isPrisma())
+        return;
+
     g.setColour (theme::colours::line);
     g.fillRect (1, snapBox.getBottom() + 4, getWidth() - 2, 1);
 }
@@ -5163,6 +5355,14 @@ void Playlist::resized()
     top.removeFromLeft (titleWidth);
     sectionsButton.setBounds (top.removeFromLeft (sectionsWidth));
     title.setBounds (top.getWidth() >= 90 ? top.withTrimmedLeft (6) : juce::Rectangle<int>());
+
+    overview->setVisible (theme::isPrisma() && r.getHeight() >= 200);
+
+    if (overview->isVisible())
+    {
+        overview->setBounds (r.removeFromTop (Overview::height).withTrimmedLeft (laneHeaderWidth).withTrimmedRight (4));
+        r.removeFromTop (4);
+    }
 
     auto rulerRow = r.removeFromTop (rulerHeight);
     rulerRow.removeFromLeft (laneHeaderWidth);
@@ -5297,6 +5497,7 @@ void Playlist::setZoom (float newPixelsPerBeat, float anchorX)
     viewport->setViewPosition (juce::jmax (0, (int) (anchorBeat * pixelsPerBeat - anchorOnScreen)), viewport->getViewPositionY());
     lanes->repaint();
     ruler->repaint();
+    overview->repaint();
 }
 
 double Playlist::timeDrawingForTest (float newPixelsPerBeat, juce::Point<int> scroll, juce::Rectangle<int> area, int times)
@@ -5329,6 +5530,12 @@ void Playlist::timerCallback()
 {
     auto* edit = state.getEdit();
     lanes->cursorLayer.update (*lanes, lanes->othersPointers());
+
+    if (++ticksSinceOverview >= 6)
+    {
+        ticksSinceOverview = 0;
+        overview->catchUp();
+    }
 
     // The tracks' arm / monitor buttons follow changes made elsewhere (Rec's menu, the mixer).
     if (++ticksSinceArmCheck >= 10 && edit != nullptr)
@@ -5426,6 +5633,7 @@ void Playlist::onFrame()
         shownPlayBeat = -1.0;
         lanes->repaint (viewport->getViewArea());
         ruler->repaint();
+        overview->movePlayhead();
         lastPlayheadX = -1;
     }
 
@@ -5441,6 +5649,7 @@ void Playlist::onFrame()
     const double seconds = clock.step (reported, juce::Time::getMillisecondCounterHiRes() * 0.001);
     shownPlayBeat = juce::jmax (0.0, edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats());
     followPlayhead (shownPlayBeat);
+    overview->movePlayhead();
 
     // Only the strips where the playhead was and is now: repainting the whole view every
     // frame (all its clips and waveforms) made big songs lag, the more so zoomed in. (When

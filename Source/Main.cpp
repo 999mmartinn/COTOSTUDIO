@@ -53,6 +53,15 @@ struct AppEngineBehaviour  : public te::EngineBehaviour
         return Recorder::newRecordingFile (track.edit, extension);
     }
 
+    /** One audio thread per core, not per hyper-thread. The engine's waiting threads spin, so
+        the second half only took time from the interface: with a light and a very heavy song
+        alike, each block takes as long with 4 threads as with 8 on a 4-core i7. */
+    int getNumberOfCPUsToUseForAudio() override
+    {
+        const int logical = juce::SystemStats::getNumCpus(), cores = juce::SystemStats::getNumPhysicalCpus();
+        return juce::jmax (1, cores >= 2 && cores < logical ? cores : logical);
+    }
+
     /** The engine's defaults allow only 4 plugins on the master and 16 on a track. A mixer
         strip has 10 effect slots, plus volume, meter, one plugin per send and the returns,
         so give plenty of room (more than this never happens through the interface). */
@@ -416,7 +425,23 @@ private:
         juce::PropertiesFile::Options opts;
         opts.applicationName = appdata::appName;
         juce::PropertiesFile prefs (appdata::settingsFolder().getChildFile ("COTOSTUDIO.settings"), opts);
-        theme::applySkin (prefs.getValue ("theme"));
+
+        // 3.0 comes with its own look: everyone starts in it once. The others are still in
+        // Settings > Theme, and whatever is picked from then on stays.
+        if (! prefs.getBoolValue ("prismaOffered", false))
+        {
+            prefs.setValue ("prismaOffered", true);
+            prefs.setValue ("theme", "prisma");
+            prefs.saveIfNeeded();
+        }
+
+        auto skin = prefs.getValue ("theme");
+
+        for (auto& a : args)
+            if (a.startsWith ("--theme="))      // developer option, for screenshots (not kept)
+                skin = a.fromFirstOccurrenceOf ("=", false, false).trim();
+
+        theme::applySkin (skin);
         auto code = prefs.getValue ("language", "en");
 
         for (auto& a : args)

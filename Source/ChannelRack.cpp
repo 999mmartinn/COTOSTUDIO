@@ -255,7 +255,7 @@ public:
             auto* dest = song::resolveRoute (*edit, *t);
             route.setButtonText (dest != nullptr ? juce::String (song::getInsertNumber (*edit, *dest)) : juce::String ("M"));
             route.setColour (juce::TextButton::buttonColourId, dest != nullptr ? theme::colours::accentSoft : theme::colours::well);
-            route.setColour (juce::TextButton::textColourOffId, dest != nullptr ? theme::colours::lilac : theme::colours::muted);
+            route.setColour (juce::TextButton::textColourOffId, dest != nullptr ? theme::mark() : theme::colours::muted);
         }
 
         // Light: green = on, grey = muted, yellow = soloed, dark = silent here because of a solo.
@@ -411,6 +411,30 @@ public:
                     g.setColour (accent);
                     g.fillRect (face.withHeight (3));
                 }
+                continue;
+            }
+
+            if (theme::isPrisma())
+            {
+                // Beats are told apart by the space between them, not by a second colour.
+                auto key = r;
+
+                if (numSteps <= 64 && r.getWidth() > 8.0f)
+                {
+                    if (s % 4 == 0) key.removeFromLeft (3.0f);
+                    if (s % 4 == 3) key.removeFromRight (3.0f);
+                }
+
+                const float corner = juce::jmin (5.0f, key.getWidth() * 0.3f);
+                g.setColour (on ? colour : s % 4 == 0 ? theme::colours::stepOffAlt : stepOff);
+                g.fillRoundedRectangle (key, corner);
+
+                if (s == playhead)
+                {
+                    g.setColour (theme::colours::text.withAlpha (on ? 0.55f : 0.28f));
+                    g.fillRoundedRectangle (key, corner);
+                }
+
                 continue;
             }
 
@@ -655,7 +679,7 @@ void ChannelRack::paint (juce::Graphics& g)
 
     // The bar at the bottom: a line above it, and what you're editing on the right.
     auto bottom = getLocalBounds().removeFromBottom (bottomHeight);
-    g.setColour (theme::colours::line);
+    g.setColour (theme::isPrisma() ? theme::colours::panel : theme::colours::line);
     g.fillRect (bottom.removeFromTop (1).reduced (1, 0));
 
     auto pattern = state.getPattern();
@@ -663,7 +687,7 @@ void ChannelRack::paint (juce::Graphics& g)
     if (pattern.isValid())
     {
         const int bars = song::getBars (pattern);
-        if (theme::currentSkin() != theme::Skin::studio && theme::currentSkin() != theme::Skin::nocturno && ! rows.isEmpty())
+        if (! theme::isPrisma() && theme::currentSkin() != theme::Skin::studio && theme::currentSkin() != theme::Skin::nocturno && ! rows.isEmpty())
         {
             // Fixed scale under the last row, only when there is room in the rack.
             using namespace theme::colours;

@@ -223,11 +223,12 @@ public:
         {
             segments = juce::Image (juce::Image::ARGB, w, h, true);
             juce::Graphics leds (segments);
+            const bool smooth = theme::isPrisma();   // bars without the gaps between lights
             for (int y = h; y > 0; y -= 4)
             {
                 const auto db = 6.0f - 66.0f * (float) (y - 2) / (float) h;
                 leds.setColour (db > 0 ? red : db >= -12 ? amber : green);
-                leds.fillRect (0, y - 3, w, 3);
+                leds.fillRect (0, y - (smooth ? 4 : 3), w, smooth ? 4 : 3);
             }
         }
 
@@ -957,16 +958,36 @@ public:
     {
         const bool selected = mixer.state.selectedInsert == insertID;
         auto box = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (selected ? col::panel : col::well);
-        g.fillRoundedRectangle (box, theme::studio::large);
-        g.setColour (selected ? col::accent : col::line);
-        g.drawRoundedRectangle (box, theme::studio::large, 1.0f);
 
-        // Name plate in the strip's colour.
-        g.setColour (getColour());
-        g.fillRoundedRectangle (plateArea.toFloat(), theme::studio::medium);
-        theme::topLight (g, plateArea.toFloat(), theme::studio::medium, theme::Elevation::floating);
-        g.setColour (theme::inkOn (getColour()));
+        if (theme::isPrisma())
+        {
+            // A plane of tone; the chosen strip is lighter and wears its colour as a full plate.
+            g.setColour (selected ? col::raised : col::panel);
+            g.fillRoundedRectangle (box, 7.0f);
+            const auto plate = plateArea.toFloat();
+            g.setColour (getColour());
+
+            if (selected)
+                g.fillRoundedRectangle (plate, theme::studio::medium);
+            else
+                g.fillRoundedRectangle (plate.withTop (plate.getBottom() - 3.0f), 1.5f);
+
+            g.setColour (selected ? theme::inkOn (getColour()) : col::text);
+        }
+        else
+        {
+            g.setColour (selected ? col::panel : col::well);
+            g.fillRoundedRectangle (box, theme::studio::large);
+            g.setColour (selected ? col::accent : col::line);
+            g.drawRoundedRectangle (box, theme::studio::large, 1.0f);
+
+            // Name plate in the strip's colour.
+            g.setColour (getColour());
+            g.fillRoundedRectangle (plateArea.toFloat(), theme::studio::medium);
+            theme::topLight (g, plateArea.toFloat(), theme::studio::medium, theme::Elevation::floating);
+            g.setColour (theme::inkOn (getColour()));
+        }
+
         g.setFont (theme::ui (11.0f, theme::Weight::bold));
         g.drawFittedText (plateText, plateArea.reduced (4, 0), juce::Justification::centred, 1, 0.8f);
 
@@ -985,7 +1006,7 @@ public:
                 g.fillRoundedRectangle (row, theme::studio::small);
                 g.setColour (st == 0 ? getColour() : col::dim);
                 g.fillRect (row.reduced (2, 3).withWidth (2));
-                g.setColour (st == 2 ? col::red : col::line);
+                g.setColour (st == 2 ? col::red : theme::isPrisma() ? juce::Colours::transparentBlack : col::line);
                 g.drawRoundedRectangle (row.reduced (0.5f), theme::studio::small, 1.0f);
                 auto textArea = row.reduced (5.0f, 0.0f);
 

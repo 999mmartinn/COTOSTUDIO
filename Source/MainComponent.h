@@ -173,6 +173,14 @@ private:
     void setSoundsVisible (bool);
 
     Browser browser { state };
+    // Prisma's rail: the side panels on top, the editors and settings at the bottom.
+    juce::TextButton patternsRailButton, audioRailButton, sessionRailButton;
+    static constexpr int railWidth = 64;
+    void openSidePanel (int browserTab);     // -1 = the sounds; again = closes it
+    void layoutRail (juce::Rectangle<int>);
+    void updateRail();
+    /** One side panel at a time in Prisma (both can be open in the other themes). */
+    bool browserShown() const   { return browserVisible && ! (theme::isPrisma() && soundsVisible); }
     juce::TextButton showBrowserButton { ">" };
     bool browserVisible = true;
     void setBrowserVisible (bool);

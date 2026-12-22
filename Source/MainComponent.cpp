@@ -1,3 +1,4 @@
+#include "DemoSong.h"
 #include "ThemePalettes.h"
 #include "Recovery.h"
 #if JUCE_LINUX
@@ -506,7 +507,28 @@ public:
     {
         auto r = getLocalBounds().toFloat();
 
-        if (theme::isBoreal() || theme::isCabaret() || theme::isVector())
+        if (theme::isPrisma())
+        {
+            // A prism: white light in, the song's colours out.
+            const auto c = r.getCentre();
+            juce::Path prism;
+            prism.addTriangle (c.x, c.y - 11.0f, c.x - 11.0f, c.y + 9.0f, c.x + 11.0f, c.y + 9.0f);
+            g.setColour (theme::colours::text);
+            g.drawLine (c.x - 22.0f, c.y + 4.0f, c.x - 7.0f, c.y - 1.0f, 1.6f);
+
+            for (int i = 0; i < 5; ++i)
+            {
+                static constexpr int order[] = { 0, 2, 5, 1, 3 };   // orange, amber, violet, sky, pink
+                g.setColour (theme::channelColour (order[i]));
+                g.drawLine (c.x + 5.5f, c.y - 2.0f + (float) i * 0.8f, c.x + 23.0f, c.y - 3.0f + (float) i * 3.2f, 1.9f);
+            }
+
+            g.setColour (theme::colours::bg);
+            g.fillPath (prism);
+            g.setColour (theme::colours::text);
+            g.strokePath (prism, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+        }
+        else if (theme::isBoreal() || theme::isCabaret() || theme::isVector())
         {
             g.setColour (theme::colours::accent);
             auto mark = r.removeFromLeft (23).withSizeKeepingCentre (20, 20);
@@ -574,12 +596,18 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (theme::colours::wellAlt);
-        g.fillRoundedRectangle (r, theme::studio::large);
+        g.setColour (theme::isPrisma() ? theme::colours::panel : theme::colours::wellAlt);
+        g.fillRoundedRectangle (r, theme::isPrisma() ? theme::panelRadius() : theme::studio::large);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
+        if (theme::isPrisma())
+        {
+            theme::framePanel (g, getLocalBounds());
+            return;
+        }
+
         g.setColour (theme::colours::line);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), theme::studio::large, 1.0f);
     }
@@ -820,9 +848,28 @@ MainComponent::MainComponent (te::Engine& e)
     windowButton (mixerWindowButton, theme::Icon::mixer, TRANS ("Mixer (F9)"),
                   [this] { isFloating (Panel::mixer) ? toggleFloat (Panel::mixer) : showMixer(); });
 
+    // The rail's other buttons (only Prisma shows them).
+    auto railButton = [this] (juce::TextButton& b, theme::Icon icon, const juce::String& tip, int tab)
+    {
+        theme::setIcon (b, icon);
+        b.setTooltip (tip);
+        b.setClickingTogglesState (false);
+        b.onClick = [this, tab] { openSidePanel (tab); };
+        addChildComponent (b);
+    };
+    railButton (patternsRailButton, theme::Icon::patterns, TRANS ("The song's patterns (F8)"), Browser::patternsTab);
+    railButton (audioRailButton, theme::Icon::wave, TRANS ("The song's audio files and takes"), Browser::audioTab);
+    railButton (sessionRailButton, theme::Icon::people, TRANS ("Who is here, and the chat"), Browser::sessionTab);
+    browser.onTabChanged = [this] { updateRail(); };
+
+    // Opening a panel with the mouse leaves the keyboard where it was (Tab still reaches these).
+    for (auto* b : { &soundsButton, &patternsRailButton, &audioRailButton, &sessionRailButton, &playlistWindowButton,
+                     &rackWindowButton, &pianoWindowButton, &mixerWindowButton })
+        b->setMouseClickGrabsKeyboardFocus (false);
+
     soundsButton.setClickingTogglesState (false);
     soundsButton.setTooltip (TRANS ("Your folders of sounds and MIDI (Alt+F8). Only on this PC until you drag a sound into the song"));
-    soundsButton.onClick = [this] { setSoundsVisible (! soundsVisible); };
+    soundsButton.onClick = [this] { theme::isPrisma() ? openSidePanel (-1) : setSoundsVisible (! soundsVisible); };
 
     session.onPeopleChanged = [this] { browser.refreshPeople(); triggerAsyncUpdate(); };
     session.onSharedPatternOffered = [this] (const juce::String& sid, const juce::String& owner) { showPatternOffer (sid, owner); };
@@ -1240,6 +1287,20 @@ MainComponent::MainComponent (te::Engine& e)
         bottomTabs.setCurrentTabIndex (1);
     }
 
+    // Developer options for screenshots and measurements: --demo-song[=<audio file>], --demo-play
+    for (auto& a : juce::JUCEApplication::getCommandLineParameterArray())
+        if (a == "--demo-song" || a.startsWith ("--demo-song="))
+        {
+            demosong::fill (session, juce::File::getCurrentWorkingDirectory().getChildFile (a.fromFirstOccurrenceOf ("=", false, false).unquoted()));
+            session.setSongMode (true);
+        }
+        else if (a == "--demo-play")
+            juce::Timer::callAfterDelay (3000, [safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe != nullptr)
+                    safe->playButton.onClick();
+            });
+
     // Developer option for screenshots: SyncTest --demo-audio=<file>
     // (one real audio clip, plus one whose file "hasn't arrived yet").
     for (auto& a : juce::JUCEApplication::getCommandLineParameterArray())
@@ -1265,7 +1326,7 @@ MainComponent::MainComponent (te::Engine& e)
     }
 
     appendLog ("COTOSTUDIO " + juce::JUCEApplication::getInstance()->getApplicationVersion() + " - "
-                + TRANS ("first time? Settings (gear, top right) > Find my plugins, so your VST3 and VST2 plugins can be used"));
+                + TRANS ("first time? Settings (the gear) > Find my plugins, so your VST3 and VST2 plugins can be used"));
     setSize (1600, 940);
     refreshLater.callback = [this] { refresh (true); };
     updateRecoveryProject();
@@ -1522,7 +1583,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (key == juce::KeyPress::escapeKey && maximised != Maximised::none)           { setMaximised (Maximised::none); return true; }
     if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::altModifier, 0)) { setSoundsVisible (! soundsVisible); return true; }
-    if (key == juce::KeyPress::F8Key)                                               { setBrowserVisible (! browserVisible); return true; }
+    if (key == juce::KeyPress::F8Key)                                               { setBrowserVisible (! browserShown()); return true; }
 
     return false;
 }
@@ -1929,13 +1990,95 @@ void MainComponent::setSoundsVisible (bool shouldBeVisible)
     soundsVisible = shouldBeVisible;
     settings()->setValue ("soundsVisible", soundsVisible);
     resized();
+    updateRail();
+}
+
+void MainComponent::openSidePanel (int browserTab)
+{
+    const bool open = browserTab < 0 ? soundsVisible : browserShown() && browser.getTab() == browserTab;
+
+    if (browserTab >= 0 && ! open)
+        browser.showTab (browserTab);
+
+    soundsVisible = browserTab < 0 && ! open;
+    browserVisible = browserTab >= 0 && ! open;
+    settings()->setValue ("soundsVisible", soundsVisible);
+    settings()->setValue ("browserVisible", browserVisible);
+    resized();
+    updateRail();
+}
+
+void MainComponent::updateRail()
+{
+    if (! theme::isPrisma())
+        return;
+
+    const int tab = browserShown() ? browser.getTab() : -1;
+    soundsButton.setToggleState (soundsVisible, juce::dontSendNotification);
+    patternsRailButton.setToggleState (tab == Browser::patternsTab, juce::dontSendNotification);
+    audioRailButton.setToggleState (tab == Browser::audioTab, juce::dontSendNotification);
+    sessionRailButton.setToggleState (tab == Browser::sessionTab, juce::dontSendNotification);
+
+    // Unread chat shows on the rail, as it did on the tab.
+    const int unread = tab == Browser::sessionTab ? 0 : browser.getUnread();
+    const auto word = unread > 0 ? TRANS ("Session") + " (" + juce::String (unread) + ")" : TRANS ("Session");
+
+    if (sessionRailButton.getProperties().set ("rail", word))
+        sessionRailButton.repaint();
+}
+
+void MainComponent::layoutRail (juce::Rectangle<int> r)
+{
+    const bool on = theme::isPrisma();
+
+    for (auto* b : { &patternsRailButton, &audioRailButton, &sessionRailButton })
+        b->setVisible (on);
+
+    const std::pair<juce::TextButton*, juce::String> words[] {
+        { &soundsButton, TRANS ("Sounds") }, { &patternsRailButton, TRANS ("Patterns") }, { &audioRailButton, TRANS ("Audio") },
+        { &playlistWindowButton, "Playlist" }, { &rackWindowButton, TRANS ("Rack") }, { &pianoWindowButton, TRANS ("Piano") },
+        { &mixerWindowButton, TRANS ("Mixer") }, { &settingsButton, TRANS ("Settings") } };
+
+    for (auto& [button, word] : words)
+    {
+        if (on) button->getProperties().set ("rail", word);
+        else    button->getProperties().remove ("rail");
+    }
+
+    if (! on)
+    {
+        sessionRailButton.getProperties().remove ("rail");
+        return;
+    }
+
+    updateRail();
+    logo->setVisible (true);
+    logo->setBounds (r.removeFromTop (topBarHeight));
+    r.removeFromTop (4);
+    r.removeFromBottom (4);
+
+    // Shorter tiles in a low window, so that all nine always fit.
+    const int tile = juce::jlimit (36, 52, (r.getHeight() - 16) / 9);
+
+    for (auto* b : std::initializer_list<juce::Component*> { &soundsButton, &patternsRailButton, &audioRailButton, &sessionRailButton })
+        b->setBounds (r.removeFromTop (tile));
+
+    for (auto* b : std::initializer_list<juce::Component*> { &settingsButton, &mixerWindowButton, &pianoWindowButton, &rackWindowButton, &playlistWindowButton })
+        b->setBounds (r.removeFromBottom (tile));
 }
 
 void MainComponent::setBrowserVisible (bool shouldBeVisible)
 {
+    if (theme::isPrisma() && shouldBeVisible && soundsVisible)
+    {
+        soundsVisible = false;      // one side panel at a time
+        settings()->setValue ("soundsVisible", false);
+    }
+
     browserVisible = shouldBeVisible;
     settings()->setValue ("browserVisible", browserVisible);
     resized();
+    updateRail();
 }
 
 void MainComponent::timerCallback()
@@ -4071,6 +4214,9 @@ void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (theme::colours::bg);
 
+    if (theme::isPrisma())
+        return;     // one chassis: the bar, the rail and the gaps are the same surface
+
     const auto bar = getLocalBounds().removeFromTop (topBarHeight).toFloat();
     g.setColour (theme::studio::surface2);
     g.fillRect (bar);
@@ -4145,6 +4291,8 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     statusBar.setBounds (r.removeFromBottom (StatusBar::height));
+    const bool prisma = theme::isPrisma();
+    layoutRail (prisma ? r.removeFromLeft (railWidth) : juce::Rectangle<int>());
 
     // Top bar. Narrow windows drop words first, then whole items, so it always fits:
     // level 0 is everything; each level up is more compact.
@@ -4169,8 +4317,12 @@ void MainComponent::resized()
         }
     };
 
-    auto needed = [] (const Widths& x)
+    auto needed = [prisma] (const Widths& x)
     {
+        if (prisma)     // (no logo, sounds, views or settings: they're on the rail)
+            return 74 + 6 + (x.undoRedo ? 32 + 4 + 32 + 10 : 0) + x.pattern + 4 + 30 + 4 + 30 + 4 + x.length + 14
+                   + 50 + x.song + 10 + 40 + 6 + 40 + 6 + x.click + 10 + x.lcd + 24 + x.session + 10 + x.share + 6;
+
         return (x.logo > 0 ? x.logo + 10 : 0) + 74 + 6 + x.sounds + 6 + (x.separators ? 10 : 0)
                + 50 + x.song + 10 + 48 + 4 + 36 + 4 + x.click + 10 + x.lcd + 10
                + x.pattern + 4 + 30 + 4 + 30 + 4 + x.length + 8
@@ -4211,19 +4363,24 @@ void MainComponent::resized()
         else      bar.removeFromRight (10);
     };
 
-    logo->setVisible (x.logo > 0);
+    if (! prisma)
+        logo->setVisible (x.logo > 0);
 
-    if (x.logo > 0)
+    if (! prisma && x.logo > 0)
     {
         logo->setBounds (bar.removeFromLeft (x.logo).withSizeKeepingCentre (x.logo, 46));
         bar.removeFromLeft (10);
     }
 
     place (fileButton, 74);
-    soundsButton.setButtonText (x.sounds < 60 ? juce::String() : TRANS ("Sounds"));
-    place (soundsButton, x.sounds);
-    soundsButton.setToggleState (soundsVisible, juce::dontSendNotification);
-    separator (true);
+
+    if (! prisma)
+    {
+        soundsButton.setButtonText (x.sounds < 60 ? juce::String() : TRANS ("Sounds"));
+        place (soundsButton, x.sounds);
+        soundsButton.setToggleState (soundsVisible, juce::dontSendNotification);
+        separator (true);
+    }
 
     auto placePattern = [&]
     {
@@ -4262,7 +4419,39 @@ void MainComponent::resized()
         place (mixerWindowButton, 28, 8);
     };
 
-    switch (theme::currentSkin())
+    if (prisma)
+    {
+        undoButton.setVisible (x.undoRedo);
+        redoButton.setVisible (x.undoRedo);
+
+        if (x.undoRedo)
+        {
+            place (undoButton, 32, 4);
+            place (redoButton, 32, 10);
+        }
+
+        placePattern();
+        placeRight (shareButton, x.share, 8);
+        sessionPill.setBounds (bar.removeFromRight (x.session).withSizeKeepingCentre (x.session, 38));
+        bar.removeFromRight (10);
+
+        // The transport in the middle of the window when there's room, else right after the pattern.
+        const int deck = 50 + x.song + 10 + 40 + 6 + 40 + 6 + x.click + 10 + x.lcd;
+        bar.setLeft (juce::jlimit (bar.getX(), juce::jmax (bar.getX(), bar.getRight() - deck), getWidth() / 2 - deck / 2));
+        place (patModeButton, 50, 0);
+        place (songModeButton, x.song, 10);
+
+        for (auto* b : std::initializer_list<juce::Component*> { &playButton, &recordButton })
+        {
+            b->setBounds (bar.removeFromLeft (40).withSizeKeepingCentre (40, 40));
+            bar.removeFromLeft (6);
+        }
+
+        clickButton.getProperties().set ("iconOnly", x.click < 60);
+        place (clickButton, x.click, 10);
+        placeCounter();
+    }
+    else switch (theme::currentSkin())
     {
         case theme::Skin::orbita:  placePattern();   placeTransport(); placeCounter();   placeViews(); break;
         case theme::Skin::boreal:  placeCounter();   placeTransport(); placeViews();     placePattern(); break;
@@ -4272,28 +4461,36 @@ void MainComponent::resized()
     }
 
     // From the right: settings, undo/redo, session, focus, share.
-    placeRight (settingsButton, 32, 4);
-    undoButton.setVisible (x.undoRedo);
-    redoButton.setVisible (x.undoRedo);
-
-    if (x.undoRedo)
+    if (! prisma)
     {
-        placeRight (redoButton, 32, 4);
-        placeRight (undoButton, 32, 10);
+        placeRight (settingsButton, 32, 4);
+        undoButton.setVisible (x.undoRedo);
+        redoButton.setVisible (x.undoRedo);
+
+        if (x.undoRedo)
+        {
+            placeRight (redoButton, 32, 4);
+            placeRight (undoButton, 32, 10);
+        }
+
+        separator (false);
+        sessionPill.setBounds (bar.removeFromRight (x.session).withSizeKeepingCentre (x.session, 38));
+        bar.removeFromRight (10);
+        placeRight (shareButton, x.share, 6);
     }
 
-    separator (false);
-    sessionPill.setBounds (bar.removeFromRight (x.session).withSizeKeepingCentre (x.session, 38));
-    bar.removeFromRight (10);
     focusButton.setVisible (false);   // (2.0: nobody is pulled into anyone's playback, so Focus has gone)
-    placeRight (shareButton, x.share, 6);
 
     if (lyrics && lyrics->isVisible())
         lyrics->setBounds (r.removeFromRight (juce::jlimit (245, 460, r.getWidth() / 4)).reduced (3, 6));
 
     // Body (floating panels can go anywhere in it)
     floatArea = r;
-    r.reduce (8, 8);
+
+    if (prisma)
+        r = r.withTrimmedRight (6).withTrimmedBottom (2);   // (the rail and the bar already leave their space)
+    else
+        r.reduce (8, 8);
 
     sounds.setVisible (soundsVisible);
 
@@ -4311,21 +4508,22 @@ void MainComponent::resized()
         }
     }
 
-    browser.setVisible (browserVisible);
-    showBrowserButton.setVisible (! browserVisible);
+    const bool showBrowser = browserShown();
+    browser.setVisible (showBrowser);
+    showBrowserButton.setVisible (! showBrowser && ! prisma);
 
     const bool browserOnRight = theme::isBoreal() || theme::isCabaret();
-    const int browserWidth = browserVisible ? Browser::defaultWidth : 20;
+    const int browserWidth = showBrowser ? (prisma ? SoundBrowser::defaultWidth : Browser::defaultWidth) : prisma ? 0 : 20;
     auto browserArea = browserOnRight ? r.removeFromRight (browserWidth) : r.removeFromLeft (browserWidth);
-    if (browserVisible)
+    if (showBrowser)
         browser.setBounds (browserArea);
     else
     {
         theme::setIcon (showBrowserButton, browserOnRight ? theme::Icon::chevronLeft : theme::Icon::chevronRight);
         showBrowserButton.setBounds (browserArea);
     }
-    if (browserOnRight) r.removeFromRight (8);
-    else                r.removeFromLeft (8);
+    if (browserOnRight)         r.removeFromRight (8);
+    else if (browserWidth > 0)  r.removeFromLeft (8);
 
     // Playlist, rack and the piano roll / mixer / automation tabs - or one of them
     // filling the space (full screen), or the rack's note while it has its own window.

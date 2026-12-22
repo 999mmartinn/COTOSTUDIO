@@ -6,9 +6,10 @@
 namespace theme
 {
     //==============================================================================
-    enum class Skin { nocturno, studio, orbita, boreal, cabaret, vector };
+    enum class Skin { prisma, nocturno, studio, orbita, boreal, cabaret, vector };
     struct Choice { Skin skin; const char* id; const char* name; };
     inline constexpr Choice choices[] {
+        { Skin::prisma, "prisma", "Prisma" },
         { Skin::nocturno, "nocturno", "Nocturno" },
         { Skin::studio, "studio", "Nocturno Studio" },
         { Skin::orbita, "orbita", "\xc3\x93rbita" },
@@ -17,6 +18,9 @@ namespace theme
         { Skin::vector, "vector", "Vector" }
     };
     Skin currentSkin();
+    /** The default: a neutral graphite chassis where only the music has colour. It has its own
+        layout too (a rail on the left, one side panel at a time, the transport in the middle). */
+    inline bool isPrisma() { return currentSkin() == Skin::prisma; }
     inline bool isOrbita() { return currentSkin() == Skin::orbita; }
     inline bool isBoreal() { return currentSkin() == Skin::boreal; }
     inline bool isCabaret() { return currentSkin() == Skin::cabaret; }
@@ -119,6 +123,9 @@ namespace theme
         constexpr int unit = 4, compact = 24, control = 28, tall = 32;
     }
 
+    /** Ink for small marks that point at something (a route, a marker): lilac, or plain in Prisma. */
+    inline juce::Colour mark()   { return isPrisma() ? colours::text : colours::lilac; }
+
     enum class Elevation { flat, raised, floating };
     /** Pick readable ink for opaque user colours using WCAG relative luminance. */
     juce::Colour inkOn (juce::Colour background);
@@ -152,7 +159,7 @@ namespace theme
         none = 0, play, stop, record, metronome, undo, redo, gear, share, focus, folder, plus, close,
         chevronDown, chevronLeft, chevronRight, detach, attach, fullScreen, note, wave, search, file,
         people, automation, mixer, pianoRoll, check, sounds, menu, link, exitFullScreen,
-        pencil, select, slice, magnet, playlist, rack
+        pencil, select, slice, magnet, playlist, rack, patterns
     };
 
     void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> area, juce::Colour, float strokeWidth = studio::iconStroke);
@@ -165,7 +172,7 @@ namespace theme
     //==============================================================================
     // Panels are rounded cards (like the design): fillPanel in paint(), framePanel in
     // paintOverChildren() so the corners and border stay clean over scrolling content.
-    inline float panelRadius() { return isVector() ? 1.0f : isBoreal() ? 14.0f : isOrbita() ? studio::medium : studio::card; }
+    inline float panelRadius() { return isVector() ? 1.0f : isPrisma() ? 8.0f : isBoreal() ? 14.0f : isOrbita() ? studio::medium : studio::card; }
     void fillPanel (juce::Graphics&, juce::Rectangle<int> area, juce::Colour fill = colours::panel);
     void framePanel (juce::Graphics&, juce::Rectangle<int> area);
     /** A panel's title row text: bold title, then a muted note. Returns what's left of the row. */

@@ -209,6 +209,8 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, fl
     }
     g.setColour (fill);
     g.fillRoundedRectangle (r, radius);
+    if (isPrisma() && ! floating)
+        return;     // planes of tone, no outlines
     const float px = pixel (g);
     g.setColour (floating ? studio::strong() : studio::stroke);
     g.drawRoundedRectangle (r.reduced (px * 0.5f), radius, px);
@@ -240,6 +242,9 @@ void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
     g.setColour (colours::bg);
     g.fillPath (corners);
 
+    if (isPrisma())
+        return;
+
     g.setColour (colours::line);
     g.drawRoundedRectangle (r.reduced (0.5f), panelRadius() - 0.5f, pixel (g));
     topLight (g, r, panelRadius(), Elevation::raised);
@@ -248,7 +253,9 @@ void framePanel (juce::Graphics& g, juce::Rectangle<int> area)
 juce::Rectangle<int> drawPanelTitle (juce::Graphics& g, juce::Rectangle<int> row, const juce::String& title, const juce::String& note)
 {
     g.setColour (colours::accent);
-    if (isOrbita() || isBoreal())
+    if (isPrisma())
+        row.setLeft (row.getX() - 6);   // (nothing printed before the title)
+    else if (isOrbita() || isBoreal())
         g.fillEllipse ((float) row.getX(), (float) row.getCentreY() - 3, 6, 6);
     else
         g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, 12.0f).withCentre ({ (float) row.getX() + 1.5f, (float) row.getCentreY() }), 1.5f);
@@ -374,6 +381,7 @@ static IconShape shapeOf (Icon icon)
         case Icon::rack:          return { nullptr, "M2 2.5 H4.8 V5.3 H2 Z M6.6 2.5 H9.4 V5.3 H6.6 Z M11.2 2.5 H14 V5.3 H11.2 Z "
                                                     "M2 6.6 H4.8 V9.4 H2 Z M11.2 6.6 H14 V9.4 H11.2 Z "
                                                     "M2 10.7 H4.8 V13.5 H2 Z M6.6 10.7 H9.4 V13.5 H6.6 Z" };
+        case Icon::patterns:      return { "M2 2.5 H14 V7 H2 Z M2 9 H14 V13.5 H2 Z", "M4 4 H5.6 V5.5 H4 Z M7.2 4 H8.8 V5.5 H7.2 Z M4 10.5 H5.6 V12 H4 Z M10.4 10.5 H12 V12 H10.4 Z" };
         case Icon::none:
         default:                  return { nullptr, nullptr };
     }
@@ -565,19 +573,56 @@ Look::Look()
     refreshColours();
 }
 
+/** Colours set on a control when it was made (a label's muted text, the counter's buttons) are
+    copies: when the skin changes, the ones that came from the old palette follow the new one. */
+static void recolour (juce::Component& c, const Palette& before, const Palette& after)
+{
+    static constexpr juce::Colour Palette::* tokens[] {
+        &Palette::text, &Palette::muted, &Palette::dim, &Palette::accent, &Palette::accentText, &Palette::accentSoft,
+        &Palette::lcdText, &Palette::lcdMuted, &Palette::lcd, &Palette::well, &Palette::wellAlt, &Palette::panel,
+        &Palette::button, &Palette::raised, &Palette::line, &Palette::bg, &Palette::red, &Palette::redSoft, &Palette::green
+    };
+
+    auto& properties = c.getProperties();
+
+    for (int i = 0; i < properties.size(); ++i)
+    {
+        const auto name = properties.getName (i);
+
+        if (! name.toString().startsWith ("jcclr_"))
+            continue;
+
+        const auto argb = (juce::uint32) (int) properties.getValueAt (i);
+
+        for (auto token : tokens)
+            if ((before.*token).getARGB() == argb)
+            {
+                properties.set (name, (int) (after.*token).getARGB());
+                break;
+            }
+    }
+
+    for (auto* child : c.getChildren())
+        recolour (*child, before, after);
+}
+
 void applySkin (const juce::String& id)
 {
-    activeSkin = Skin::studio;
+    activeSkin = Skin::prisma;
     for (auto choice : choices)
         if (id == choice.id)
             activeSkin = choice.skin;
 
+    const auto before = livePalette();
     livePalette() = paletteFor (activeSkin);
     look().refreshColours();
     auto& desktop = juce::Desktop::getInstance();
     for (int i = desktop.getNumComponents(); --i >= 0;)
         if (auto* window = desktop.getComponent (i))
+        {
+            recolour (*window, before, livePalette());
             window->sendLookAndFeelChange();
+        }
 }
 
 void Look::refreshColours()
@@ -676,6 +721,7 @@ static float cornerFor (juce::Rectangle<float> r)
 {
     if (isVector()) return 0;
     if (isBoreal()) return juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
+    if (isPrisma()) return r.getHeight() < studio::compact ? 4.0f : r.getHeight() >= 36.0f ? r.getHeight() * 0.5f : 7.0f;
     if (isCabaret()) return 3;
     if (isOrbita()) return studio::small;
     return r.getHeight() < studio::compact ? studio::medium : studio::large;
@@ -745,6 +791,33 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
         border = fill.brighter (0.15f);
     }
 
+    if (isPrisma())
+    {
+        if (b.getProperties().contains ("rail"))
+        {
+            // The rail: just the icon and its word; a tile behind what is open.
+            const auto tile = r.reduced (3.0f, 1.0f);
+            const auto shade = on ? button : button.withAlpha (0.0f);
+            g.setColour (down ? studio::pressed (button) : shade.interpolatedWith (on ? buttonHover : button.withAlpha (0.7f), glow));
+            g.fillRoundedRectangle (tile, 8.0f);
+
+            if (b.hasKeyboardFocus (true))
+            {
+                g.setColour (text);
+                g.drawRoundedRectangle (tile, 8.0f, 1.0f);
+            }
+
+            return;
+        }
+
+        // Play is the one big light key; record goes red only while it records.
+        if (style == "play")
+        {
+            fill = accent;
+            hot = juce::Colours::white;
+        }
+    }
+
     fill = fill.interpolatedWith (hot, glow);
 
     if (! b.isEnabled())
@@ -752,7 +825,9 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     else if (down)
         fill = studio::pressed (fill);
 
-    if (border.isTransparent() && style != "flat")
+    if (isPrisma())
+        border = juce::Colours::transparentBlack;
+    else if (border.isTransparent() && style != "flat")
         border = fill.brighter (0.25f).withMultipliedAlpha (0.75f);
 
     // Buttons joined to a neighbour (PAT|SONG) are square on that side.
@@ -854,6 +929,19 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
 
     if (! b.isEnabled())
         textColour = muted;
+
+    if (isPrisma() && b.getProperties().contains ("rail"))
+    {
+        auto tile = b.getLocalBounds().toFloat();
+        const auto ink = on ? accent : muted.interpolatedWith (text, motion().hover (b, b.isOver()));
+        const auto word = b.getProperties()["rail"].toString();
+        auto top = tile.removeFromTop (tile.getHeight() * 0.62f);
+        drawIcon (g, icon, top.withTrimmedTop (6.0f).withSizeKeepingCentre (18.0f, 18.0f), ink);
+        g.setColour (ink);
+        g.setFont (ui (10.0f, on ? Weight::semibold : Weight::medium));
+        g.drawFittedText (word, tile.reduced (2.0f, 0.0f).withTrimmedBottom (5.0f).toNearestInt(), juce::Justification::centred, 1, 0.75f);
+        return;
+    }
 
     auto r = b.getLocalBounds().toFloat().reduced ((bool) b.getProperties()["small"] ? 3.0f : 6.0f, 2.0f);
     const auto text = (bool) b.getProperties()["iconOnly"] ? juce::String() : b.getButtonText();
@@ -979,6 +1067,9 @@ void Look::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
 
 void Look::preparePopupMenuWindow (juce::Component& window)
 {
+    if (window.getParentComponent() != nullptr)
+        window.setOpaque (false);   // inside our window its corners are always see-through, compositor or not
+
     fadeIn (window, 110);   // menus (and sub-menus, and the lists of combo boxes) fade in
 }
 
@@ -1015,8 +1106,12 @@ void Look::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& are
     {
         g.setColour (accentSoft);
         g.fillRoundedRectangle (r.toFloat(), theme::studio::large);
-        g.setColour (accent);
-        g.fillRoundedRectangle (r.toFloat().withWidth (3.0f).reduced (0.0f, 6.0f), 1.5f);   // a mark at its left
+
+        if (! isPrisma())
+        {
+            g.setColour (accent);
+            g.fillRoundedRectangle (r.toFloat().withWidth (3.0f).reduced (0.0f, 6.0f), 1.5f);   // a mark at its left
+        }
     }
 
     r.reduce (3, 0);
@@ -1056,7 +1151,7 @@ void Look::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& are
 void Look::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName)
 {
     g.setFont (ui (11.0f, Weight::bold));
-    g.setColour (accent);
+    g.setColour (isPrisma() ? dim : accent);
     g.drawText (sectionName.toUpperCase(), area.reduced (12, 0), juce::Justification::bottomLeft, true);
 }
 
@@ -1099,8 +1194,13 @@ void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Re
     auto r = w.getLocalBounds().toFloat();
     surface (g, r, panel, studio::large, Elevation::floating);
     const auto strip = r.removeFromTop (3.0f).reduced (14.0f, 0.0f);
-    g.setColour (accent);
-    g.fillRoundedRectangle (strip, studio::small);
+
+    if (! isPrisma())
+    {
+        g.setColour (accent);
+        g.fillRoundedRectangle (strip, studio::small);
+    }
+
     layout.draw (g, textArea.toFloat().withTrimmedTop (4.0f));
 }
 
@@ -1139,6 +1239,49 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     const auto c = r.getCentre();
     const float radius = size * 0.5f - 1.5f, thickness = juce::jmax (2.0f, size * 0.12f);
     const float angle = start + pos * (end - start);
+
+    if (isPrisma())
+    {
+        // A solid cap with a notch, and the value as a ring around it.
+        const float ring = juce::jmax (2.0f, size * 0.085f);
+        const bool twoWay = (bool) s.getProperties()["bipolar"];
+        const float zero = twoWay ? (start + end) * 0.5f : start;
+        auto ink = s.findColour (juce::Slider::rotarySliderFillColourId);
+
+        if (ink == lilac)
+            ink = text;     // colour is for the music: a pan or an effect's knob is plain
+
+        juce::Path track, arc;
+        track.addCentredArc (c.x, c.y, radius, radius, 0.0f, start, end, true);
+        g.setColour (gridBar);
+        g.strokePath (track, juce::PathStrokeType (ring));
+
+        if (std::abs (angle - zero) > 0.01f)
+        {
+            arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, juce::jmin (zero, angle), juce::jmax (zero, angle), true);
+            g.setColour (ink.withMultipliedAlpha (s.isEnabled() ? 1.0f : 0.4f));
+            g.strokePath (arc, juce::PathStrokeType (ring));
+        }
+
+        const float capSize = radius - ring * 1.4f;
+        g.setColour (s.isMouseOverOrDragging() || s.hasKeyboardFocus (true) ? accentSoft.brighter (0.15f) : accentSoft);
+        g.fillEllipse (juce::Rectangle<float> (capSize * 2.0f, capSize * 2.0f).withCentre (c));
+        g.setColour (text);
+        g.drawLine ({ c.getPointOnCircumference (capSize * 0.35f, angle), c.getPointOnCircumference (capSize * 0.92f, angle) },
+                    juce::jmax (1.6f, size * 0.07f));
+
+        if (s.isMouseButtonDown() && s.isEnabled())
+        {
+            auto tag = r.withSizeKeepingCentre ((float) w, juce::jmin (16.0f, size));
+            g.setColour (accent);
+            g.fillRoundedRectangle (tag, 3.0f);
+            g.setColour (accentText);
+            g.setFont (mono (11, true));
+            g.drawFittedText (s.getTextFromValue (s.getValue()), tag.toNearestInt(), juce::Justification::centred, 1);
+        }
+
+        return;
+    }
 
     juce::Path back, value;
     back.addCentredArc (c.x, c.y, radius, radius, 0.0f, start, end, true);
@@ -1237,6 +1380,33 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     {
         // A mixer fader: a thin groove and a wide cap.
         const float cx = (float) x + (float) w * 0.5f;
+
+        if (isPrisma())
+        {
+            const auto groove = juce::Rectangle<float> (cx - 1.5f, (float) y, 3.0f, (float) h);
+            g.setColour (gridBar);
+            g.fillRoundedRectangle (groove, 1.5f);
+            g.setColour (dim);
+            g.fillRoundedRectangle (groove.withTop (juce::jlimit (groove.getY(), groove.getBottom(), pos)), 1.5f);
+
+            // Narrower than the travel allows for: the ends still line up with the scale.
+            const auto key = juce::Rectangle<float> (juce::jmin (26.0f, (float) w - 2.0f), 15.0f).withCentre ({ cx, pos });
+            g.setColour (bg.withAlpha (0.55f));
+            g.fillRoundedRectangle (key.expanded (1.5f), 5.0f);
+            g.setColour (s.isMouseOverOrDragging() ? juce::Colours::white : accent);
+            g.fillRoundedRectangle (key, 4.0f);
+            g.setColour (accentText);
+            g.fillRect (key.withSizeKeepingCentre (key.getWidth() - 8.0f, 1.5f));
+
+            if (s.hasKeyboardFocus (true))
+            {
+                g.setColour (text);
+                g.drawRoundedRectangle (key.expanded (3.0f), 6.0f, 1.0f);
+            }
+
+            return;
+        }
+
         g.setColour (studio::strong());
         g.fillRoundedRectangle (cx - 3, (float) y, 6, (float) h, studio::small);
         g.setColour (lcd);
@@ -1303,6 +1473,19 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     if (style == juce::Slider::LinearHorizontal)
     {
         const float cy = (float) y + (float) h * 0.5f;
+
+        if (isPrisma())
+        {
+            g.setColour (gridBar);
+            g.fillRoundedRectangle ((float) x, cy - 1.5f, (float) w, 3.0f, 1.5f);
+            g.setColour (accent);
+            g.fillRoundedRectangle ((float) x, cy - 1.5f, juce::jmax (0.0f, pos - (float) x), 3.0f, 1.5f);
+            const float dot = s.isMouseOverOrDragging() || s.hasKeyboardFocus (true) ? 14.0f : 12.0f;
+            g.setColour (s.isEnabled() ? accent : dim);
+            g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre ({ pos, cy }));
+            return;
+        }
+
         g.setColour (stepOffAlt);
         g.fillRoundedRectangle ((float) x, cy - 2.0f, (float) w, 4.0f, theme::studio::small);
         g.setColour (s.findColour (juce::Slider::trackColourId));
@@ -1400,7 +1583,7 @@ void Look::drawTabButton (juce::TabBarButton& b, juce::Graphics& g, bool over, b
     g.setFont (font);
     g.drawText (name, b.getTextArea(), juce::Justification::centred, true);
 
-    if (front)
+    if (front && ! isPrisma())
     {
         // The open tab: a short accent line under its name.
         const float width = juce::jmin (r.getWidth() - 8.0f, juce::GlyphArrangement::getStringWidth (font, name) + 6.0f);
@@ -1413,9 +1596,13 @@ void Look::drawTabbedButtonBarBackground (juce::TabbedButtonBar&, juce::Graphics
 
 void Look::drawTabAreaBehindFrontButton (juce::TabbedButtonBar& bar, juce::Graphics& g, int w, int h)
 {
+    juce::ignoreUnused (bar);
+
+    if (isPrisma())
+        return;
+
     g.setColour (line);
     g.fillRect (0, h - 1, w, 1);
-    juce::ignoreUnused (bar);
 }
 
 void Look::drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<float>& area, juce::Colour, bool isOpen, bool over)
@@ -1425,9 +1612,12 @@ void Look::drawTreeviewPlusMinusBox (juce::Graphics& g, const juce::Rectangle<fl
 
 void Look::drawStretchableLayoutResizerBar (juce::Graphics& g, int w, int h, bool vertical, bool over, bool dragging)
 {
+    if (isPrisma() && ! dragging && ! over)
+        return;     // the gap itself is the divider
+
     const float weight = dragging || over ? 3.0f : pixel (g);
     const auto area = juce::Rectangle<float> ((float) w, (float) h);
-    g.setColour (dragging ? accent : over ? lilac : studio::strong());
+    g.setColour (dragging ? accent : over ? mark() : studio::strong());
     g.fillRoundedRectangle (area.withSizeKeepingCentre (vertical ? weight : w * 0.5f,
                                                        vertical ? h * 0.5f : weight), weight * 0.5f);
 }
@@ -1440,7 +1630,7 @@ void Look::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, int w, int h,
 
     if (progress >= 0.0)
     {
-        g.setGradientFill (juce::ColourGradient (accent, r.getX(), 0.0f, teal, r.getRight(), 0.0f, false));
+        g.setGradientFill (juce::ColourGradient (accent, r.getX(), 0.0f, isPrisma() ? accent : teal, r.getRight(), 0.0f, false));
         g.fillRoundedRectangle (r.withWidth (r.getWidth() * (float) juce::jlimit (0.0, 1.0, progress)), r.getHeight() * 0.5f);
     }
 

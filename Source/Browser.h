@@ -27,6 +27,10 @@ public:
 
     enum Tab { patternsTab = 0, audioTab, sessionTab };
     void showTab (int tab);
+    int getTab() const                  { return current; }
+    /** Chat lines that arrived while the Session tab was closed. */
+    int getUnread() const;
+    std::function<void()> onTabChanged;
 
     std::function<void (const juce::String& patternSid)> onPatternChosen;
     std::function<void()> onCollapse;

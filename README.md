@@ -51,6 +51,23 @@ All participants need protocol 15. Existing songs stay in format 2 or 3 until a 
 4. **Settings → Sound card and MIDI...** picks your audio interface (ASIO for the
    lowest delay, e.g. *UMC ASIO Driver* on a Behringer).
 
+## What’s new in 3.0
+
+The song format and protocol 15 are those of 2.7: both versions can open each other's songs.
+
+* **Prisma**, a new interface. Neutral greys and one ivory light: the only colours on screen
+  are your music's. A rail on the left opens every panel (Sounds, Patterns, Audio, Session,
+  Playlist, Rack, Piano, Mixer, Settings) and the transport sits in the middle.
+* **The whole song in a strip** above the playlist. Click or drag it to go anywhere.
+* Clips are solid blocks of their colour with the notes and waves printed on them; the rack's
+  beats are told apart by space; knobs, faders and meters are redrawn.
+* It is chosen once, the first time 3.0 starts. The other six themes are still in
+  **Settings → Theme**, and changing theme now recolours everything at once.
+* **Lighter**: panels that aren't on screen no longer work, and the rack, the mixer and the
+  automation editor redraw only what changed. On Linux, the window is sent to the screen
+  through shared memory.
+* A take that is dropped for being too short now says so, and where the original recording is.
+
 ## What’s new in 2.7.0
 
 Use 2.7 on every computer. Protocol 15 checks the version on connection.

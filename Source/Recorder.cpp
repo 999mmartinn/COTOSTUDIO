@@ -711,7 +711,11 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
 
         const auto period = recordingPeriod;
         if (length < 0.05 && period == 0)
+        {
+            // Never drop a take without a word: stopped before the punch-in, or nothing came in.
+            log (TRANS ("Nothing was recorded there (too short, or stopped before the punch-in). The original recording is kept at") + " " + file.getFullPathName());
             continue;
+        }
 
         ++pendingTakes;
         log ("Saving the take (" + juce::String (length, 1) + " s)...");

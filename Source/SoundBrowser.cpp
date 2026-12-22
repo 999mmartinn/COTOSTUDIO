@@ -1055,11 +1055,19 @@ void SoundBrowser::paint (juce::Graphics& g)
 
     // Title: the note icon and SOUNDS.
     auto header = getLocalBounds().removeFromTop (headerHeight).reduced (12, 0);
-    theme::drawIcon (g, theme::Icon::sounds, header.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f), accent);
-    header.removeFromLeft (8);
-    g.setColour (text);
-    g.setFont (theme::ui (13.0f, theme::Weight::bold).withExtraKerningFactor (0.04f));
-    g.drawText (TRANS ("Sounds").toUpperCase(), header, juce::Justification::centredLeft, false);
+
+    if (theme::isPrisma())
+    {
+        theme::drawPanelTitle (g, header.translated (6, 0), TRANS ("Sounds"));
+    }
+    else
+    {
+        theme::drawIcon (g, theme::Icon::sounds, header.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f), accent);
+        header.removeFromLeft (8);
+        g.setColour (text);
+        g.setFont (theme::ui (13.0f, theme::Weight::bold).withExtraKerningFactor (0.04f));
+        g.drawText (TRANS ("Sounds").toUpperCase(), header, juce::Justification::centredLeft, false);
+    }
 
     // The magnifier in the search box, and a line under it.
     const auto sb = searchBox.getBounds();

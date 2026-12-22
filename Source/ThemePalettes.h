@@ -8,7 +8,39 @@ namespace theme
 inline Palette paletteFor (Skin skin)
 {
     Palette next;
-    if (skin == Skin::orbita)
+    if (skin == Skin::prisma)
+    {
+        // Greys with no hue at all, ivory for what is switched on. The channel colours below
+        // (sky, pink, mint...) keep their values: they belong to the song.
+        next.bg          = juce::Colour (0xff0b0c0d);
+        next.panel       = juce::Colour (0xff17191b);
+        next.well        = juce::Colour (0xff0f1011);
+        next.wellAlt     = juce::Colour (0xff131416);
+        next.button      = juce::Colour (0xff25282b);
+        next.buttonHover = juce::Colour (0xff33373b);
+        next.raised      = juce::Colour (0xff2c2f33);
+        next.line        = juce::Colour (0xff292c2f);
+        next.menu        = juce::Colour (0xff1f2224);
+        next.text        = juce::Colour (0xfff4f2ea);
+        next.muted       = juce::Colour (0xffb7b8b6);
+        next.dim         = juce::Colour (0xffa8aaa9);
+        next.accent      = juce::Colour (0xfff1ecdd);
+        next.accentSoft  = juce::Colour (0xff383c40);
+        next.accentText  = juce::Colour (0xff101112);
+        next.lcd         = juce::Colour (0xff0f1011);
+        next.lcdText     = next.text;
+        next.lcdMuted    = next.dim;
+        next.lane1       = juce::Colour (0xff17191b);
+        next.lane2       = juce::Colour (0xff131416);
+        next.grid        = juce::Colour (0xff1f2224);
+        next.gridBar     = juce::Colour (0xff34383b);
+        next.stepOff     = juce::Colour (0xff2a2d30);
+        next.stepOffAlt  = juce::Colour (0xff383c40);
+        next.red         = juce::Colour (0xffff4f5e);
+        next.redSoft     = juce::Colour (0xff43201f);
+        next.green       = juce::Colour (0xff4ccb8b);
+    }
+    else if (skin == Skin::orbita)
     {
         // Enamel chassis, printed ivory legends and amber vacuum display.
         next.bg          = juce::Colour (0xff071516);

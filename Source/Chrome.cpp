@@ -74,7 +74,11 @@ void LcdDisplay::paint (juce::Graphics& g)
     // Share the glass across counters, independent of the changing digits.
     const auto key = juce::String ("CotoLCD/") + juce::String ((int) theme::currentSkin()) + "/" + juce::String (w) + "/" + juce::String (h) + "/" + juce::String (scale, 3);
     auto glass = juce::ImageCache::getFromHashCode (key.hashCode64());
-    if (theme::isVector() || theme::isCabaret())
+    if (theme::isPrisma())
+    {
+        // No display: the numbers stand on the bar itself.
+    }
+    else if (theme::isVector() || theme::isCabaret())
     {
         g.setColour (lcd);
         g.fillRect (r);
@@ -142,7 +146,7 @@ void LcdDisplay::paint (juce::Graphics& g)
     auto posArea = area.removeFromLeft (104);
     label (posArea, bigLabel);
     g.setColour (lcdText);
-    g.setFont (theme::type::display());
+    g.setFont (theme::isPrisma() ? theme::mono (24.0f, true) : theme::type::display());
     g.drawFittedText (bigText, posArea.withTrimmedTop (12), juce::Justification::centredLeft, 1, 0.8f);
 
     g.setColour (juce::Colours::white.withAlpha (0.08f));
@@ -226,8 +230,9 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 {
     using Mode = collab::Session::Mode;
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    theme::surface (g, r, down ? theme::studio::pressed (well) : over ? theme::studio::hover (well) : well,
-                    theme::studio::large, theme::Elevation::raised);
+    const auto back = theme::isPrisma() ? panel : well;
+    theme::surface (g, r, down ? theme::studio::pressed (back) : over ? theme::studio::hover (back) : back,
+                    theme::isPrisma() ? r.getHeight() * 0.5f : theme::studio::large, theme::Elevation::raised);
     if (hasKeyboardFocus (true))
     {
         g.setColour (accent);
@@ -261,7 +266,8 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
 
     // Status: green dot = connected and in sync, amber = checking, grey = offline.
     const auto dot = mode == Mode::offline ? dim : (mode == Mode::connecting || ! session.isInSync()) ? amber : green;
-    const auto led = top.removeFromLeft (8).toFloat().withSizeKeepingCentre (7, 7).translated (0, 1);
+    const auto led = area.getWidth() < 48 ? juce::Rectangle<float> (7, 7).withCentre (area.getUnion (top).toFloat().getCentre())
+                                          : top.removeFromLeft (8).toFloat().withSizeKeepingCentre (7, 7).translated (0, 1);
     if (dot == green)
     {
         const float pulse = theme::animationsOn() ? (float) std::sin (juce::Time::getMillisecondCounterHiRes() * 0.004) : 0;
@@ -271,6 +277,9 @@ void SessionPill::paintButton (juce::Graphics& g, bool over, bool down)
     g.setColour (dot);
     g.fillEllipse (led);
     top.removeFromLeft (5);
+
+    if (area.getWidth() < 48)
+        return;     // a narrow window: the faces and the light say it (a click opens the words)
 
     juce::String status, detail;
 
@@ -530,8 +539,8 @@ void StatusBar::timerCallback()
 void StatusBar::paint (juce::Graphics& g)
 {
     using Mode = collab::Session::Mode;
-    g.fillAll (panel);
-    g.setColour (line);
+    g.fillAll (theme::isPrisma() ? bg : panel);
+    g.setColour (theme::isPrisma() ? bg : line);
     g.fillRect (0, 0, getWidth(), 1);
 
     auto r = getLocalBounds().reduced (12, 0).withTrimmedTop (1);

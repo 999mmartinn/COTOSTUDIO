@@ -802,6 +802,12 @@ void Browser::showTab (int tab)
         seenChatLines = state.session.getChat().size();
 
     updateTabButtons();
+    repaint();
+}
+
+int Browser::getUnread() const
+{
+    return current == sessionTab && isVisible() ? 0 : juce::jmax (0, state.session.getChat().size() - seenChatLines);
 }
 
 void Browser::updateTabButtons()
@@ -815,6 +821,9 @@ void Browser::updateTabButtons()
     const bool showUnread = current != sessionTab && unread > 0;
     tabButtons[sessionTab].setButtonText (showUnread ? TRANS ("Session") + " (" + juce::String (unread) + ")" : TRANS ("Session"));
     tabButtons[sessionTab].setColour (juce::TextButton::textColourOffId, showUnread ? theme::colours::accent : theme::colours::muted);
+
+    if (onTabChanged)
+        onTabChanged();
 }
 
 void Browser::refresh()
@@ -848,6 +857,15 @@ void Browser::timerCallback()
 void Browser::paint (juce::Graphics& g)
 {
     theme::fillPanel (g, getLocalBounds());
+
+    if (theme::isPrisma())
+    {
+        // The rail has the tabs: here, just the name of the open one.
+        const char* names[] = { "Patterns", "Audio", "Session" };
+        theme::drawPanelTitle (g, getLocalBounds().removeFromTop (38).reduced (14, 0).translated (4, 0), TRANS (names[current]));
+        return;
+    }
+
     g.setColour (theme::colours::line);
     g.fillRect (1, 38, getWidth() - 2, 1);
 }
@@ -874,6 +892,7 @@ void Browser::resized()
     {
         tabButtons[i].setBounds (i == 2 ? tabs : tabs.removeFromLeft (w));
         tabButtons[i].getProperties().set ("small", true);
+        tabButtons[i].setVisible (! theme::isPrisma());
     }
 
     r.removeFromTop (2);
