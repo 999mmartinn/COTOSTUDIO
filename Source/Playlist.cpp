@@ -1334,7 +1334,7 @@ public:
 
             if (preview.numRows > 0 && h > 0.0f)
                 drawPreview (g, patternSid, preview, r, r.getY() + 16.0f, h, getPatternOffset (clip),
-                             clipLength (*edit, cache, clip), solid ? print.withAlpha (0.62f) : colour.interpolatedWith (theme::colours::text, 0.48f));
+                             clipLength (*edit, cache, clip), colour.interpolatedWith (solid ? print : theme::colours::text, solid ? 0.62f : 0.48f));
 
             drawLabel (g, ((bool) clip["bounceMuted"] ? TRANS ("Muted") + juce::String::fromUTF8 (" · ") : juce::String()) + pattern[ids::name].toString(), patternFont, theme::inkOn (colour),
                        r.reduced (5.0f, 0.0f).withHeight (14.0f).toNearestInt());
